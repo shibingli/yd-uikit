@@ -1,0 +1,52 @@
+/*
+ * Playground styles: consume the compiled library CSS exactly as a product application would.
+ * 演练场样式：像产品应用一样消费编译后的库 CSS。
+ */
+@import 'tailwindcss';
+@import '@yd-uikit/vue/style.css';
+@import '@yd-uikit/vue/markdown.css';
+@import '@yd-uikit/vue/flow.css';
+
+@source './**/*.{vue,ts}';
+
+body {
+  margin: 0;
+}
+
+.demo-section {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.demo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 1rem;
+}
+
+.demo-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.demo-label {
+  margin-bottom: 0.375rem;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.demo-code {
+  max-height: 20rem;
+  overflow: auto;
+  padding: 0.75rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface-2);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+}

@@ -1,0 +1,9 @@
+/*
+ * Vue library stylesheet: Tailwind utilities + semantic tokens + shared component styles.
+ * Vue 库样式表：Tailwind 工具类 + 语义 Token + 共享组件样式。
+ */
+@import 'tailwindcss';
+@import '../../tokens/src/theme.css';
+@import '../../tokens/src/base.css';
+@import '../../tokens/src/components.css';
+@source './**/*.{vue,ts}';

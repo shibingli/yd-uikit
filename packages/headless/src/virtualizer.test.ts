@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest'
+import { createVirtualizer } from './virtualizer'
+
+describe('virtualizer', () => {
+  it('computes a fixed-size window with overscan', () => {
+    const virtualizer = createVirtualizer({ count: 1000, estimateSize: 30, overscan: 2 })
+    virtualizer.setViewportSize(300)
+    virtualizer.setScrollOffset(300)
+    const items = virtualizer.getVirtualItems()
+    expect(virtualizer.getTotalSize()).toBe(30000)
+    expect(items[0].index).toBe(8)
+    expect(items.some((item) => item.index === 10)).toBe(true)
+    expect(items.every((item) => item.end - item.start === 30)).toBe(true)
+  })
+
+  it('supports measured variable heights and binary search', () => {
+    const virtualizer = createVirtualizer({ count: 5, estimateSize: () => 20, overscan: 0 })
+    virtualizer.measureItem(0, 50)
+    virtualizer.measureItem(1, 30)
+    expect(virtualizer.getTotalSize()).toBe(20 + 50 + 30 + 20 + 20)
+    expect(virtualizer.getOffsetForIndex(2)).toBe(80)
+    virtualizer.setViewportSize(40)
+    virtualizer.setScrollOffset(80)
+    const items = virtualizer.getVirtualItems()
+    expect(items[0].index).toBe(2)
+  })
+
+  it('preserves measured sizes when rows are appended', () => {
+    const virtualizer = createVirtualizer({ count: 3, estimateSize: () => 20, overscan: 0 })
+    virtualizer.measureItem(0, 50)
+    expect(virtualizer.getTotalSize()).toBe(90)
+    virtualizer.setOptions({ count: 4 })
+    expect(virtualizer.getTotalSize()).toBe(110)
+    expect(virtualizer.getSizeForIndex(0)).toBe(50)
+  })
+
+  it('resets measured sizes when the estimator changes', () => {
+    const virtualizer = createVirtualizer({ count: 3, estimateSize: () => 20, overscan: 0 })
+    virtualizer.measureItem(0, 50)
+    virtualizer.setOptions({ estimateSize: () => 10 })
+    expect(virtualizer.getTotalSize()).toBe(30)
+    expect(virtualizer.getSizeForIndex(0)).toBe(10)
+  })
+
+  it('recomputes offsets when paddingStart changes', () => {
+    const virtualizer = createVirtualizer({ count: 3, estimateSize: () => 20, overscan: 0 })
+    expect(virtualizer.getOffsetForIndex(1)).toBe(20)
+    virtualizer.setOptions({ paddingStart: 5 })
+    expect(virtualizer.getOffsetForIndex(1)).toBe(25)
+  })
+
+  it('computes scroll offsets for alignment', () => {
+    const virtualizer = createVirtualizer({ count: 100, estimateSize: 20 })
+    virtualizer.setViewportSize(100)
+    expect(virtualizer.getScrollOffsetForIndex(20, { align: 'start' })).toBe(400)
+    expect(virtualizer.getScrollOffsetForIndex(20, { align: 'end' })).toBe(320)
+    virtualizer.setScrollOffset(0)
+    expect(virtualizer.getScrollOffsetForIndex(2)).toBe(0)
+  })
+
+  it('notifies subscribers and can be destroyed', () => {
+    const virtualizer = createVirtualizer({ count: 10, estimateSize: 10 })
+    let calls = 0
+    const unsubscribe = virtualizer.subscribe(() => {
+      calls += 1
+    })
+    virtualizer.setScrollOffset(10)
+    expect(calls).toBe(1)
+    unsubscribe()
+    virtualizer.setScrollOffset(20)
+    expect(calls).toBe(1)
+  })
+})

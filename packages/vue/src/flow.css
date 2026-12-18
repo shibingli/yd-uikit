@@ -1,0 +1,404 @@
+/*
+ * Optional BaklavaJS vendor stylesheet for @yd-uikit/vue/flow.
+ * @yd-uikit/vue/flow 的可选 BaklavaJS 供应商样式表。
+ */
+@import '@baklavajs/themes/dist/classic.css';
+/* YD workflow overrides (unlayered so they win over Baklava vendor CSS). */
+/* YD 工作流覆盖（无层级，从而覆盖 Baklava 供应商 CSS）。 */
+  /* Workflow | 工作流 */
+  .yd-flow {
+    --baklava-control-color-primary: var(--color-primary);
+    --baklava-control-color-error: var(--color-danger);
+    --baklava-control-color-background: var(--color-surface);
+    --baklava-control-color-foreground: var(--color-foreground);
+    --baklava-control-color-hover: var(--color-surface-2);
+    --baklava-control-color-active: var(--color-surface-3);
+    --baklava-control-color-disabled-foreground: var(--color-subtle);
+    --baklava-control-border-radius: var(--radius-control);
+    --baklava-sidebar-color-background: var(--color-surface);
+    --baklava-sidebar-color-foreground: var(--color-foreground);
+    --baklava-node-color-background: var(--color-surface);
+    --baklava-node-color-foreground: var(--color-foreground);
+    --baklava-node-color-hover: var(--color-primary-soft);
+    --baklava-node-title-color-background: var(--color-surface-2);
+    --baklava-node-title-color-foreground: var(--color-foreground);
+    --baklava-node-interface-port-color: var(--color-primary);
+    --baklava-node-border-radius: var(--radius-card);
+    --baklava-color-connection-default: var(--color-border-strong);
+    --baklava-color-connection-allowed: var(--color-success);
+    --baklava-color-connection-forbidden: var(--color-danger);
+    --baklava-editor-background-pattern-default: var(--color-background);
+    --baklava-editor-background-pattern-line: var(--color-border);
+    --baklava-editor-background-pattern-black: color-mix(in srgb, var(--color-border) 35%, transparent);
+    --baklava-context-menu-background: var(--color-surface);
+    --baklava-context-menu-shadow: var(--shadow-overlay);
+    --baklava-toolbar-background: var(--color-surface);
+    --baklava-toolbar-foreground: var(--color-foreground);
+    --baklava-node-palette-background: var(--color-surface);
+    --baklava-node-palette-foreground: var(--color-foreground);
+    position: relative;
+    min-height: 0;
+    color: var(--color-foreground);
+  }
+
+  .yd-flow .baklava-editor {
+    width: 100%;
+    height: 100%;
+    touch-action: none;
+  }
+
+  .yd-flow .baklava-node {
+    box-shadow: var(--shadow-card);
+  }
+
+  .yd-flow .baklava-node.--selected {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  .yd-flow .baklava-connection {
+    stroke-width: 2.5;
+  }
+
+  .yd-flow .baklava-node-interface-port {
+    border-color: var(--color-primary);
+    background: var(--color-surface);
+  }
+
+  .yd-flow-grid {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background-color: var(--color-background);
+    background-image:
+      linear-gradient(var(--color-border) 1px, transparent 1px),
+      linear-gradient(90deg, var(--color-border) 1px, transparent 1px);
+    background-size: 24px 24px;
+    opacity: 0.55;
+  }
+
+  .yd-flow-designer {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-card);
+    background: var(--color-surface);
+  }
+
+  .yd-flow-toolbar {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem;
+    border-bottom: 1px solid var(--color-border);
+    background: var(--color-surface);
+  }
+
+  .yd-flow-body {
+    display: grid;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .yd-flow-palette,
+  .yd-flow-inspector {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--color-surface);
+  }
+
+  .yd-flow-palette {
+    border-right: 1px solid var(--color-border);
+  }
+
+  .yd-flow-inspector {
+    border-left: 1px solid var(--color-border);
+  }
+
+  .yd-flow-canvas {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--color-background);
+  }
+
+  .yd-flow-canvas .baklava-editor,
+  .yd-flow-canvas .baklava-editor > * {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .yd-flow-canvas .baklava-node {
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-card);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-card);
+    color: var(--color-foreground);
+    overflow: hidden;
+  }
+
+  .yd-flow-canvas .baklava-node-title {
+    border-bottom: 1px solid var(--color-border);
+    background: var(--color-surface-2);
+    color: var(--color-foreground);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    padding: 0.375rem 0.625rem;
+  }
+
+  .yd-flow-canvas .baklava-node-interface {
+    color: var(--color-muted);
+    font-size: 0.75rem;
+  }
+
+  .yd-flow-canvas .baklava-node-interface-port {
+    border: 1px solid var(--color-primary);
+    background: var(--color-surface);
+  }
+
+  .yd-flow-canvas .baklava-connection {
+    stroke: var(--color-border-strong);
+  }
+
+  .yd-flow-canvas .baklava-node[data-status='running'] {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
+  .yd-flow-canvas .baklava-node[data-status='success'] {
+    border-color: var(--color-success);
+  }
+
+  .yd-flow-canvas .baklava-node[data-status='failed'] {
+    border-color: var(--color-danger);
+  }
+
+  .yd-flow-canvas .baklava-node[data-status='skipped'] {
+    opacity: 0.6;
+  }
+
+  .yd-flow-canvas .baklava-node[data-status='running']::after,
+  .yd-flow-canvas .baklava-node[data-status='success']::after,
+  .yd-flow-canvas .baklava-node[data-status='failed']::after {
+    position: absolute;
+    top: 0.375rem;
+    right: 0.5rem;
+    width: 0.4rem;
+    height: 0.4rem;
+    border-radius: 50%;
+    background: var(--color-primary);
+    content: '';
+  }
+
+  .yd-flow-canvas .baklava-node[data-status='success']::after {
+    background: var(--color-success);
+  }
+
+  .yd-flow-canvas .baklava-node[data-status='failed']::after {
+    background: var(--color-danger);
+  }
+
+  .yd-flow-issues {
+    flex: none;
+    max-height: 9rem;
+    overflow: auto;
+    padding: 0.5rem 0.75rem;
+    border-top: 1px solid var(--color-border);
+    background: var(--color-surface);
+  }
+
+  .yd-flow-footer {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.375rem 0.75rem;
+    border-top: 1px solid var(--color-border);
+    background: var(--color-surface-2);
+    color: var(--color-subtle);
+    font-size: 0.6875rem;
+  }
+
+  .yd-flow-designer[data-readonly='true'] .yd-flow-canvas .baklava-editor {
+    pointer-events: none;
+    opacity: 0.92;
+  }
+
+  @media (max-width: 1024px) {
+    .yd-flow-body {
+      grid-template-columns: minmax(0, 1fr) !important;
+      grid-template-rows: auto minmax(22rem, 1fr) auto;
+      overflow: auto;
+    }
+
+    .yd-flow-palette,
+    .yd-flow-inspector {
+      max-height: 14rem;
+      border: 0;
+      border-bottom: 1px solid var(--color-border);
+    }
+
+    .yd-flow-inspector {
+      border-top: 1px solid var(--color-border);
+      border-bottom: 0;
+    }
+  }
+
+  .yd-flow-node {
+    position: relative;
+    width: 100%;
+    min-width: 15rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-card);
+    background: var(--color-surface);
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+  }
+
+  .yd-flow-node[data-status='running'] {
+    border-color: var(--color-primary);
+    box-shadow: 0 0 0 2px var(--color-focus);
+  }
+
+  .yd-flow-node[data-status='success'] {
+    border-color: var(--color-success);
+  }
+
+  .yd-flow-node[data-status='failed'] {
+    border-color: var(--color-danger);
+  }
+
+  .yd-flow-node[data-status='skipped'] {
+    opacity: 0.6;
+  }
+
+  .yd-flow-node-header {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border-bottom: 1px solid var(--color-border);
+    border-left: 3px solid var(--yd-flow-accent, var(--color-primary));
+    background: var(--color-surface-2);
+    font-size: 0.8125rem;
+    font-weight: 600;
+  }
+
+  .yd-flow-node-body {
+    padding: 0.5rem 0.75rem;
+    color: var(--color-muted);
+    font-size: 0.75rem;
+    line-height: 1.45;
+  }
+
+  .yd-flow-palette-item {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    min-height: 2.25rem;
+    padding: 0.375rem 0.5rem;
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--color-foreground);
+    font: inherit;
+    font-size: 0.8125rem;
+    text-align: left;
+    cursor: grab;
+  }
+
+  .yd-flow-palette-item:active {
+    cursor: grabbing;
+  }
+
+
+/* Localised workflow node menu and unclipped node chrome. */
+/* 本地化工作流节点菜单与不被裁剪的节点外观。 */
+.yd-flow-canvas .baklava-node {
+  overflow: visible;
+}
+
+.yd-flow-canvas .baklava-node .__title > div:last-child > svg {
+  display: none;
+}
+
+.yd-flow-node-menu-button {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.375rem;
+  z-index: 3;
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.yd-flow-node-menu-button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.yd-flow-node-menu {
+  position: fixed;
+  z-index: calc(var(--yd-popover-z) + 20);
+  min-width: 10rem;
+  padding: 0.375rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-overlay);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-overlay);
+}
+
+/* Connection arrowheads, selection and animated ticked data-flow. */
+/* 连线箭头、选中态与刻度数据流动画。 */
+.yd-flow-markers {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.yd-flow-connection {
+  cursor: pointer;
+}
+
+.yd-flow-connection .baklava-connection {
+  transition: stroke var(--yd-duration-fast) var(--ease-standard);
+  pointer-events: stroke;
+}
+
+.yd-flow-connection[data-selected='true'] .baklava-connection {
+  stroke: var(--color-primary);
+  stroke-width: 3;
+}
+
+.yd-flow-connection[data-animated='true'] .baklava-connection {
+  stroke: var(--color-primary);
+  stroke-dasharray: 2 7;
+  animation: yd-flow-dash 1.05s linear infinite;
+}
+
+@keyframes yd-flow-dash {
+  to {
+    stroke-dashoffset: -9;
+  }
+}

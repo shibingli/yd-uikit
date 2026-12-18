@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+.cache/
+*.local
+.env
+.env.*
+!.env.example
+.playwright-mcp/
+test-results/
+*.tsbuildinfo
+.DS_Store
+Thumbs.db

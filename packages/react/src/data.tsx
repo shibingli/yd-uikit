@@ -1,0 +1,557 @@
+/*
+ * React data surfaces: pagination, tabs, virtual list and table.
+ * React 数据界面：分页、标签页、虚拟列表与表格。
+ */
+import {
+  buildPaginationItems,
+  clampPage,
+  cx,
+  getPageCount,
+  getPageWindow,
+} from '@yd-uikit/headless'
+import { useEffect, useId, useMemo, type ReactNode } from 'react'
+import { YdCheckbox, YdSelect, YdSkeleton } from './primitives'
+import { YdIcon } from './icon'
+import { useYdI18n } from './provider'
+import { useVirtualizer } from './useVirtualizer'
+import type { YdSortDirection, YdTabItem, YdTableColumn } from './types'
+
+export function YdPagination({
+  total,
+  page,
+  onPageChange,
+  pageSize = 20,
+  onPageSizeChange,
+  pageCount,
+  pageSizes = [10, 20, 50, 100],
+  showSizeChanger = false,
+  showJump = false,
+  showFirstLast = false,
+  siblingCount = 1,
+  boundaryCount = 1,
+  disabled = false,
+  ariaLabel,
+  mode = 'standard',
+}: {
+  total?: number
+  page: number
+  onPageChange?: (page: number) => void
+  pageSize?: number
+  onPageSizeChange?: (size: number) => void
+  pageCount?: number
+  pageSizes?: number[]
+  showSizeChanger?: boolean
+  showJump?: boolean
+  showFirstLast?: boolean
+  siblingCount?: number
+  boundaryCount?: number
+  disabled?: boolean
+  ariaLabel?: string
+  mode?: 'standard' | 'simple'
+}) {
+  const { t } = useYdI18n()
+  const count = pageCount ?? getPageCount(total ?? 0, pageSize)
+  const current = clampPage(page, count)
+  useEffect(() => {
+    if (count > 0 && page > count) onPageChange?.(count)
+  }, [count])
+  const items = useMemo(
+    () => buildPaginationItems({ page: current, pageCount: count, siblingCount, boundaryCount }),
+    [current, count, siblingCount, boundaryCount],
+  )
+  const goTo = (target: number) => {
+    if (disabled) return
+    const next = clampPage(target, count)
+    if (next !== page) onPageChange?.(next)
+  }
+  const range =
+    total !== undefined && total > 0
+      ? t('pagination.range', {
+          start: (current - 1) * pageSize + 1,
+          end: Math.min(total, current * pageSize),
+          total,
+        })
+      : ''
+  const sizeOptions = pageSizes.map((size) => ({ value: size, label: t('pagination.page_size', { size }) }))
+  return (
+    <nav className="yd-pagination" aria-label={ariaLabel || t('pagination.label')} aria-disabled={disabled || undefined}>
+      {range && <span className="mr-1 text-xs text-subtle">{range}</span>}
+      {mode === 'simple' ? (
+        <>
+          <button type="button" className="yd-page-btn" aria-label={t('pagination.previous')} disabled={disabled || current <= 1} onClick={() => goTo(current - 1)}>
+            <YdIcon name="chevron-left" size={15} decorative />
+          </button>
+          <span className="yd-numeric px-2 text-xs text-muted">{current}/{count}</span>
+          <button type="button" className="yd-page-btn" aria-label={t('pagination.next')} disabled={disabled || current >= count} onClick={() => goTo(current + 1)}>
+            <YdIcon name="chevron-right" size={15} decorative />
+          </button>
+        </>
+      ) : (
+        <>
+          {showFirstLast && (
+            <button type="button" className="yd-page-btn" aria-label={t('pagination.first')} disabled={disabled || current <= 1} onClick={() => goTo(1)}>
+              <YdIcon name="chevrons-left" size={15} decorative />
+            </button>
+          )}
+          <button type="button" className="yd-page-btn" aria-label={t('pagination.previous')} disabled={disabled || current <= 1} onClick={() => goTo(current - 1)}>
+            <YdIcon name="chevron-left" size={15} decorative />
+          </button>
+          {items.map((item) =>
+            item.type === 'ellipsis' ? (
+              <span key={item.key} className="yd-page-btn" data-ellipsis="true" aria-hidden="true">…</span>
+            ) : (
+              <button
+                key={item.key}
+                type="button"
+                className="yd-page-btn"
+                aria-label={t('pagination.page', { page: item.page })}
+                aria-current={item.page === current ? 'page' : undefined}
+                disabled={disabled}
+                onClick={() => goTo(item.page ?? 1)}
+              >
+                {item.page}
+              </button>
+            ),
+          )}
+          <button type="button" className="yd-page-btn" aria-label={t('pagination.next')} disabled={disabled || current >= count} onClick={() => goTo(current + 1)}>
+            <YdIcon name="chevron-right" size={15} decorative />
+          </button>
+          {showFirstLast && (
+            <button type="button" className="yd-page-btn" aria-label={t('pagination.last')} disabled={disabled || current >= count} onClick={() => goTo(count)}>
+              <YdIcon name="chevrons-right" size={15} decorative />
+            </button>
+          )}
+        </>
+      )}
+      {showSizeChanger && (
+        <div className="ml-2 w-32">
+          <YdSelect
+            options={sizeOptions}
+            value={pageSize}
+            size="sm"
+            clearable={false}
+            disabled={disabled}
+            ariaLabel={t('pagination.items_per_page')}
+            onChange={(value) => {
+              const size = Number(value)
+              onPageSizeChange?.(size)
+              if (page !== 1) onPageChange?.(1)
+            }}
+          />
+        </div>
+      )}
+      {showJump && count > 1 && (
+        <form
+          className="ml-2 flex items-center gap-1"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const data = new FormData(event.currentTarget)
+            const target = Number(data.get('page'))
+            if (Number.isFinite(target) && target > 0) goTo(target)
+          }}
+        >
+          <span className="text-xs text-subtle">{t('pagination.goto')}</span>
+          <input
+            className="h-7 w-14 rounded-control border border-border-strong bg-surface px-2 text-center text-xs text-foreground outline-none"
+            name="page"
+            type="number"
+            min={1}
+            max={count}
+            placeholder={t('pagination.jump_placeholder')}
+            disabled={disabled}
+          />
+          <span className="text-xs text-subtle">/ {count}</span>
+        </form>
+      )}
+    </nav>
+  )
+}
+
+export function YdVirtualPagination({
+  total,
+  page,
+  onPageChange,
+  pageSize = 50,
+  onPageSizeChange,
+  pageCount,
+  windowSize = 5,
+  pageSizes = [20, 50, 100, 200],
+  disabled = false,
+  showSizeChanger = true,
+  ariaLabel,
+}: {
+  total?: number
+  page: number
+  onPageChange?: (page: number) => void
+  pageSize?: number
+  onPageSizeChange?: (size: number) => void
+  pageCount?: number
+  windowSize?: number
+  pageSizes?: number[]
+  disabled?: boolean
+  showSizeChanger?: boolean
+  ariaLabel?: string
+}) {
+  const { t } = useYdI18n()
+  const count = pageCount ?? getPageCount(total ?? 0, pageSize)
+  const current = clampPage(page, count)
+  useEffect(() => {
+    if (count > 0 && page > count) onPageChange?.(count)
+  }, [count])
+  const windowPages = getPageWindow(current, count, Math.max(3, windowSize))
+  const start = windowPages[0] ?? 1
+  const end = windowPages.at(-1) ?? 1
+  const goTo = (target: number) => {
+    if (disabled) return
+    const next = clampPage(target, count)
+    if (next !== page) onPageChange?.(next)
+  }
+  const sizeOptions = pageSizes.map((size) => ({ value: size, label: t('pagination.page_size', { size }) }))
+  return (
+    <nav className="yd-pagination" aria-label={ariaLabel || t('pagination.label')} aria-disabled={disabled || undefined}>
+      <span className="mr-1 text-xs text-subtle">
+        {total ? t('pagination.range', { start: (current - 1) * pageSize + 1, end: Math.min(total, current * pageSize), total }) : ''}
+      </span>
+      <button type="button" className="yd-page-btn" aria-label={t('pagination.previous')} disabled={disabled || current <= 1} onClick={() => goTo(current - 1)}>
+        <YdIcon name="chevron-left" size={15} decorative />
+      </button>
+      {start > 1 && (
+        <button type="button" className="yd-page-btn" aria-label={t('pagination.first')} disabled={disabled} onClick={() => goTo(1)}>1</button>
+      )}
+      {start > 2 && <span className="yd-page-btn" data-ellipsis="true" aria-hidden="true">…</span>}
+      {windowPages.map((item) => (
+        <button
+          key={item}
+          type="button"
+          className="yd-page-btn"
+          aria-current={item === current ? 'page' : undefined}
+          aria-label={t('pagination.page', { page: item })}
+          disabled={disabled}
+          onClick={() => goTo(item)}
+        >
+          {item}
+        </button>
+      ))}
+      {end < count - 1 && <span className="yd-page-btn" data-ellipsis="true" aria-hidden="true">…</span>}
+      {end < count && (
+        <button type="button" className="yd-page-btn" aria-label={t('pagination.last')} disabled={disabled} onClick={() => goTo(count)}>{count}</button>
+      )}
+      <button type="button" className="yd-page-btn" aria-label={t('pagination.next')} disabled={disabled || current >= count} onClick={() => goTo(current + 1)}>
+        <YdIcon name="chevron-right" size={15} decorative />
+      </button>
+      {showSizeChanger && (
+        <div className="ml-2 w-32">
+          <YdSelect options={sizeOptions} value={pageSize} size="sm" clearable={false} disabled={disabled} ariaLabel={t('pagination.items_per_page')} onChange={(value) => {
+              const size = Number(value)
+              onPageSizeChange?.(size)
+              if (page !== 1) onPageChange?.(1)
+            }} />
+        </div>
+      )}
+    </nav>
+  )
+}
+
+export function YdTabs({
+  items,
+  activeKey,
+  onChange,
+  ariaLabel,
+  variant = 'line',
+  children,
+}: {
+  items: YdTabItem[]
+  activeKey?: string
+  onChange?: (key: string) => void
+  ariaLabel?: string
+  variant?: 'line' | 'segment'
+  children?: ReactNode
+}) {
+  const { t } = useYdI18n()
+  const autoId = useId()
+  const enabledItems = items.filter((item) => !item.disabled)
+  const current =
+    activeKey && items.some((item) => item.key === activeKey && !item.disabled)
+      ? activeKey
+      : enabledItems[0]?.key ?? ''
+  const tabId = (key: string) => `${autoId}-tab-${key}`
+  const panelId = (key: string) => `${autoId}-panel-${key}`
+  const focusTab = (key: string) => {
+    requestAnimationFrame(() => document.getElementById(tabId(key))?.focus())
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className={cx('yd-tablist min-w-0', variant === 'segment' && 'yd-segmented')} role="tablist" aria-label={ariaLabel || t('tabs.label')}>
+        {items.map((item) => (
+          <button
+            key={item.key}
+            id={tabId(item.key)}
+            type="button"
+            className="yd-tab"
+            role="tab"
+            data-variant={variant === 'segment' ? 'segment' : undefined}
+            aria-selected={current === item.key}
+            aria-controls={panelId(item.key)}
+            aria-disabled={item.disabled || undefined}
+            disabled={item.disabled}
+            tabIndex={current === item.key ? 0 : -1}
+            onClick={() => onChange?.(item.key)}
+            onKeyDown={(event) => {
+              if (event.key === 'Home' || event.key === 'End') {
+                event.preventDefault()
+                const enabled = items.filter((entry) => !entry.disabled)
+                const next = event.key === 'Home' ? enabled[0] : enabled.at(-1)
+                if (next) {
+                  onChange?.(next.key)
+                  focusTab(next.key)
+                }
+                return
+              }
+              if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+              event.preventDefault()
+              const enabled = items.filter((entry) => !entry.disabled)
+              const index = enabled.findIndex((entry) => entry.key === current)
+              const next = enabled[(index + (event.key === 'ArrowRight' ? 1 : -1) + enabled.length) % enabled.length]
+              if (next) {
+                onChange?.(next.key)
+                focusTab(next.key)
+              }
+            }}
+          >
+            {item.icon && <YdIcon name={item.icon} size={15} decorative />}
+            <span className="truncate">{item.label}</span>
+            {item.badge !== undefined && <span className="yd-badge" data-tone="primary" data-variant="soft">{item.badge}</span>}
+          </button>
+        ))}
+      </div>
+      <div id={panelId(current)} role="tabpanel" aria-labelledby={tabId(current)} tabIndex={0}>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+export interface YdVirtualListProps<T> {
+  items: T[]
+  itemHeight?: number
+  height?: string | number
+  overscan?: number
+  renderItem: (item: T, index: number) => ReactNode
+  empty?: ReactNode
+  ariaLabel?: string
+}
+
+export function YdVirtualList<T>({
+  items,
+  itemHeight = 40,
+  height = '20rem',
+  overscan = 6,
+  renderItem,
+  empty,
+  ariaLabel,
+}: YdVirtualListProps<T>) {
+  const { containerRef, items: virtualItems, totalSize, onScroll } = useVirtualizer({
+    count: items.length,
+    estimateSize: itemHeight,
+    overscan,
+  })
+  const heightValue = typeof height === 'number' ? `${height}px` : height
+  const visibleItems = virtualItems.filter((item) => item.index < items.length)
+  return (
+    <div ref={containerRef} className="relative overflow-y-auto overscroll-contain" style={{ height: heightValue }} role="list" aria-label={ariaLabel} onScroll={onScroll}>
+      {items.length === 0 ? (
+        <div className="grid h-full place-items-center">{empty}</div>
+      ) : (
+        <div className="relative w-full" style={{ height: `${totalSize}px` }}>
+          {visibleItems.map((item) => (
+            <div
+              key={item.key}
+              className="absolute inset-x-0 top-0"
+              style={{ transform: `translateY(${item.start}px)`, height: `${item.size}px` }}
+              role="listitem"
+              aria-setsize={items.length}
+              aria-posinset={item.index + 1}
+            >
+              {renderItem(items[item.index], item.index)}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+type Row = Record<string, unknown>
+
+export interface YdTableProps {
+  columns: YdTableColumn<Row>[]
+  rows: Row[]
+  rowKey?: string
+  loading?: boolean
+  error?: string
+  empty?: ReactNode
+  selectable?: boolean
+  selected?: string[]
+  onSelectedChange?: (selected: string[]) => void
+  sortKey?: string
+  sortDirection?: YdSortDirection
+  onSortChange?: (sort: { key: string; direction: YdSortDirection }) => void
+  onRowClick?: (row: Row, index: number) => void
+  virtual?: boolean
+  rowHeight?: number
+  height?: string | number
+  overscan?: number
+  actions?: (row: Row, index: number) => ReactNode
+  caption?: string
+}
+
+export function YdTable({
+  columns,
+  rows,
+  rowKey = 'id',
+  loading = false,
+  error = '',
+  empty,
+  selectable = false,
+  selected = [],
+  onSelectedChange,
+  sortKey,
+  sortDirection = 'asc',
+  onSortChange,
+  onRowClick,
+  virtual = false,
+  rowHeight = 40,
+  height = '26rem',
+  overscan = 6,
+  actions,
+  caption,
+}: YdTableProps) {
+  const { t } = useYdI18n()
+  const rowIds = rows.map((row, index) => String(row[rowKey] ?? index))
+  const selectedSet = new Set(selected)
+  const allSelected = rowIds.length > 0 && rowIds.every((id) => selectedSet.has(id))
+  const someSelected = selected.length > 0 && !allSelected
+  const showState = loading || Boolean(error) || rows.length === 0
+  const virtualEnabled = virtual && !showState
+  const { containerRef, items: virtualItems, totalSize, onScroll } = useVirtualizer({
+    count: virtualEnabled ? rows.length : 0,
+    estimateSize: rowHeight,
+    overscan,
+    getKey: (index) => rowIds[index] ?? index,
+  })
+  const displayRows = virtualEnabled
+    ? virtualItems
+        .filter((item) => item.index < rows.length)
+        .map((item) => ({ row: rows[item.index], index: item.index, key: rowIds[item.index] ?? item.key }))
+    : rows.map((row, index) => ({ row, index, key: rowIds[index] ?? index }))
+  const topSpacer = virtualEnabled ? (virtualItems[0]?.start ?? 0) : 0
+  const lastItem = virtualItems.at(-1)
+  const bottomSpacer = virtualEnabled ? Math.max(0, totalSize - (lastItem?.end ?? 0)) : 0
+  const columnCount = columns.length + (selectable ? 1 : 0) + (actions ? 1 : 0)
+  const heightValue = typeof height === 'number' ? `${height}px` : height
+
+  const toggleAll = (checked: boolean) => onSelectedChange?.(checked ? rowIds : [])
+  const toggleRow = (id: string, checked: boolean) => {
+    const next = new Set(selected)
+    if (checked) next.add(id)
+    else next.delete(id)
+    onSelectedChange?.([...next])
+  }
+  const toggleSort = (key: string) => {
+    const direction: YdSortDirection = sortKey === key && sortDirection === 'asc' ? 'desc' : 'asc'
+    onSortChange?.({ key, direction })
+  }
+  const format = (row: Row, column: YdTableColumn<Row>, index: number) => {
+    if (column.render) return column.render(row, row[column.key], index)
+    const value = row[column.key]
+    if (value === null || value === undefined || value === '') return t('common.empty_value')
+    return typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
+      ? String(value)
+      : (() => {
+          try {
+            return JSON.stringify(value)
+          } catch {
+            return t('common.empty_value')
+          }
+        })()
+  }
+
+  return (
+    <div ref={containerRef} className="yd-table-wrap" style={virtual ? { height: heightValue } : undefined} onScroll={virtualEnabled ? onScroll : undefined}>
+      <table className="yd-table" data-virtual={virtualEnabled ? 'true' : undefined} aria-rowcount={rows.length + 1} aria-busy={loading || undefined}>
+        <caption className="sr-only">{caption || t('table.caption')}</caption>
+        <thead>
+          <tr>
+            {selectable && (
+              <th scope="col" className="w-11">
+                <YdCheckbox checked={allSelected} indeterminate={someSelected} hideLabel label={t('table.select_all')} ariaLabel={t('table.select_all')} disabled={rows.length === 0} onChange={toggleAll} />
+              </th>
+            )}
+            {columns.map((column) => (
+              <th key={column.key} scope="col" className={column.align === 'center' ? 'text-center' : column.align === 'right' ? 'text-right' : 'text-left'} style={column.width ? { width: typeof column.width === 'number' ? `${column.width}px` : column.width } : undefined} aria-sort={column.sortable ? (sortKey === column.key ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none') : undefined}>
+                {column.sortable ? (
+                  <button type="button" className="yd-table-sort" onClick={() => toggleSort(column.key)}>
+                    {column.label}
+                    <YdIcon name={sortKey === column.key ? (sortDirection === 'asc' ? 'arrow-up' : 'arrow-down') : 'arrow-up-down'} size={13} decorative />
+                  </button>
+                ) : (
+                  column.label
+                )}
+              </th>
+            ))}
+            {actions && <th scope="col" className="text-right">{t('common.actions')}</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {loading ? (
+            Array.from({ length: 5 }, (_, index) => (
+              <tr key={index}>
+                {selectable && <td><YdSkeleton width={16} height={16} /></td>}
+                {columns.map((column) => <td key={column.key}><YdSkeleton height={12} /></td>)}
+                {actions && <td><YdSkeleton height={12} width={60} /></td>}
+              </tr>
+            ))
+          ) : error ? (
+            <tr><td colSpan={columnCount}><div className="py-6 text-center text-sm text-danger">{error}</div></td></tr>
+          ) : rows.length === 0 ? (
+            <tr><td colSpan={columnCount}>{empty ?? <div className="yd-empty" role="status"><p className="text-sm text-muted">{t('table.empty_title')}</p></div>}</td></tr>
+          ) : (
+            <>
+              {virtualEnabled && topSpacer > 0 && (
+                <tr aria-hidden="true"><td colSpan={columnCount} style={{ height: `${topSpacer}px`, padding: 0, border: 0 }} /></tr>
+              )}
+              {displayRows.map(({ row, index, key }) => (
+                <tr key={key} className={onRowClick ? 'cursor-pointer outline-none focus-visible:bg-surface-2' : undefined} data-selected={selectedSet.has(rowIds[index]) || undefined} style={virtualEnabled ? { height: `${rowHeight}px` } : undefined} tabIndex={onRowClick ? 0 : undefined} onClick={(event) => {
+                  const target = event.target
+                  if (target instanceof Element && target.closest('a, button, input, select, textarea, label, [role="button"]')) return
+                  onRowClick?.(row, index)
+                }} onKeyDown={(event) => {
+                  if (event.target !== event.currentTarget || !onRowClick) return
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault()
+                    onRowClick(row, index)
+                  }
+                }}>
+                  {selectable && (
+                    <td onClick={(event) => event.stopPropagation()}>
+                      <YdCheckbox checked={selectedSet.has(rowIds[index])} hideLabel label={t('table.select_row')} ariaLabel={t('table.select_row')} onChange={(checked) => toggleRow(rowIds[index], checked)} />
+                    </td>
+                  )}
+                  {columns.map((column) => (
+                    <td key={column.key} className={cx(column.align === 'center' ? 'text-center' : column.align === 'right' ? 'text-right' : 'text-left', column.mono && 'yd-numeric', column.ellipsis && 'truncate')}>
+                      {format(row, column, index)}
+                    </td>
+                  ))}
+                  {actions && <td className="text-right" onClick={(event) => event.stopPropagation()}>{actions(row, index)}</td>}
+                </tr>
+              ))}
+              {virtualEnabled && bottomSpacer > 0 && (
+                <tr aria-hidden="true"><td colSpan={columnCount} style={{ height: `${bottomSpacer}px`, padding: 0, border: 0 }} /></tr>
+              )}
+            </>
+          )}
+        </tbody>
+      </table>
+    </div>
+  )
+}

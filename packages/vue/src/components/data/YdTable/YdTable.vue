@@ -1,0 +1,351 @@
+<script setup lang="ts">
+/*
+ * Data table with sorting, selection, states and an optional virtualized row mode.
+ * 支持排序、选择、状态以及可选虚拟行模式的数据表格。
+ */
+import { computed, useSlots, watch } from 'vue'
+import { useYdI18n } from '../../../config'
+import type { YdSortDirection, YdTableColumn } from '../../../types'
+import { useVirtualizer } from '../../../composables/useVirtualizer'
+import YdIcon from '../../primitives/YdIcon/YdIcon.vue'
+import YdCheckbox from '../../primitives/YdCheckbox/YdCheckbox.vue'
+import YdSpinner from '../../primitives/YdSpinner/YdSpinner.vue'
+
+type Row = Record<string, unknown>
+
+const props = withDefaults(
+  defineProps<{
+    columns: YdTableColumn<Row>[]
+    rows: Row[]
+    rowKey?: string
+    caption?: string
+    loading?: boolean
+    error?: string
+    emptyTitle?: string
+    emptyDescription?: string
+    selectable?: boolean
+    clickable?: boolean
+    rowLabel?: (row: Row, index: number) => string
+    virtual?: boolean
+    rowHeight?: number
+    height?: string | number
+    overscan?: number
+    loadingRows?: number
+    stickyHeader?: boolean
+  }>(),
+  {
+    rowKey: 'id',
+    caption: '',
+    loading: false,
+    error: '',
+    emptyTitle: '',
+    emptyDescription: '',
+    selectable: false,
+    clickable: false,
+    rowLabel: undefined,
+    virtual: false,
+    rowHeight: 40,
+    height: '24rem',
+    overscan: 6,
+    loadingRows: 5,
+    stickyHeader: true,
+  },
+)
+
+const emit = defineEmits<{
+  'row-click': [row: Row, index: number]
+  sort: [value: { key: string; direction: YdSortDirection }]
+  retry: []
+}>()
+
+const sortKey = defineModel<string | undefined>('sortKey')
+const sortDirection = defineModel<YdSortDirection>('sortDirection', { default: 'asc' })
+const selected = defineModel<string[]>('selected', { default: () => [] })
+
+const { t } = useYdI18n()
+const slots = useSlots()
+const columnCount = computed(() => props.columns.length + (props.selectable ? 1 : 0) + (slots.actions ? 1 : 0))
+const hasActions = computed(() => Boolean(slots.actions))
+const showState = computed(() => props.loading || Boolean(props.error) || props.rows.length === 0)
+const virtualEnabled = computed(() => props.virtual && !showState.value)
+const rowIds = computed(() =>
+  props.rows.map((row, index) => String(row[props.rowKey] ?? index)),
+)
+const selectedSet = computed(() => new Set(selected.value))
+const allSelected = computed(
+  () => rowIds.value.length > 0 && rowIds.value.every((id) => selectedSet.value.has(id)),
+)
+const someSelected = computed(() => selected.value.length > 0 && !allSelected.value)
+
+const { containerRef, items: virtualItems, totalSize, onScroll, virtualizer } = useVirtualizer({
+  count: () => (virtualEnabled.value ? props.rows.length : 0),
+  estimateSize: props.rowHeight,
+  overscan: props.overscan,
+  getKey: (index) => rowIds.value[index] ?? index,
+})
+
+watch(
+  () => [props.rowHeight, props.overscan],
+  ([rowHeight, overscan]) => virtualizer.setOptions({ estimateSize: rowHeight, overscan }),
+)
+
+const displayRows = computed(() => {
+  if (!virtualEnabled.value) {
+    return props.rows.map((row, index) => ({
+      row,
+      index,
+      key: rowIds.value[index] ?? index,
+    }))
+  }
+  return virtualItems.value
+    .filter((item) => item.index < props.rows.length)
+    .map((item) => ({
+      row: props.rows[item.index],
+      index: item.index,
+      key: rowIds.value[item.index] ?? item.key,
+    }))
+})
+const topSpacer = computed(() => (virtualEnabled.value ? (virtualItems.value[0]?.start ?? 0) : 0))
+const bottomSpacer = computed(() => {
+  if (!virtualEnabled.value) return 0
+  const last = virtualItems.value.at(-1)
+  return Math.max(0, totalSize.value - (last?.end ?? 0))
+})
+
+function toCssSize(value: string | number): string {
+  return typeof value === 'number' ? `${value}px` : value
+}
+
+function rowId(row: Row, index: number): string {
+  return String(row[props.rowKey] ?? index)
+}
+
+function cellValue(row: Row, column: YdTableColumn<Row>): string {
+  const value = row[column.key]
+  if (column.format) return column.format(row, value)
+  if (value === null || value === undefined || value === '') return t('common.empty_value')
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value)
+  }
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return t('common.empty_value')
+  }
+}
+
+function alignClass(column: YdTableColumn<Row>): string {
+  if (column.align === 'center') return 'text-center'
+  if (column.align === 'right') return 'text-right'
+  return 'text-left'
+}
+
+function ariaSort(column: YdTableColumn<Row>): 'ascending' | 'descending' | 'none' | undefined {
+  if (!column.sortable) return undefined
+  if (sortKey.value !== column.key) return 'none'
+  return sortDirection.value === 'asc' ? 'ascending' : 'descending'
+}
+
+function toggleSort(column: YdTableColumn<Row>): void {
+  if (!column.sortable) return
+  const nextDirection: YdSortDirection =
+    sortKey.value === column.key && sortDirection.value === 'asc' ? 'desc' : 'asc'
+  sortKey.value = column.key
+  sortDirection.value = nextDirection
+  emit('sort', { key: column.key, direction: nextDirection })
+}
+
+function toggleAll(checked: boolean): void {
+  selected.value = checked ? [...rowIds.value] : []
+}
+
+function toggleRow(id: string, checked: boolean): void {
+  const next = new Set(selected.value)
+  if (checked) next.add(id)
+  else next.delete(id)
+  selected.value = [...next]
+}
+
+function onRowClick(event: MouseEvent, row: Row, index: number): void {
+  if (!props.clickable) return
+  const target = event.target
+  if (target instanceof Element) {
+    const interactive = target.closest('a, button, input, select, textarea, label, [role="button"]')
+    if (interactive) return
+  }
+  emit('row-click', row, index)
+}
+
+function onRowKeydown(event: KeyboardEvent, row: Row, index: number): void {
+  if (!props.clickable) return
+  if (event.target !== event.currentTarget) return
+  if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+    event.preventDefault()
+    emit('row-click', row, index)
+  }
+}
+
+function handleScroll(event: Event): void {
+  if (virtualEnabled.value) onScroll(event)
+}
+
+function rowName(row: Row, index: number): string {
+  return props.rowLabel?.(row, index) ?? t('table.row_number') + ` ${index + 1}`
+}
+
+const scrollHeight = computed(() => (props.virtual ? toCssSize(props.height) : undefined))
+</script>
+
+<template>
+  <div ref="containerRef" class="yd-table-wrap" :style="{ height: scrollHeight }" @scroll.passive="handleScroll">
+    <div v-if="$slots.toolbar" class="yd-table-toolbar">
+      <slot name="toolbar" />
+    </div>
+    <table
+      class="yd-table"
+      :data-virtual="virtualEnabled ? 'true' : undefined"
+      :aria-rowcount="rows.length + 1"
+      :aria-busy="loading ? 'true' : undefined"
+    >
+      <caption class="sr-only">{{ caption || t('table.caption') }}</caption>
+      <colgroup>
+        <col v-if="selectable" style="width: 2.75rem" />
+        <col
+          v-for="column in columns"
+          :key="column.key"
+          :style="column.width ? { width: toCssSize(column.width) } : undefined"
+        />
+        <col v-if="hasActions" style="width: 5rem" />
+      </colgroup>
+      <thead :class="stickyHeader ? 'sticky top-0 z-[1]' : undefined">
+        <tr>
+          <th v-if="selectable" scope="col" class="w-11">
+            <YdCheckbox
+              :model-value="allSelected"
+              :indeterminate="someSelected"
+              hide-label
+              :label="t('table.select_all')"
+              :aria-label="t('table.select_all')"
+              :disabled="rows.length === 0"
+              @update:model-value="toggleAll"
+            />
+          </th>
+          <th
+            v-for="column in columns"
+            :key="column.key"
+            scope="col"
+            :class="alignClass(column)"
+            :aria-sort="ariaSort(column)"
+            :style="column.width ? { width: toCssSize(column.width) } : undefined"
+          >
+            <button
+              v-if="column.sortable"
+              type="button"
+              class="yd-table-sort"
+              :title="sortKey === column.key && sortDirection === 'asc' ? t('table.sort_desc') : t('table.sort_asc')"
+              @click="toggleSort(column)"
+            >
+              <span>{{ column.label }}</span>
+              <YdIcon
+                :name="
+                  sortKey === column.key
+                    ? sortDirection === 'asc'
+                      ? 'arrow-up'
+                      : 'arrow-down'
+                    : 'arrow-up-down'
+                "
+                :size="13"
+                decorative
+                :class="sortKey === column.key ? 'text-primary' : 'text-subtle'"
+              />
+            </button>
+            <span v-else>{{ column.label }}</span>
+          </th>
+          <th v-if="hasActions" scope="col" class="text-right">{{ t('common.actions') }}</th>
+        </tr>
+      </thead>
+      <tbody>
+        <template v-if="loading">
+          <tr v-for="index in loadingRows" :key="`skeleton-${index}`">
+            <td v-if="selectable"><div class="yd-skeleton h-4 w-4" /></td>
+            <td v-for="column in columns" :key="column.key">
+              <div class="yd-skeleton h-3" :style="{ width: `${40 + ((index * 17) % 45)}%` }" />
+            </td>
+            <td v-if="hasActions"><div class="yd-skeleton ml-auto h-3 w-14" /></td>
+          </tr>
+        </template>
+        <tr v-else-if="error">
+          <td :colspan="columnCount">
+            <div class="flex flex-col items-center gap-2 py-6 text-sm text-danger">
+              <YdIcon name="circle-x" :size="20" decorative />
+              <p>{{ error }}</p>
+              <button type="button" class="yd-btn" data-variant="outline" data-size="sm" @click="emit('retry')">
+                {{ t('common.retry') }}
+              </button>
+            </div>
+          </td>
+        </tr>
+        <tr v-else-if="rows.length === 0">
+          <td :colspan="columnCount">
+            <slot name="empty">
+              <div class="yd-empty" role="status">
+                <span class="yd-empty-icon" aria-hidden="true"><YdIcon name="file-text" :size="20" decorative /></span>
+                <p class="text-sm font-semibold text-foreground">{{ emptyTitle || t('table.empty_title') }}</p>
+                <p class="max-w-md text-xs text-muted">{{ emptyDescription || t('table.empty_description') }}</p>
+              </div>
+            </slot>
+          </td>
+        </tr>
+        <template v-else>
+          <tr v-if="virtualEnabled && topSpacer > 0" aria-hidden="true">
+            <td :colspan="columnCount" :style="{ height: `${topSpacer}px`, padding: 0, border: 0 }" />
+          </tr>
+          <tr
+            v-for="entry in displayRows"
+            :key="entry.key"
+            :data-selected="selectedSet.has(rowId(entry.row, entry.index)) ? 'true' : undefined"
+            :style="virtualEnabled ? { height: `${rowHeight}px` } : undefined"
+            :tabindex="clickable ? 0 : undefined"
+            :class="clickable ? 'cursor-pointer outline-none focus-visible:bg-surface-2' : undefined"
+            :aria-label="clickable ? rowName(entry.row, entry.index) : undefined"
+            @click="onRowClick($event, entry.row, entry.index)"
+            @keydown="onRowKeydown($event, entry.row, entry.index)"
+          >
+            <td v-if="selectable" @click.stop>
+              <YdCheckbox
+                :model-value="selectedSet.has(rowId(entry.row, entry.index))"
+                hide-label
+                :label="t('table.select_row')"
+                :aria-label="t('table.select_row')"
+                @update:model-value="(checked) => toggleRow(rowId(entry.row, entry.index), checked)"
+              />
+            </td>
+            <td
+              v-for="column in columns"
+              :key="column.key"
+              :class="[alignClass(column), column.mono ? 'yd-numeric' : undefined, column.ellipsis ? 'truncate' : undefined]"
+            >
+              <slot
+                :name="`cell-${column.key}`"
+                :row="entry.row"
+                :value="entry.row[column.key]"
+                :index="entry.index"
+              >
+                {{ cellValue(entry.row, column) }}
+              </slot>
+            </td>
+            <td v-if="hasActions" class="text-right" @click.stop>
+              <slot name="actions" :row="entry.row" :index="entry.index" />
+            </td>
+          </tr>
+          <tr v-if="virtualEnabled && bottomSpacer > 0" aria-hidden="true">
+            <td :colspan="columnCount" :style="{ height: `${bottomSpacer}px`, padding: 0, border: 0 }" />
+          </tr>
+        </template>
+      </tbody>
+    </table>
+    <div v-if="virtualEnabled && loading" class="absolute inset-x-0 top-0 flex justify-center p-2">
+      <YdSpinner :size="16" decorative />
+    </div>
+  </div>
+</template>

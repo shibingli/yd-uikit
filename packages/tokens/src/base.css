@@ -1,0 +1,82 @@
+/*
+ * Optional base layer: sensible document defaults that use semantic tokens.
+ * 可选基础层：仅使用语义 Token 的文档默认样式。
+ */
+
+:root {
+  color-scheme: light;
+  font-family: var(--font-sans);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+html {
+  background: var(--color-background);
+  color: var(--color-foreground);
+  line-height: 1.5;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--color-background);
+  color: var(--color-foreground);
+  font-size: 0.875rem;
+}
+
+::selection {
+  background: var(--color-selection);
+}
+
+/* A slim, theme-aware scrollbar that stays usable on touch and high-density displays. */
+/* 细窄、随主题变化的滚动条，在触控与高密度屏幕上保持可用。 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+  background-color: var(--color-border-strong);
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Only remove motion when the user asks for it. | 仅在用户要求时移除动效。 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Forced-colours mode keeps control boundaries visible. | 强制色彩模式保持控件边界可见。 */
+@media (forced-colors: active) {
+  .yd-btn,
+  .yd-input-shell,
+  .yd-card,
+  .yd-popover {
+    border: 1px solid ButtonText;
+  }
+}

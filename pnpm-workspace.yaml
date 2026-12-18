@@ -1,0 +1,14 @@
+packages:
+  - 'packages/*'
+  - 'apps/*'
+
+# Keep manifests installable by npm/yarn/bun while linking local packages in the monorepo.
+# 在保持 npm/yarn/bun 可安装的同时，在单仓内链接本地包。
+linkWorkspacePackages: true
+preferWorkspacePackages: true
+
+# Explicitly allow only the build scripts required by the toolchain.
+# 仅允许工具链所需的构建脚本运行。
+allowBuilds:
+  '@parcel/watcher': false
+  esbuild: true

@@ -1,0 +1,85 @@
+/*
+ * Public React types. Data contracts mirror the Vue package and headless core.
+ * React 公共类型。数据契约与 Vue 包及无头核心保持一致。
+ */
+import type { YdControlSize, YdTone } from '@yd-uikit/tokens'
+import type { YdLogEntry } from '@yd-uikit/headless'
+import type { ReactNode } from 'react'
+
+export type YdSize = YdControlSize
+export type { YdTone, YdLogEntry }
+export type YdButtonVariant = 'solid' | 'soft' | 'outline' | 'ghost' | 'link'
+export type YdAlign = 'left' | 'center' | 'right'
+export type YdSortDirection = 'asc' | 'desc'
+
+export interface YdSelectOption<T extends string | number = string | number> {
+  value: T
+  label: string
+  description?: string
+  icon?: string
+  disabled?: boolean
+  group?: string
+}
+
+export interface YdTableColumn<Row = Record<string, unknown>> {
+  key: string
+  label: string
+  width?: number | string
+  align?: YdAlign
+  sortable?: boolean
+  mono?: boolean
+  ellipsis?: boolean
+  render?: (row: Row, value: unknown, index: number) => ReactNode
+}
+
+export interface YdTabItem {
+  key: string
+  label: string
+  icon?: string
+  disabled?: boolean
+  badge?: string | number
+}
+
+export interface YdTenant {
+  value: string
+  label: string
+  description?: string
+  avatar?: string
+  disabled?: boolean
+}
+
+export interface YdChatAttachment {
+  id: string
+  name: string
+  size?: number
+  type?: string
+  url?: string
+}
+
+export interface YdChatMessage {
+  id: string
+  role: 'user' | 'assistant' | 'system' | 'tool'
+  content: string
+  createdAt?: number | string
+  status?: 'pending' | 'streaming' | 'complete' | 'error'
+  error?: string
+  attachments?: YdChatAttachment[]
+  reasoning?: string
+  /** A2UI messages embedded in this chat message. | 此聊天消息内嵌的 A2UI 消息。 */
+  a2ui?: unknown[]
+  feedback?: 'up' | 'down' | null
+}
+
+export interface YdToastItem {
+  id: string
+  title?: string
+  message: string
+  tone?: YdTone
+  duration?: number
+}
+
+export interface YdLocaleOption {
+  value: string
+  label?: string
+  labelKey?: string
+}

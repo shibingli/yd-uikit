@@ -1,0 +1,79 @@
+import { mount } from '@vue/test-utils'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { nextTick } from 'vue'
+import YdLogViewer from '../YdLogViewer/YdLogViewer.vue'
+import YdTable from '../YdTable/YdTable.vue'
+import YdVirtualList from '../YdVirtualList/YdVirtualList.vue'
+
+function rows(count: number): Array<{ id: number; name: string }> {
+  return Array.from({ length: count }, (_, index) => ({ id: index, name: `row-${index}` }))
+}
+
+function heightOf(style: string | undefined): number {
+  return Number.parseInt(style?.match(/height:\s*(\d+)px/)?.[1] ?? '0', 10)
+}
+
+beforeEach(() => {
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get: () => 200,
+  })
+})
+
+describe('virtualized components', () => {
+  it('grows the spacer when virtual list items are appended', async () => {
+    const wrapper = mount(YdVirtualList, {
+      props: { items: rows(5), itemHeight: 40 },
+      slots: { default: '<div>item</div>' },
+    })
+    const inner = wrapper.find('.relative.w-full')
+    expect(heightOf(inner.attributes('style'))).toBe(200)
+    await wrapper.setProps({ items: rows(10) })
+    await nextTick()
+    expect(heightOf(inner.attributes('style'))).toBe(400)
+    wrapper.unmount()
+  })
+
+  it('measures the log viewport after an empty initial state and grows with entries', async () => {
+    const wrapper = mount(YdLogViewer, {
+      props: { entries: [], virtual: true, height: '200px' },
+    })
+    await wrapper.setProps({
+      entries: Array.from({ length: 100 }, (_, index) => ({
+        id: `log-${index}`,
+        timestamp: Date.now(),
+        level: 'info',
+        message: `line ${index}`,
+      })),
+    })
+    await nextTick()
+    await nextTick()
+    const inner = wrapper.find('.yd-log-inner')
+    expect(inner.exists()).toBe(true)
+    expect(heightOf(inner.attributes('style'))).toBe(2400)
+    expect(wrapper.findAll('.yd-log-row').length).toBeGreaterThan(9)
+    wrapper.unmount()
+  })
+
+  it('grows the virtual table bottom spacer when rows are appended', async () => {
+    const wrapper = mount(YdTable, {
+      props: {
+        columns: [{ key: 'name', label: 'Name' }],
+        rows: rows(20),
+        virtual: true,
+        rowHeight: 40,
+      },
+      attachTo: document.body,
+    })
+    const initial = heightOf(
+      wrapper.findAll('tr[aria-hidden="true"]')[0]?.find('td').attributes('style'),
+    )
+    await wrapper.setProps({ rows: rows(40) })
+    await nextTick()
+    const next = heightOf(
+      wrapper.findAll('tr[aria-hidden="true"]')[0]?.find('td').attributes('style'),
+    )
+    expect(next).toBeGreaterThan(initial)
+    wrapper.unmount()
+  })
+})

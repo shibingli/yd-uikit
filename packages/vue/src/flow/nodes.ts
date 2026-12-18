@@ -1,0 +1,302 @@
+/*
+ * BaklavaJS node construction and graph/model conversion for the workflow designer.
+ * 工作流设计器的 BaklavaJS 节点构建与图/模型转换。
+ */
+import {
+  Node,
+  NodeInterface,
+  type AbstractNode,
+  type AbstractNodeConstructor,
+  type Connection,
+  type Editor,
+  type IBaklavaViewModel,
+  type INodeState,
+} from 'baklavajs'
+import type {
+  YdWorkflowArrowMode,
+  YdWorkflowGraph,
+  YdWorkflowNode,
+  YdWorkflowNodeDefinition,
+  YdWorkflowNodeStatus,
+} from '@yd-uikit/headless'
+
+export type WorkflowNodeInstance = AbstractNode & {
+  type: string
+  config: Record<string, unknown>
+  position: { x: number; y: number }
+  status: YdWorkflowNodeStatus
+  message?: string
+}
+
+export type WorkflowConnection = Connection & {
+  arrow?: YdWorkflowArrowMode
+  animated?: boolean
+}
+
+const constructorCache = new Map<string, AbstractNodeConstructor>()
+// Flat node configs are replaced immutably on edit, so their serialized form can be reused by reference.
+// Nested values may be shared with a caller-provided model, so they are serialized on every read.
+// 扁平节点配置在编辑时按不可变方式替换，因此可按引用复用其序列化结果。
+// 嵌套值可能与调用方模型共享，因此每次读取都重新序列化。
+const configJsonCache = new WeakMap<object, string | null>()
+
+function configJson(config: Record<string, unknown>): string {
+  const cached = configJsonCache.get(config)
+  if (cached !== undefined) {
+    if (cached !== null) return cached
+    return JSON.stringify(config)
+  }
+  const flat = Object.values(config).every(
+    (value) => value === null || typeof value !== 'object',
+  )
+  const json = JSON.stringify(config)
+  configJsonCache.set(config, flat ? json : null)
+  return json
+}
+
+function defaultsFor(definition: YdWorkflowNodeDefinition): Record<string, unknown> {
+  const config: Record<string, unknown> = {}
+  for (const field of definition.config) {
+    if (field.defaultValue !== undefined) config[field.key] = field.defaultValue
+  }
+  return config
+}
+
+function buildConstructor(definition: YdWorkflowNodeDefinition): AbstractNodeConstructor {
+  return class WorkflowDesignerNode extends Node<Record<string, unknown>, Record<string, unknown>> {
+    override readonly type: string = definition.type
+    inputs: Record<string, NodeInterface<unknown>> = {}
+    outputs: Record<string, NodeInterface<unknown>> = {}
+    config: Record<string, unknown> = defaultsFor(definition)
+    override position = { x: 0, y: 0 }
+    status: YdWorkflowNodeStatus = 'idle'
+    message?: string
+
+    constructor() {
+      super()
+      this.title = definition.type
+      for (const port of definition.inputs) {
+        this.addInput(port.id, new NodeInterface<unknown>(port.id, null).setPort(true))
+      }
+      for (const port of definition.outputs) {
+        this.addOutput(port.id, new NodeInterface<unknown>(port.id, null).setPort(true))
+      }
+    }
+
+    override save(): INodeState<Record<string, unknown>, Record<string, unknown>> {
+      type PersistedState = INodeState<Record<string, unknown>, Record<string, unknown>> & {
+        config: Record<string, unknown>
+        position: { x: number; y: number }
+      }
+      const state = super.save() as PersistedState
+      const result: PersistedState = {
+        ...state,
+        config: JSON.parse(configJson(this.config)) as Record<string, unknown>,
+        position: { x: this.position.x, y: this.position.y },
+      }
+      return result
+    }
+
+    override load(state: INodeState<Record<string, unknown>, Record<string, unknown>>): void {
+      super.load(state)
+      const persisted = state as INodeState<Record<string, unknown>, Record<string, unknown>> & {
+        config?: Record<string, unknown>
+        position?: { x: number; y: number }
+      }
+      this.config = {
+        ...defaultsFor(definition),
+        ...(persisted.config ?? {}),
+      }
+      if (
+        persisted.position &&
+        typeof persisted.position.x === 'number' &&
+        typeof persisted.position.y === 'number'
+      ) {
+        this.position = { x: persisted.position.x, y: persisted.position.y }
+      }
+    }
+  }
+}
+
+export function getWorkflowNodeConstructor(
+  definition: YdWorkflowNodeDefinition,
+): AbstractNodeConstructor {
+  const cached = constructorCache.get(definition.type)
+  if (cached) return cached
+  const constructor = buildConstructor(definition)
+  constructorCache.set(definition.type, constructor)
+  return constructor
+}
+
+export function registerWorkflowNodeTypes(
+  editor: Editor,
+  definitions: readonly YdWorkflowNodeDefinition[],
+): void {
+  for (const definition of definitions) {
+    if (editor.nodeTypes.has(definition.type)) continue
+    editor.registerNodeType(getWorkflowNodeConstructor(definition), {
+      title: definition.type,
+      category: definition.category,
+    })
+  }
+}
+
+export function createWorkflowNodeInstance(
+  definition: YdWorkflowNodeDefinition,
+  title: string,
+  position: { x: number; y: number },
+  config: Record<string, unknown> = {},
+): WorkflowNodeInstance {
+  const Constructor = getWorkflowNodeConstructor(definition)
+  const node = new Constructor() as WorkflowNodeInstance
+  node.title = title
+  node.position = { ...position }
+  node.config = { ...defaultsFor(definition), ...config }
+  node.status = 'idle'
+  return node
+}
+
+function portName(
+  node: AbstractNode,
+  direction: 'inputs' | 'outputs',
+  interfaceId: string,
+): string {
+  for (const [name, intf] of Object.entries(node[direction])) {
+    if (intf.id === interfaceId) return name
+  }
+  return ''
+}
+
+function asWorkflowNode(node: AbstractNode): WorkflowNodeInstance | null {
+  const candidate = node as Partial<WorkflowNodeInstance>
+  if (typeof candidate.type !== 'string' || !candidate.position) return null
+  return node as WorkflowNodeInstance
+}
+
+/** Projects the live Baklava graph into the stable workflow model. */
+export function graphToWorkflow(viewModel: IBaklavaViewModel): YdWorkflowGraph {
+  const graph = viewModel.displayedGraph
+  const nodes: YdWorkflowNode[] = []
+  for (const raw of graph.nodes) {
+    const node = asWorkflowNode(raw)
+    if (!node) continue
+    nodes.push({
+      id: node.id,
+      type: node.type,
+      title: node.title,
+      position: { x: node.position.x, y: node.position.y },
+      config: JSON.parse(configJson(node.config ?? {})) as Record<string, unknown>,
+      status: node.status ?? 'idle',
+      ...(node.message ? { message: node.message } : {}),
+    })
+  }
+  const edges = graph.connections.map((connection) => {
+    // Resolve by interface identity: node ids can be replaced after construction.
+    // 通过接口对象身份解析：节点 ID 可能在构造后被替换。
+    const source =
+      graph.nodes.find((node) => Object.values(node.outputs).includes(connection.from)) ??
+      graph.findNodeById(connection.from.nodeId)
+    const target =
+      graph.nodes.find((node) => Object.values(node.inputs).includes(connection.to)) ??
+      graph.findNodeById(connection.to.nodeId)
+    const typed = connection as WorkflowConnection
+    return {
+      id: connection.id,
+      source: source?.id ?? connection.from.nodeId,
+      sourcePort: source
+        ? portName(source, 'outputs', connection.from.id) || connection.from.name
+        : connection.from.name,
+      target: target?.id ?? connection.to.nodeId,
+      targetPort: target
+        ? portName(target, 'inputs', connection.to.id) || connection.to.name
+        : connection.to.name,
+      arrow: typed.arrow ?? 'end',
+      animated: typed.animated ?? false,
+    }
+  })
+  return {
+    version: 1,
+    id: graph.id || 'workflow',
+    name: '',
+    nodes,
+    edges,
+  }
+}
+
+export interface ApplyWorkflowResult {
+  warnings: string[]
+  added: number
+  connected: number
+}
+
+/**
+ * Replaces the live graph with a workflow model. Unknown node types and dangling or invalid
+ * connections are skipped and reported instead of throwing.
+ * 用工作流模型替换实时图。未知节点类型与悬空或非法连线会被跳过并报告，而不是抛出异常。
+ */
+export function applyWorkflowToBaklava(
+  viewModel: IBaklavaViewModel,
+  model: YdWorkflowGraph,
+  definitions: readonly YdWorkflowNodeDefinition[],
+  titleFor: (definition: YdWorkflowNodeDefinition) => string,
+): ApplyWorkflowResult {
+  const warnings: string[] = []
+  const graph = viewModel.displayedGraph
+  for (const node of [...graph.nodes]) graph.removeNode(node)
+  const definitionMap = new Map(definitions.map((definition) => [definition.type, definition]))
+  const instances = new Map<string, WorkflowNodeInstance>()
+  for (const source of model.nodes) {
+    const definition = definitionMap.get(source.type)
+    if (!definition) {
+      warnings.push(`unsupported_node:${source.type}`)
+      continue
+    }
+    const instance = createWorkflowNodeInstance(
+      definition,
+      source.title || titleFor(definition),
+      source.position,
+      source.config,
+    )
+    instance.id = source.id
+    instance.status = 'idle'
+    for (const intf of [...Object.values(instance.inputs), ...Object.values(instance.outputs)]) {
+      intf.nodeId = source.id
+    }
+    if (!graph.addNode(instance)) {
+      warnings.push(`add_node_failed:${source.id}`)
+      continue
+    }
+    instances.set(source.id, instance)
+  }
+  let connected = 0
+  for (const edge of model.edges) {
+    const source = instances.get(edge.source)
+    const target = instances.get(edge.target)
+    if (!source || !target) {
+      warnings.push(`dangling_edge:${edge.id}`)
+      continue
+    }
+    const from = source.outputs[edge.sourcePort]
+    const to = target.inputs[edge.targetPort]
+    if (!from || !to) {
+      warnings.push(`unknown_port:${edge.id}`)
+      continue
+    }
+    const connection = graph.addConnection(from, to)
+    if (!connection) {
+      warnings.push(`connection_rejected:${edge.id}`)
+      continue
+    }
+    connection.id = edge.id
+    const typedConnection = connection as WorkflowConnection
+    typedConnection.arrow = edge.arrow ?? 'end'
+    typedConnection.animated = edge.animated ?? false
+    connected += 1
+  }
+  return { warnings, added: instances.size, connected }
+}
+
+export function selectedWorkflowNode(viewModel: IBaklavaViewModel): WorkflowNodeInstance | null {
+  const node = viewModel.displayedGraph.selectedNodes[0]
+  return node ? asWorkflowNode(node) : null
+}

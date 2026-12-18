@@ -1,0 +1,9 @@
+/*
+ * React library stylesheet: same semantic tokens and component classes as Vue.
+ * React 库样式表：与 Vue 使用相同的语义 Token 与组件类。
+ */
+@import 'tailwindcss';
+@import '../../tokens/src/theme.css';
+@import '../../tokens/src/base.css';
+@import '../../tokens/src/components.css';
+@source './**/*.{ts,tsx}';

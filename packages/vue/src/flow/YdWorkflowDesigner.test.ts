@@ -1,0 +1,146 @@
+/*
+ * Workflow designer model synchronization regression tests.
+ * 工作流设计器模型同步回归测试。
+ */
+import { mount, type VueWrapper } from '@vue/test-utils'
+import { describe, expect, it } from 'vitest'
+import { defineComponent, h, nextTick, reactive, ref } from 'vue'
+import { createWorkflowNode, type YdWorkflowGraph } from '@yd-uikit/headless'
+import YdWorkflowDesigner from './YdWorkflowDesigner.vue'
+
+function sampleGraph(ids: string[]): YdWorkflowGraph {
+  return {
+    version: 1,
+    id: 'wf',
+    name: '示例',
+    nodes: ids.map((id, index) =>
+      createWorkflowNode('start', { x: index * 200, y: 0 }, { id, title: id }),
+    ),
+    edges: [],
+  }
+}
+
+function footerCounts(wrapper: VueWrapper): [number, number] {
+  const values = wrapper.findAll('.yd-flow-footer .yd-numeric').map((element) => Number(element.text()))
+  return [values[0] ?? -1, values[1] ?? -1]
+}
+
+async function settle(): Promise<void> {
+  await nextTick()
+}
+
+function mountWithViewModel(initial: YdWorkflowGraph) {
+  const model = ref(initial)
+  const Parent = defineComponent({
+    setup() {
+      return () =>
+        h(YdWorkflowDesigner, {
+          modelValue: model.value,
+          'onUpdate:modelValue': (next: YdWorkflowGraph) => {
+            model.value = next
+          },
+        })
+    },
+  })
+  const wrapper = mount(Parent, { attachTo: document.body })
+  return { wrapper, model }
+}
+
+describe('YdWorkflowDesigner model synchronization', () => {
+  it('loads a new external modelValue reference', async () => {
+    const wrapper = mount(YdWorkflowDesigner, {
+      props: { modelValue: sampleGraph(['start']) },
+      attachTo: document.body,
+    })
+    await settle()
+    expect(footerCounts(wrapper)[0]).toBe(1)
+
+    await wrapper.setProps({ modelValue: sampleGraph(['start', 'agent', 'end']) })
+    await settle()
+    expect(footerCounts(wrapper)[0]).toBe(3)
+
+    wrapper.unmount()
+  })
+
+  it('applies in-place deep mutations of an external reactive model', async () => {
+    const model = reactive(sampleGraph(['start']))
+    const wrapper = mount(YdWorkflowDesigner, {
+      props: { modelValue: model },
+      attachTo: document.body,
+    })
+    await settle()
+    expect(footerCounts(wrapper)[0]).toBe(1)
+
+    model.nodes.push(createWorkflowNode('start', { x: 200, y: 0 }, { id: 'agent', title: 'agent' }))
+    await settle()
+    expect(footerCounts(wrapper)[0]).toBe(2)
+
+    wrapper.unmount()
+  })
+
+  it('does not reload its own v-model echo, so local undo history survives', async () => {
+    const { wrapper } = mountWithViewModel(sampleGraph(['start']))
+    await settle()
+    const designer = wrapper.findComponent(YdWorkflowDesigner)
+
+    await wrapper.findAll('.yd-flow-palette-item')[0].trigger('click')
+    await settle()
+    expect(footerCounts(wrapper)[0]).toBe(2)
+    expect(designer.emitted('update:modelValue')).toHaveLength(1)
+    expect(designer.emitted('change')).toHaveLength(1)
+
+    // A reload on the echo would clear BaklavaJS history and make undo a no-op.
+    // 回声若触发重新加载会清空 BaklavaJS 历史，使撤销失效。
+    await wrapper.find('.yd-flow-designer').trigger('keydown', { key: 'z', ctrlKey: true })
+    await settle()
+    expect(footerCounts(wrapper)[0]).toBe(1)
+
+    wrapper.unmount()
+  })
+
+  it('applies in-place edits made by the parent to its own model after the echo', async () => {
+    const { wrapper, model } = mountWithViewModel(sampleGraph(['start']))
+    await settle()
+
+    await wrapper.findAll('.yd-flow-palette-item')[0].trigger('click')
+    await settle()
+    expect(footerCounts(wrapper)[0]).toBe(2)
+
+    // The ref currently holds the model emitted by the designer; mutate it in place.
+    // ref 当前持有设计器发出的模型；对其做原地修改。
+    model.value.nodes.push(createWorkflowNode('start', { x: 400, y: 0 }, { id: 'external', title: 'external' }))
+    await settle()
+    expect(footerCounts(wrapper)[0]).toBe(3)
+
+    wrapper.unmount()
+  })
+
+  it('skips no-op canvas commits without emitting change', async () => {
+    const wrapper = mount(YdWorkflowDesigner, {
+      props: { modelValue: sampleGraph(['start']) },
+      attachTo: document.body,
+    })
+    await settle()
+
+    await wrapper.find('.yd-flow-canvas').trigger('pointerup')
+    await settle()
+    expect(wrapper.emitted('change')).toBeUndefined()
+
+    wrapper.unmount()
+  })
+
+  it('still applies external models in readonly mode', async () => {
+    const wrapper = mount(YdWorkflowDesigner, {
+      props: { modelValue: sampleGraph(['start']), readonly: true },
+      attachTo: document.body,
+    })
+    await settle()
+    expect(footerCounts(wrapper)[0]).toBe(1)
+
+    await wrapper.setProps({ modelValue: sampleGraph(['start', 'agent']) })
+    await settle()
+    expect(footerCounts(wrapper)[0]).toBe(2)
+
+    wrapper.unmount()
+  })
+})

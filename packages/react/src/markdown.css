@@ -1,0 +1,5 @@
+/*
+ * Optional KaTeX stylesheet for @yd-uikit/react/markdown.
+ * @yd-uikit/react/markdown 的可选 KaTeX 样式表。
+ */
+@import 'katex/dist/katex.min.css';

@@ -1,0 +1,54 @@
+# 变更日志
+
+## 0.1.0 — 2026-12-18
+
+首个工程基线。
+
+### 新增
+
+- pnpm 单仓：`@yd-uikit/tokens`、`icons`、`headless`、`vue`、`react`。
+- Tailwind CSS v4 语义 Token、明暗主题、密度、24 列栅格、工作台流式布局。
+- 离线 Iconify Lucide 子集（218 图标/13 别名）与构建/校验门禁。
+- Vue 3 组件集：表单、按钮、选择/日期/时间、反馈、浮层、数据表/虚拟表、两种分页、虚拟列表、日志、图表、AI 会话、标签页、树、导航、向导、布局、身份控件。
+- React 18/19 核心组件、Provider、Toast、数据/日志/会话、A2UI 与 Markdown 子入口。
+- AI 会话：SSE/WebSocket 流、深度思考实时折叠、Markdown/KaTeX/Mermaid、内嵌 A2UI、消息悬停工具栏、单行/多行输入。
+- Markdown：代码复制、Mermaid 复制源码/导出 SVG、多语言高亮、工具栏优化。
+- A2UI：v1.0/v0.9/v0.8、动态绑定、模板子项、动作回传、Chart 扩展。
+- BaklavaJS 工作流设计器：节点面板、画布、属性检查、校验、自动布局、JSON 导入导出、执行、本地化节点菜单。
+- 中文 CMMI 文档体系、AGENTS.md、CLAUDE.md、用户文档、验证报告。
+
+### 修复
+
+- 虚拟列表/表格/日志：修复总高度不更新、空态后视口未测量、追加时丢失实测高度；新增动态追加回归测试。
+- 会话与日志：流式增量按帧合并，WebSocket 正常关闭后正确结束流式状态；React 日志容器始终挂载以测量视口。
+- 日志缓冲改为环形窗口 + 摊销压缩，避免每条日志 O(n) 复制；换行日志启用 `content-visibility` 跳过离屏布局。
+- Markdown：主题 observer 共享；SSR 无 DOM 时降级为纯文本代码块；编辑器 Tab 不再形成焦点陷阱；流式更新 48ms 合并解析，React 渲染器 memo 化。
+- 可访问性：恢复输入/选择器键盘焦点指示；树复选框移出 Tab 序列；补齐 Select/Tabs/表格的键盘与 ARIA 关联。
+- A2UI：按 surface 独立版本号刷新，Vue/React 表面只响应当前 surface 的更新；长列表项启用 `content-visibility`。
+- 大列表：Vue Select/SearchSelect、YdTransfer、YdMenuTree 与 React YdSelect 超过阈值后启用窗口化虚拟滚动，保留键盘、ARIA、搜索与选择语义。
+- 演练场：新增完整中英文词典，App 外壳、导航、租户与六个 Demo 的文案随语言切换实时更新并持久化。
+- 工作流：深监听比较改为微任务合并，提交增加脏检查与布局指纹，减少整图 JSON 序列化与重复 loadModel。
+- 门禁：新增 `verify:size` 消费端体积检查；新增本地 SSE 端到端集成测试。
+- 样式与响应式：修复 24 列栅格窄屏横向滚动、演练场 Tailwind 工具类缺失、小屏头部溢出与租户入口图标化、聊天提示换行、禁用/暗色状态对比度。
+- 发布：禁用 declaration map；离线门禁覆盖全部构建目录并阻断 source map。
+
+### 变更
+
+- 项目许可调整为 Apache License 2.0，发布包随附 `LICENSE` 与 `NOTICE`。
+- README 与需求/项目文档明确“企业级、AI 友好、开箱即用、多项目成功实践”的产品定位。
+- 悬停/指针焦点平面化，不产生装饰性高亮；键盘 `:focus-visible` 保留最小指示。
+- 工作台默认铺满宽度，宽屏两侧不留白。
+- 分页下拉与输入框高度对齐；选择器选项增加 2px 间距。
+- 工作流节点菜单改为 body 级本地化菜单，避免被节点裁剪。
+- A2UI 按钮中的文本继承按钮前景色。
+
+### 已知限制
+
+- React 高级视觉组件（工作流设计器、Markdown 编辑器、图表）为 Vue 优先；见 React 复用矩阵。
+- SSE/WebSocket 真实端点需接入项目联调。
+- 自动化 axe/Playwright/视觉回归列入 0.2.0。
+- 移动端与 200% 缩放最终走查待发布前完成。
+
+### 验证
+
+`pnpm verify` 通过：ESLint 0 错误、TypeScript 0 错误、96 个单元测试通过、Vue/React/演练场构建成功、离线门禁（129 资产/6 目录）、图标门禁（218 图标）与体积门禁（vue-core 46.2 KB，45 KB 目标告警）通过。

@@ -1,0 +1,65 @@
+# A2UI 适配设计
+
+## 1. 目标
+
+让智能体以声明式 JSON 驱动公司统一组件，支持 Vue/React 共享协议语义、数据绑定、模板子项、动作回传与显式降级；运行期不执行协议数据。
+
+## 2. 协议版本与消息
+
+| 版本 | 消息 |
+|---|---|
+| v1.0 | `createSurface`、`updateComponents`、`updateDataModel`、`deleteSurface` |
+| v0.9 | 同上（`version: v0.9 / v0.9.1`） |
+| v0.8（归一化） | `beginRendering`、`surfaceUpdate`、`dataModelUpdate`、`deleteSurface` |
+
+`createSurface` 可带 `components`/`dataModel`；`updateComponents` 合并组件；`updateDataModel` 按 JSON Pointer 更新；根组件默认 `root`，缺失时推断无引用组件。
+
+## 3. 数据绑定与模板
+
+- `{'@path':'/user/name'}` 或 `{path:'/user/name'}`；相对路径以当前 `scope` 为基准。
+- 模板子项 `{componentId, path}`：按数据数组展开，每项 `scope = path/index`，键唯一。
+- 动态值支持 `literalString/literalNumber/literalBoolean/literal` 与普通字面量。
+- 函数调用 `{'@call':...}` 不执行，渲染器可扩展；基础目录以外能力显式告警。
+
+## 4. 基础目录映射
+
+| A2UI | YD 组件/元素 |
+|---|---|
+| Text | 文本块（caption/body） |
+| Image / Icon / Video / AudioPlayer | img / 离线图标 / video / audio |
+| Row / Column / List | flex 布局（justify/align/direction/weight） |
+| Card | `.yd-card` |
+| Tabs | `.yd-tablist` + 递归子项 |
+| Modal | YdDialog（trigger/content） |
+| Divider | hr / 竖线 |
+| Button | YdButton（default/primary/borderless） |
+| TextField | YdInput/YdTextarea（shortText/longText/number/obscured） |
+| CheckBox | YdCheckbox |
+| ChoicePicker | YdCheckboxGroup/YdRadioGroup/chips（multipleSelection/mutuallyExclusive/filterable） |
+| Slider | YdSlider（min/max/steps） |
+| DateTimeInput | YdDatePicker + YdTimePicker（Vue）/原生日期时间（React） |
+| **Chart（扩展）** | YdChart（line/bar/area/pie/sparkline） |
+
+## 5. 动作
+
+- v1：`{event:{name,userMessage?,context:{key:DynamicValue}}}` 或 `{functionCall:...}`。
+- v0.8：`{name,context:[{key,value}]}` 归一化。
+- 回传：`{version:'1.0',action:{name,surfaceId,sourceComponentId,timestamp,context}}`。
+- 上下文值在派发时按当前数据模型解析；动作不得触发任意脚本。
+
+## 6. 运行时架构
+
+`A2uiStore`（headless）维护 surfaces/components/data/version，提供 `process`、`childRefs`、`singleChildRef`、`setData`、`buildAction`。Vue/React 渲染器订阅 version，递归渲染；本地交互状态（输入草稿、标签页、弹窗）保存在表面运行时，不回写协议除非绑定路径存在。
+
+## 7. 安全与性能
+
+- 消息必须为对象；组件 ID/类型/属性白名单映射；未知组件显示警示。
+- 路径解析仅 JSON Pointer，禁止 eval；URL 仅允许 http(s)/相对/blob/data 媒体类型。
+- 渲染树深度/列表大小由上屏数据控制；大列表建议虚拟化组件扩展。
+- 主题仅接受合法十六进制颜色；不覆盖组件语义以外样式。
+
+## 8. 测试
+
+- 路径解析/不可变更新/模板展开/动作上下文/v0.8 归一化/未知消息；
+- Vue/React 基础目录渲染、按钮动作、表单写回、Chart 扩展；
+- 恶意/畸形消息不崩溃、不执行代码。

@@ -1,0 +1,197 @@
+/*
+ * YD-UIKit semantic design tokens — the only source of colour, radius, shadow and type values.
+ * YD-UIKit 语义设计 Token —— 颜色、圆角、阴影与字体的唯一真源。
+ *
+ * Consumers import this file inside their Tailwind CSS v4 entry:
+ * 消费方在 Tailwind CSS v4 入口中导入本文件：
+ *   @import "tailwindcss";
+ *   @import "@yd-uikit/tokens/theme.css";
+ */
+
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+@theme {
+  /* Surfaces and text | 表面与文本 */
+  --color-background: #f4f6f9;
+  --color-surface: #ffffff;
+  --color-surface-2: #eef2f7;
+  --color-surface-3: #e2e8f0;
+  --color-foreground: #111827;
+  --color-muted: #4b5563;
+  --color-subtle: #667085;
+  --color-border: #d9e0e9;
+  --color-border-strong: #7c8ea3;
+
+  /* Brand | 品牌 */
+  --color-primary: #175cd3;
+  --color-primary-hover: #124aa8;
+  --color-primary-active: #0f3d8a;
+  --color-on-primary: #ffffff;
+  --color-primary-soft: #e8f0fd;
+  --color-primary-soft-hover: #d7e5fb;
+
+  /* Status | 状态 */
+  --color-danger: #b42318;
+  --color-danger-hover: #912018;
+  --color-on-danger: #ffffff;
+  --color-danger-soft: #fef3f2;
+  --color-success: #067647;
+  --color-success-hover: #05603a;
+  --color-on-success: #ffffff;
+  --color-success-soft: #ecfdf3;
+  --color-warning: #b54708;
+  --color-warning-hover: #93370d;
+  --color-on-warning: #ffffff;
+  --color-warning-soft: #fffaeb;
+  --color-info: #175cd3;
+  --color-info-soft: #eff8ff;
+
+  /* Chart palette | 图表色板 */
+  --color-chart-1: #175cd3;
+  --color-chart-2: #0f766e;
+  --color-chart-3: #b54708;
+  --color-chart-4: #7c3aed;
+  --color-chart-5: #be1250;
+  --color-chart-6: #4b5563;
+
+  /* Interaction and overlays | 交互与遮罩 */
+  --color-focus: rgba(23, 92, 211, 0.42);
+  --color-overlay: rgba(15, 23, 42, 0.55);
+  --color-selection: rgba(23, 92, 211, 0.16);
+
+  /* Typography | 字体 */
+  --font-sans:
+    'PingFang SC', 'Microsoft YaHei', 'Source Han Sans SC', 'Noto Sans SC', 'Segoe UI',
+    system-ui, -apple-system, sans-serif;
+  --font-mono:
+    'JetBrains Mono', 'Cascadia Code', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+
+  /* Shape | 形状 */
+  --radius-control: 6px;
+  --radius-card: 10px;
+  --radius-overlay: 14px;
+
+  /* Elevation | 层级阴影 */
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-raised: 0 2px 8px rgba(15, 23, 42, 0.08);
+  --shadow-overlay: 0 12px 36px rgba(15, 23, 42, 0.16);
+  --shadow-focus: 0 0 0 3px var(--color-focus);
+
+  /* Motion | 动效 */
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-emphasized: cubic-bezier(0.2, 0, 0, 1);
+  --animate-yd-spin: yd-spin 0.8s linear infinite;
+  --animate-yd-pulse: yd-pulse 1.6s var(--ease-standard) infinite;
+}
+
+/*
+ * Dark theme overrides the same token names; components never ship a second theme.
+ * 暗色主题覆盖同名 Token；组件不维护第二套主题。
+ */
+[data-theme='dark'] {
+  --color-background: #0b1017;
+  --color-surface: #121923;
+  --color-surface-2: #182230;
+  --color-surface-3: #223042;
+  --color-foreground: #edf2f7;
+  --color-muted: #a9b6c6;
+  --color-subtle: #8494a7;
+  --color-border: #2a3646;
+  --color-border-strong: #6f8299;
+
+  --color-primary: #84b4ff;
+  --color-primary-hover: #a9c8ff;
+  --color-primary-active: #c7dcff;
+  --color-on-primary: #06152b;
+  --color-primary-soft: #16263c;
+  --color-primary-soft-hover: #1d3350;
+
+  --color-danger: #ff9c92;
+  --color-danger-hover: #ffc0ba;
+  --color-on-danger: #2c0a06;
+  --color-danger-soft: #3a1c19;
+  --color-success: #75e0a7;
+  --color-success-hover: #9cebc0;
+  --color-on-success: #062b18;
+  --color-success-soft: #102e21;
+  --color-warning: #fec84b;
+  --color-warning-hover: #fedf89;
+  --color-on-warning: #33230a;
+  --color-warning-soft: #33270f;
+  --color-info: #84caff;
+  --color-info-soft: #122b3f;
+
+  --color-chart-1: #84b4ff;
+  --color-chart-2: #5eead4;
+  --color-chart-3: #fec84b;
+  --color-chart-4: #c4b5fd;
+  --color-chart-5: #fda4af;
+  --color-chart-6: #cbd5e1;
+
+  --color-focus: rgba(132, 180, 255, 0.55);
+  --color-overlay: rgba(0, 0, 0, 0.66);
+  --color-selection: rgba(132, 180, 255, 0.22);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-raised: 0 2px 10px rgba(0, 0, 0, 0.42);
+  --shadow-overlay: 0 16px 44px rgba(0, 0, 0, 0.55);
+}
+
+/*
+ * Control metrics scale with density, pointer type and root font size, so 100%–200% zoom and
+ * high-DPI displays keep every target usable. Values are rem based on purpose.
+ * 控件尺寸随密度、指针类型与根字号缩放，确保 100%–200% 缩放和高 DPI 显示下仍可用。
+ */
+:root {
+  --yd-control-height-xs: 1.5rem;
+  --yd-control-height-sm: 1.75rem;
+  --yd-control-height-md: 2.125rem;
+  --yd-control-height-lg: 2.5rem;
+  --yd-control-height-xl: 3rem;
+  --yd-control-padding-sm: 0.5rem;
+  --yd-control-padding-md: 0.75rem;
+  --yd-control-padding-lg: 1rem;
+  --yd-icon-sm: 0.875rem;
+  --yd-icon-md: 1rem;
+  --yd-icon-lg: 1.25rem;
+  --yd-touch-target: 2.75rem;
+  --yd-overlay-z: 1000;
+  --yd-popover-z: 1100;
+  --yd-toast-z: 1200;
+  --yd-duration-fast: 120ms;
+  --yd-duration-normal: 180ms;
+}
+
+[data-density='compact'] {
+  --yd-control-height-xs: 1.375rem;
+  --yd-control-height-sm: 1.625rem;
+  --yd-control-height-md: 1.875rem;
+  --yd-control-height-lg: 2.25rem;
+  --yd-control-height-xl: 2.75rem;
+  --yd-control-padding-md: 0.625rem;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --yd-control-height-sm: 2.75rem;
+    --yd-control-height-md: 2.75rem;
+    --yd-control-height-lg: 3rem;
+    --yd-touch-target: 2.75rem;
+  }
+}
+
+@keyframes yd-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes yd-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}

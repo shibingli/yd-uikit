@@ -1,0 +1,546 @@
+/*
+ * React A2UI renderer for the basic catalog. Protocol state is shared with the Vue renderer.
+ * React A2UI 基础目录渲染器。协议状态与 Vue 渲染器共享。
+ */
+import {
+  createA2uiStore,
+  joinA2uiPath,
+  mapA2uiIcon,
+  resolveA2uiBoolean,
+  resolveA2uiNumber,
+  resolveA2uiPath,
+  resolveA2uiStringList,
+  resolveA2uiText,
+  resolveA2uiValue,
+  type A2uiComponent,
+  type A2uiStore,
+  type A2uiSurface,
+} from '@yd-uikit/headless'
+import {
+  createContext,
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type CSSProperties,
+  type ReactNode,
+} from 'react'
+import { YdButton, YdCheckbox, YdInput, YdRadioGroup, YdSlider } from '../primitives'
+import { YdIcon } from '../icon'
+import { YdAlert, YdEmptyState, YdErrorState } from '../feedback'
+import { YdDialog } from '../overlays'
+import { useYdI18n } from '../provider'
+
+interface Runtime {
+  store: A2uiStore
+  surfaceId: string
+  version: number
+  readonly: boolean
+  localValues: Record<string, unknown>
+  activeTabs: Record<string, string>
+  modals: Record<string, boolean>
+  setLocal: (key: string, value: unknown) => void
+  setTab: (key: string, value: string) => void
+  setModal: (key: string, value: boolean) => void
+  dispatch: (sourceId: string, action: unknown, scope: string) => void
+  setData: (path: string, value: unknown) => void
+  renderText?: (text: string, node: A2uiComponent) => ReactNode
+}
+
+const RuntimeContext = createContext<Runtime | null>(null)
+
+function normalizeMessages(input: unknown): unknown[] {
+  if (input === undefined || input === null) return []
+  if (Array.isArray(input)) return input
+  if (typeof input === 'object' && Array.isArray((input as { messages?: unknown[] }).messages)) {
+    return (input as { messages: unknown[] }).messages
+  }
+  return [input]
+}
+
+export interface YdA2uiRendererProps {
+  messages?: unknown
+  store?: A2uiStore
+  loading?: boolean
+  error?: string
+  readonly?: boolean
+  emptyTitle?: string
+  emptyDescription?: string
+  onAction?: (payload: unknown) => void
+  onFunctionCall?: (payload: unknown) => void
+  onError?: (errors: string[]) => void
+  renderText?: (text: string, node: A2uiComponent) => ReactNode
+}
+
+export function YdA2uiRenderer({
+  messages,
+  store: externalStore,
+  loading = false,
+  error = '',
+  readonly = false,
+  emptyTitle,
+  emptyDescription,
+  onAction,
+  onFunctionCall,
+  onError,
+  renderText,
+}: YdA2uiRendererProps) {
+  const { t } = useYdI18n()
+  const [store] = useState(() => externalStore ?? createA2uiStore())
+  const [errors, setErrors] = useState<string[]>([])
+  const processed = useRef(0)
+  const firstMessage = useRef<unknown>(null)
+  const subscribe = useCallback((listener: () => void) => store.subscribe(listener), [store])
+  const version = useSyncExternalStore(
+    subscribe,
+    () => store.version,
+    () => store.version,
+  )
+
+  useEffect(() => {
+    const list = normalizeMessages(messages)
+    if (list.length === 0) {
+      if (processed.current > 0) store.clear()
+      processed.current = 0
+      firstMessage.current = null
+      setErrors([])
+      return
+    }
+    if (list.length < processed.current || (processed.current > 0 && list[0] !== firstMessage.current)) {
+      store.clear()
+      processed.current = 0
+    }
+    firstMessage.current = list[0]
+    if (list.length > processed.current) {
+      const result = store.process(list.slice(processed.current))
+      processed.current = list.length
+      setErrors(result.errors)
+      if (result.errors.length > 0) onError?.(result.errors)
+    }
+  }, [messages, store, onError])
+
+  // Reading version keeps surfaces in sync with protocol updates. | 读取 version 以同步协议更新。
+  void version
+  const surfaces = store.surfaces
+  const resolvedError = error || errors.join('; ')
+
+  return (
+    <div className="yd-a2ui flex min-w-0 flex-col gap-3" aria-label={t('a2ui.surface')}>
+      {loading ? (
+        <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted" role="status">
+          {t('a2ui.loading')}
+        </div>
+      ) : resolvedError ? (
+        <YdErrorState description={resolvedError} retryable={false} compact />
+      ) : surfaces.length === 0 ? (
+        <YdEmptyState
+          icon="bot"
+          title={emptyTitle || t('a2ui.empty')}
+          description={emptyDescription || t('a2ui.empty_description')}
+          compact
+        />
+      ) : (
+        surfaces.map((surface) => (
+          <A2uiSurface
+            key={surface.id}
+            store={store}
+            surfaceId={surface.id}
+            readonly={readonly}
+            renderText={renderText}
+            onAction={onAction}
+            onFunctionCall={onFunctionCall}
+          />
+        ))
+      )}
+    </div>
+  )
+}
+
+const A2uiSurface = memo(function A2uiSurface({
+  store,
+  surfaceId,
+  readonly,
+  renderText,
+  onAction,
+  onFunctionCall,
+}: {
+  store: A2uiStore
+  surfaceId: string
+  readonly: boolean
+  renderText?: (text: string, node: A2uiComponent) => ReactNode
+  onAction?: (payload: unknown) => void
+  onFunctionCall?: (payload: unknown) => void
+}) {
+  const { t } = useYdI18n()
+  const surface = store.getSurface(surfaceId)
+  const [localValues, setLocalValues] = useState<Record<string, unknown>>({})
+  const [activeTabs, setActiveTabs] = useState<Record<string, string>>({})
+  const [modals, setModals] = useState<Record<string, boolean>>({})
+  const subscribeSurface = useCallback((listener: () => void) => store.subscribe(listener), [store])
+  const surfaceVersion = useSyncExternalStore(
+    subscribeSurface,
+    () => store.getSurfaceVersion(surfaceId),
+    () => store.getSurfaceVersion(surfaceId),
+  )
+  void surfaceVersion
+
+  const runtime = useMemo<Runtime>(
+    () => ({
+      store,
+      surfaceId,
+      version: surfaceVersion,
+      readonly,
+      localValues,
+      activeTabs,
+      modals,
+      setLocal: (key, value) => setLocalValues((current) => ({ ...current, [key]: value })),
+      setTab: (key, value) => setActiveTabs((current) => ({ ...current, [key]: value })),
+      setModal: (key, value) => setModals((current) => ({ ...current, [key]: value })),
+      dispatch: (sourceId, action, scope) => {
+        const payload = store.buildAction(surfaceId, sourceId, action, scope)
+        if (payload) {
+          onAction?.(payload)
+          if ('functionCall' in payload) onFunctionCall?.(payload)
+        }
+      },
+      setData: (path, value) => {
+        if (!readonly) store.setData(surfaceId, path, value)
+      },
+      renderText,
+    }),
+    [store, surfaceId, surfaceVersion, readonly, localValues, activeTabs, modals, onAction, onFunctionCall, renderText],
+  )
+
+  if (!surface) return null
+  const label =
+    typeof surface.theme.agentDisplayName === 'string'
+      ? `${t('a2ui.surface')} · ${surface.theme.agentDisplayName}`
+      : t('a2ui.surface')
+  return (
+    <RuntimeContext.Provider value={runtime}>
+      <div className="yd-a2ui-surface" role="group" aria-label={label}>
+        {surface.components.has(surface.rootId) ? (
+          <A2uiNode nodeId={surface.rootId} scope="" />
+        ) : (
+          <div className="yd-empty" role="status">
+            <p className="text-sm text-subtle">{t('a2ui.empty')}</p>
+          </div>
+        )}
+      </div>
+    </RuntimeContext.Provider>
+  )
+})
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function A2uiNode({ nodeId, scope }: { nodeId: string; scope: string }) {
+  const runtime = useContext(RuntimeContext)
+  const { t } = useYdI18n()
+  if (!runtime) throw new Error('A2uiNode must be rendered inside YdA2uiRenderer. | A2uiNode 必须在 YdA2uiRenderer 内渲染。')
+  const surface = runtime.store.getSurface(runtime.surfaceId)
+  const component = surface?.components.get(nodeId)
+  if (!component) return null
+  const nodeType = component.type
+  const props = component.props
+  const data = surface?.data
+
+  const text = (value: unknown) => resolveA2uiText(value, data, scope)
+  const num = (value: unknown, fallback = 0) => resolveA2uiNumber(value, data, scope, fallback)
+  const bool = (value: unknown, fallback = false) => resolveA2uiBoolean(value, data, scope, fallback)
+  const list = (value: unknown) => resolveA2uiStringList(value, data, scope)
+  const children = surface ? runtime.store.childRefs(surface, props.children, scope) : []
+  const single = (key: string) => (surface ? runtime.store.singleChildRef(surface, props[key], scope) : null)
+  const bindingOf = (value: unknown) => {
+    if (!isRecord(value)) return null
+    const path = value['@path'] ?? value.path
+    return typeof path === 'string' ? path : null
+  }
+  const localKey = (name: string) => `${runtime.surfaceId}:${scope}:${nodeId}:${name}`
+  const bound = (value: unknown, name: string) => {
+    const path = bindingOf(value)
+    if (path) return resolveA2uiPath(data, path, scope)
+    if (localKey(name) in runtime.localValues) return runtime.localValues[localKey(name)]
+    return resolveA2uiValue(value, data, scope)
+  }
+  const setBound = (value: unknown, name: string, next: unknown) => {
+    if (runtime.readonly) return
+    const path = bindingOf(value)
+    if (path) runtime.setData(joinA2uiPath(scope, path), next)
+    else runtime.setLocal(localKey(name), next)
+  }
+  const accessibility = isRecord(props.accessibility) ? props.accessibility : {}
+  const accessLabel = typeof accessibility.label === 'string' ? accessibility.label : undefined
+  const required = JSON.stringify(props['@checks'] ?? '').includes('required')
+  const weight = num(props.weight, 0)
+  const weightStyle: CSSProperties | undefined = weight > 0 ? { flexGrow: weight, flexBasis: '0%' } : undefined
+  const dispatch = () => runtime.dispatch(nodeId, props.action, scope)
+  const renderText = runtime.renderText
+
+  const wrap = (content: ReactNode) => (
+    <div className="min-w-0" style={weightStyle} data-a2ui-type={nodeType} data-a2ui-id={nodeId}>
+      {content}
+    </div>
+  )
+
+  if (nodeType === 'Text') {
+    const value = text(props.text)
+    return wrap(
+      <span className={props.variant === 'caption' ? 'yd-a2ui-text block whitespace-pre-wrap text-xs text-muted' : 'yd-a2ui-text block whitespace-pre-wrap text-sm text-foreground'}>
+        {renderText ? renderText(value, component) : value}
+      </span>,
+    )
+  }
+  if (nodeType === 'Image') {
+    return wrap(
+      <img
+        src={text(props.url)}
+        alt={text(props.description) || t('a2ui.image_alt')}
+        loading="lazy"
+        decoding="async"
+        style={{ maxWidth: '100%', borderRadius: '8px', objectFit: String(props.fit ?? 'fill') as CSSProperties['objectFit'] }}
+      />,
+    )
+  }
+  if (nodeType === 'Icon') {
+    const raw = props.name
+    if (isRecord(raw) && 'svgPath' in raw) {
+      return wrap(
+        <svg viewBox="0 0 24 24" width={20} height={20} fill="none" stroke="currentColor" strokeWidth={2} aria-label={accessLabel} aria-hidden={!accessLabel || undefined}>
+          <path d={text(raw.svgPath)} />
+        </svg>,
+      )
+    }
+    return wrap(<YdIcon name={mapA2uiIcon(resolveA2uiValue(raw, data, scope))} size={20} title={accessLabel} decorative={!accessLabel} />)
+  }
+  if (nodeType === 'Video') {
+    return wrap(<video src={text(props.url)} controls preload="metadata" className="max-h-80 w-full rounded-card bg-black" />)
+  }
+  if (nodeType === 'AudioPlayer') {
+    return wrap(
+      <div className="flex flex-col gap-1">
+        {props.description ? <p className="text-xs text-muted">{text(props.description)}</p> : null}
+        <audio src={text(props.url)} controls preload="metadata" className="w-full" />
+      </div>,
+    )
+  }
+  if (nodeType === 'Row' || nodeType === 'Column' || nodeType === 'List') {
+    const direction = nodeType === 'Row' ? 'row' : nodeType === 'Column' ? 'column' : props.direction === 'horizontal' ? 'row' : 'column'
+    const justifyContent =
+      props.justify === 'center' ? 'center' : props.justify === 'end' ? 'flex-end' : props.justify === 'spaceBetween' ? 'space-between' : props.justify === 'spaceAround' ? 'space-around' : props.justify === 'spaceEvenly' ? 'space-evenly' : 'flex-start'
+    const alignItems = props.align === 'center' ? 'center' : props.align === 'end' ? 'flex-end' : props.align === 'start' ? 'flex-start' : 'stretch'
+    return wrap(
+      <div className={nodeType === 'List' ? 'yd-a2ui-list flex min-w-0 flex-wrap gap-2' : 'flex min-w-0 flex-wrap gap-3'} style={{ flexDirection: direction, justifyContent, alignItems }}>
+        {children.map((ref) => <A2uiNode key={ref.key} nodeId={ref.id} scope={ref.scope} />)}
+      </div>,
+    )
+  }
+  if (nodeType === 'Card') {
+    const child = single('child')
+    return wrap(
+      <div className="yd-card p-3">
+        {child ? <A2uiNode nodeId={child.id} scope={child.scope} /> : null}
+      </div>,
+    )
+  }
+  if (nodeType === 'Tabs') {
+    const tabs = (Array.isArray(props.tabs) ? props.tabs : Array.isArray(props.tabItems) ? props.tabItems : []).filter(isRecord)
+    const key = `${runtime.surfaceId}:${nodeId}:${scope}:tabs`
+    const ids = tabs.map((tab) => (typeof tab.child === 'string' ? tab.child : isRecord(tab.child) && typeof tab.child.id === 'string' ? tab.child.id : ''))
+    const active = runtime.activeTabs[key] && ids.includes(runtime.activeTabs[key]) ? runtime.activeTabs[key] : ids[0] ?? ''
+    return wrap(
+      <div className="flex flex-col gap-3">
+        <div className="yd-tablist" role="tablist" aria-label={accessLabel || t('a2ui.tabs')}>
+          {tabs.map((tab, index) => (
+            <button key={ids[index]} type="button" className="yd-tab" role="tab" aria-selected={ids[index] === active} onClick={() => runtime.setTab(key, ids[index])}>
+              {text(tab.title)}
+            </button>
+          ))}
+        </div>
+        {active ? <A2uiNode key={active} nodeId={active} scope={scope} /> : null}
+      </div>,
+    )
+  }
+  if (nodeType === 'Modal') {
+    const trigger = single('trigger')
+    const content = single('content')
+    const key = `${runtime.surfaceId}:${nodeId}:${scope}:modal`
+    const open = Boolean(runtime.modals[key])
+    return wrap(
+      <>
+        {trigger ? (
+          <div onClick={() => runtime.setModal(key, true)}>
+            <A2uiNode nodeId={trigger.id} scope={trigger.scope} />
+          </div>
+        ) : null}
+        <YdDialog open={open} onOpenChange={(value) => runtime.setModal(key, value)} title={accessLabel || t('a2ui.surface')}>
+          {content ? <A2uiNode nodeId={content.id} scope={content.scope} /> : null}
+        </YdDialog>
+      </>,
+    )
+  }
+  if (nodeType === 'Divider') {
+    return wrap(props.axis === 'vertical' ? <span className="inline-block h-5 w-px bg-border" /> : <hr className="yd-divider my-1" />)
+  }
+  if (nodeType === 'Button') {
+    const child = single('child')
+    return wrap(
+      <YdButton
+        variant={props.variant === 'primary' ? 'solid' : props.variant === 'borderless' ? 'ghost' : 'outline'}
+        tone={props.variant === 'primary' ? 'primary' : 'neutral'}
+        size="sm"
+        aria-label={accessLabel}
+        onClick={dispatch}
+      >
+        {child ? <A2uiNode nodeId={child.id} scope={child.scope} /> : null}
+      </YdButton>,
+    )
+  }
+  if (nodeType === 'TextField') {
+    const longText = props.variant === 'longText'
+    return wrap(
+      <label className="yd-field">
+        <span className="yd-label" data-required={required || undefined}>{text(props.label)}</span>
+        {longText ? (
+          <textarea
+            className="yd-textarea"
+            rows={4}
+            value={String(bound(props.value, 'value') ?? '')}
+            placeholder={text(props.placeholder)}
+            aria-label={accessLabel}
+            disabled={runtime.readonly}
+            onChange={(event) => setBound(props.value, 'value', event.target.value)}
+          />
+        ) : (
+          <YdInput
+            type={props.variant === 'number' ? 'number' : props.variant === 'obscured' ? 'password' : 'text'}
+            value={String(bound(props.value, 'value') ?? '')}
+            placeholder={text(props.placeholder)}
+            ariaLabel={accessLabel}
+            disabled={runtime.readonly}
+            onChange={(value) => setBound(props.value, 'value', props.variant === 'number' ? (value === '' ? '' : Number(value)) : value)}
+          />
+        )}
+      </label>,
+    )
+  }
+  if (nodeType === 'CheckBox') {
+    return wrap(
+      <YdCheckbox
+        checked={Boolean(bound(props.value, 'value'))}
+        label={text(props.label)}
+        ariaLabel={accessLabel}
+        disabled={runtime.readonly}
+        onChange={(checked) => setBound(props.value, 'value', checked)}
+      />,
+    )
+  }
+  if (nodeType === 'ChoicePicker') {
+    const options = (Array.isArray(props.options) ? props.options : []).filter(isRecord).map((option) => ({
+      value: String(option.value ?? ''),
+      label: text(option.label),
+    }))
+    const values = list(bound(props.value, 'value'))
+    const multiple = props.variant === 'multipleSelection'
+    if (!multiple && props.displayStyle !== 'chips') {
+      return wrap(
+        <fieldset className="m-0 border-0 p-0">
+          <legend className="yd-label mb-2" data-required={required || undefined}>{text(props.label)}</legend>
+          <YdRadioGroup
+            options={options}
+            value={values[0]}
+            disabled={runtime.readonly}
+            onChange={(value) => setBound(props.value, 'value', [value])}
+          />
+        </fieldset>,
+      )
+    }
+    return wrap(
+      <fieldset className="m-0 border-0 p-0">
+        <legend className="yd-label mb-2" data-required={required || undefined}>{text(props.label)}</legend>
+        <div className={props.displayStyle === 'chips' ? 'flex flex-wrap gap-1.5' : 'flex flex-col gap-2'}>
+          {options.map((option) => {
+            const selected = values.includes(option.value)
+            if (props.displayStyle === 'chips') {
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  className="yd-a2ui-choice"
+                  data-selected={selected || undefined}
+                  aria-pressed={selected}
+                  disabled={runtime.readonly}
+                  onClick={() => {
+                    if (multiple) {
+                      const set = new Set(values)
+                      if (set.has(option.value)) set.delete(option.value)
+                      else set.add(option.value)
+                      setBound(props.value, 'value', [...set])
+                    } else {
+                      setBound(props.value, 'value', [option.value])
+                    }
+                  }}
+                >
+                  {option.label}
+                </button>
+              )
+            }
+            return (
+              <YdCheckbox
+                key={option.value}
+                checked={selected}
+                label={option.label}
+                disabled={runtime.readonly}
+                onChange={(checked) => {
+                  if (multiple) {
+                    const set = new Set(values)
+                    if (checked) set.add(option.value)
+                    else set.delete(option.value)
+                    setBound(props.value, 'value', [...set])
+                  } else {
+                    setBound(props.value, 'value', checked ? [option.value] : [])
+                  }
+                }}
+              />
+            )
+          })}
+        </div>
+      </fieldset>,
+    )
+  }
+  if (nodeType === 'Slider') {
+    return wrap(
+      <YdSlider
+        value={num(bound(props.value, 'value'), num(props.min, 0))}
+        min={num(props.min, 0)}
+        max={num(props.max, 100)}
+        step={num(props.steps, 0) > 1 ? (num(props.max, 100) - num(props.min, 0)) / (num(props.steps, 1) - 1) : 1}
+        label={text(props.label)}
+        disabled={runtime.readonly}
+        onChange={(value) => setBound(props.value, 'value', value)}
+      />,
+    )
+  }
+  if (nodeType === 'DateTimeInput') {
+    const value = String(bound(props.value, 'value') ?? '')
+    const showDate = bool(props.enableDate) || (!bool(props.enableTime) && !bool(props.enableDate))
+    const showTime = bool(props.enableTime) || (!bool(props.enableTime) && !bool(props.enableDate))
+    const inputType = showDate && showTime ? 'datetime-local' : showDate ? 'date' : 'time'
+    return wrap(
+      <label className="yd-field">
+        <span className="yd-label">{text(props.label)}</span>
+        <YdInput type={inputType} value={value} disabled={runtime.readonly} onChange={(next) => setBound(props.value, 'value', next)} />
+      </label>,
+    )
+  }
+  return wrap(
+    <YdAlert tone="warning" title={t('a2ui.unsupported_component', { type: nodeType })}>
+      {nodeType}
+    </YdAlert>,
+  )
+}
