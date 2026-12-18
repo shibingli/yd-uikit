@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Flattened tree menu with filtering, selection, cascading checks and roving keyboard focus.
  * 扁平化渲染的菜单树，支持筛选、选择、级联勾选与漫游键盘焦点。
@@ -491,7 +492,7 @@ const treeLabel = computed(() => props.ariaLabel || t('tree.label'))
       role="tree"
       :aria-label="treeLabel"
       :aria-multiselectable="checkable ? 'true' : undefined"
-      :style="containerStyle"
+      v-yd-style="containerStyle"
       @keydown="onKeydown"
       @scroll.passive="handleScroll"
     >
@@ -499,7 +500,7 @@ const treeLabel = computed(() => props.ariaLabel || t('tree.label'))
         data-tree-spacer
         role="none"
         :class="virtualized ? undefined : 'flex flex-col gap-0.5'"
-        :style="
+        v-yd-style="
           virtualized
             ? { position: 'relative', height: `${totalSize}px`, flexShrink: 0 }
             : undefined
@@ -512,7 +513,7 @@ const treeLabel = computed(() => props.ariaLabel || t('tree.label'))
           :data-tree-key="row.node.key"
           :data-selected="selected === row.node.key ? 'true' : undefined"
           :data-disabled="isDisabled(row.node) ? 'true' : undefined"
-          :style="rowStyle(row)"
+          v-yd-style="rowStyle(row)"
           role="treeitem"
           :aria-level="row.level + 1"
           :aria-expanded="row.hasChildren ? (row.expanded ? 'true' : 'false') : undefined"

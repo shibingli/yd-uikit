@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Linear progress with determinate and indeterminate modes.
  * 支持确定与不确定模式的线性进度条。
@@ -54,7 +55,7 @@ const ariaLabel = computed(() => props.label || t('progress.label'))
       :aria-valuenow="indeterminate ? undefined : value"
       :aria-valuetext="indeterminate ? t('progress.indeterminate') : `${Math.round(percent)}%`"
     >
-      <div class="yd-progress-bar" :style="indeterminate ? undefined : { width: `${percent}%` }" />
+      <div class="yd-progress-bar" v-yd-style="indeterminate ? undefined : { width: `${percent}%` }" />
     </div>
   </div>
 </template>

@@ -1095,6 +1095,14 @@
     white-space: nowrap;
   }
 
+  .yd-table-select-col {
+    width: 2.75rem;
+  }
+
+  .yd-table-actions-col {
+    width: 5rem;
+  }
+
   .yd-table tbody tr:last-child td {
     border-bottom: 0;
   }
@@ -3054,6 +3062,11 @@
 
 .hover\:shadow-raised:hover {
   box-shadow: var(--shadow-card);
+}
+
+/* Mobile shell drawer width without an inline style attribute. | 移动端外壳抽屉宽度，不使用内联样式属性。 */
+.yd-shell-mobile-drawer {
+  width: min(18rem, 88vw);
 }
 
 /* Visible fallback for icons missing from the offline subset. | 离线子集中缺失图标的可见占位。 */

@@ -254,7 +254,7 @@ importers:
   apps/playground:
     dependencies:
       '@yd-uikit/vue':
-        specifier: 0.1.1
+        specifier: 0.1.2
         version: link:../../packages/vue
       baklavajs:
         specifier: 2.8.1
@@ -306,13 +306,13 @@ importers:
   packages/react:
     dependencies:
       '@yd-uikit/headless':
-        specifier: 0.1.1
+        specifier: 0.1.2
         version: link:../headless
       '@yd-uikit/icons':
-        specifier: 0.1.1
+        specifier: 0.1.2
         version: link:../icons
       '@yd-uikit/tokens':
-        specifier: 0.1.1
+        specifier: 0.1.2
         version: link:../tokens
     devDependencies:
       '@types/markdown-it':
@@ -351,13 +351,13 @@ importers:
   packages/vue:
     dependencies:
       '@yd-uikit/headless':
-        specifier: 0.1.1
+        specifier: 0.1.2
         version: link:../headless
       '@yd-uikit/icons':
-        specifier: 0.1.1
+        specifier: 0.1.2
         version: link:../icons
       '@yd-uikit/tokens':
-        specifier: 0.1.1
+        specifier: 0.1.2
         version: link:../tokens
     devDependencies:
       '@types/markdown-it':

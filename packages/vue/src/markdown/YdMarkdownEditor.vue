@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Markdown editor with toolbar, split preview, KaTeX formula dialog and full screen.
  * Markdown 编辑器，提供工具栏、分栏预览、KaTeX 公式对话框与全屏。
@@ -274,7 +275,7 @@ defineExpose({ focus: () => textareaRef.value?.focus() })
     :data-mode="mode"
     :data-fullscreen="fullscreen ? 'true' : undefined"
     :data-invalid="invalid ? 'true' : undefined"
-    :style="fullscreen ? undefined : { height, minHeight }"
+    v-yd-style="fullscreen ? undefined : { height, minHeight }"
     @keydown="onEscapeDialog"
   >
     <div v-if="showToolbar" class="yd-md-toolbar" role="toolbar" :aria-label="t('markdown.toolbar')">

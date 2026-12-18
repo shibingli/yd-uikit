@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * 24-column responsive grid row. Columns may reflow at xs/sm/md/lg/xl/2xl.
  * 24 列响应式网格行，列可在 xs/sm/md/lg/xl/2xl 断点重排。
@@ -33,7 +34,7 @@ const style = computed(() => ({
 </script>
 
 <template>
-  <component :is="as" class="yd-row" :style="style">
+  <component :is="as" class="yd-row" v-yd-style="style">
     <slot />
   </component>
 </template>

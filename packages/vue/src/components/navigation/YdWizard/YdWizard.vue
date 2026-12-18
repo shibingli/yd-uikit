@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Multi-step wizard with async validation, optional steps and orientation.
  * 支持异步校验、可选步骤与方向布局的多步向导。
@@ -186,7 +187,7 @@ defineExpose({ next, previous, goTo, validateCurrent })
       </ol>
       <div v-if="showProgress" class="mt-3">
         <div class="h-1 overflow-hidden rounded-full bg-surface-3" role="progressbar" :aria-valuenow="progress" aria-valuemin="0" aria-valuemax="100">
-          <div class="h-full rounded-full bg-primary transition-[width]" :style="{ width: `${progress}%` }" />
+          <div class="h-full rounded-full bg-primary transition-[width]" v-yd-style="{ width: `${progress}%` }" />
         </div>
       </div>
     </nav>

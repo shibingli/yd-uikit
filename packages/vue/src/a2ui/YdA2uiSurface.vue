@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Renders one A2UI surface from a protocol store. All state is resolved through the shared
  * runtime; no protocol data is evaluated as code.
@@ -113,7 +114,7 @@ defineExpose({ store: localStore, surface, version })
 </script>
 
 <template>
-  <div class="yd-a2ui-surface" :style="surfaceStyle" role="group" :aria-label="label">
+  <div class="yd-a2ui-surface" v-yd-style="surfaceStyle" role="group" :aria-label="label">
     <A2uiNode v-if="surface && hasRoot" :key="`${surface.id}:${rootId}`" :node-id="rootId" scope="" />
     <div v-else class="yd-empty" role="status">
       <p class="text-sm text-subtle">{{ t('a2ui.empty') }}</p>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Responsive application shell: collapsible desktop sidebar, mobile drawer and header.
  * 响应式应用外壳：可折叠桌面侧栏、移动端抽屉与页眉。
@@ -111,7 +112,7 @@ defineExpose({ toggleSidebar, closeMobile, isMobile })
 </script>
 
 <template>
-  <div class="yd-app-shell" :style="style" :aria-label="shellLabel">
+  <div class="yd-app-shell" v-yd-style="style" :aria-label="shellLabel">
     <aside
       v-if="!isMobile"
       class="yd-shell-sidebar"
@@ -176,9 +177,8 @@ defineExpose({ toggleSidebar, closeMobile, isMobile })
       <div v-if="isMobile && mobileOpen" class="yd-overlay" data-drawer="true" @click.self="closeMobile">
         <aside
           ref="drawerRef"
-          class="yd-drawer"
+          class="yd-drawer yd-shell-mobile-drawer"
           data-placement="left"
-          style="width: min(18rem, 88vw)"
           role="dialog"
           aria-modal="true"
           :aria-label="t('nav.label')"

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Data table with sorting, selection, states and an optional virtualized row mode.
  * 支持排序、选择、状态以及可选虚拟行模式的数据表格。
@@ -197,7 +198,7 @@ const scrollHeight = computed(() => (props.virtual ? toCssSize(props.height) : u
 </script>
 
 <template>
-  <div ref="containerRef" class="yd-table-wrap" :style="{ height: scrollHeight }" @scroll.passive="handleScroll">
+  <div ref="containerRef" class="yd-table-wrap" v-yd-style="{ height: scrollHeight }" @scroll.passive="handleScroll">
     <div v-if="$slots.toolbar" class="yd-table-toolbar">
       <slot name="toolbar" />
     </div>
@@ -209,13 +210,13 @@ const scrollHeight = computed(() => (props.virtual ? toCssSize(props.height) : u
     >
       <caption class="sr-only">{{ caption || t('table.caption') }}</caption>
       <colgroup>
-        <col v-if="selectable" style="width: 2.75rem" />
+        <col v-if="selectable" class="yd-table-select-col" />
         <col
           v-for="column in columns"
           :key="column.key"
-          :style="column.width ? { width: toCssSize(column.width) } : undefined"
+          v-yd-style="column.width ? { width: toCssSize(column.width) } : undefined"
         />
-        <col v-if="hasActions" style="width: 5rem" />
+        <col v-if="hasActions" class="yd-table-actions-col" />
       </colgroup>
       <thead :class="stickyHeader ? 'sticky top-0 z-[1]' : undefined">
         <tr>
@@ -236,7 +237,7 @@ const scrollHeight = computed(() => (props.virtual ? toCssSize(props.height) : u
             scope="col"
             :class="alignClass(column)"
             :aria-sort="ariaSort(column)"
-            :style="column.width ? { width: toCssSize(column.width) } : undefined"
+            v-yd-style="column.width ? { width: toCssSize(column.width) } : undefined"
           >
             <button
               v-if="column.sortable"
@@ -269,7 +270,7 @@ const scrollHeight = computed(() => (props.virtual ? toCssSize(props.height) : u
           <tr v-for="index in loadingRows" :key="`skeleton-${index}`">
             <td v-if="selectable"><div class="yd-skeleton h-4 w-4" /></td>
             <td v-for="column in columns" :key="column.key">
-              <div class="yd-skeleton h-3" :style="{ width: `${40 + ((index * 17) % 45)}%` }" />
+              <div class="yd-skeleton h-3" v-yd-style="{ width: `${40 + ((index * 17) % 45)}%` }" />
             </td>
             <td v-if="hasActions"><div class="yd-skeleton ml-auto h-3 w-14" /></td>
           </tr>
@@ -298,13 +299,13 @@ const scrollHeight = computed(() => (props.virtual ? toCssSize(props.height) : u
         </tr>
         <template v-else>
           <tr v-if="virtualEnabled && topSpacer > 0" aria-hidden="true">
-            <td :colspan="columnCount" :style="{ height: `${topSpacer}px`, padding: 0, border: 0 }" />
+            <td :colspan="columnCount" v-yd-style="{ height: `${topSpacer}px`, padding: 0, border: 0 }" />
           </tr>
           <tr
             v-for="entry in displayRows"
             :key="entry.key"
             :data-selected="selectedSet.has(rowId(entry.row, entry.index)) ? 'true' : undefined"
-            :style="virtualEnabled ? { height: `${rowHeight}px` } : undefined"
+            v-yd-style="virtualEnabled ? { height: `${rowHeight}px` } : undefined"
             :tabindex="clickable ? 0 : undefined"
             :class="clickable ? 'cursor-pointer outline-none focus-visible:bg-surface-2' : undefined"
             :aria-label="clickable ? rowName(entry.row, entry.index) : undefined"
@@ -339,7 +340,7 @@ const scrollHeight = computed(() => (props.virtual ? toCssSize(props.height) : u
             </td>
           </tr>
           <tr v-if="virtualEnabled && bottomSpacer > 0" aria-hidden="true">
-            <td :colspan="columnCount" :style="{ height: `${bottomSpacer}px`, padding: 0, border: 0 }" />
+            <td :colspan="columnCount" v-yd-style="{ height: `${bottomSpacer}px`, padding: 0, border: 0 }" />
           </tr>
         </template>
       </tbody>

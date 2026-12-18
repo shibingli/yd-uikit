@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Accessible loading indicator with a token-driven size.
  * 使用 Token 尺寸的无障碍加载指示器。
@@ -27,7 +28,7 @@ const style = computed(() => {
 <template>
   <span
     class="yd-spinner"
-    :style="style"
+    v-yd-style="style"
     :role="decorative ? undefined : 'status'"
     :aria-label="decorative ? undefined : label || undefined"
     :aria-hidden="decorative ? 'true' : undefined"

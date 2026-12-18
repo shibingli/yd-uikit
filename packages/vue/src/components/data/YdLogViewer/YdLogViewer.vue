@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Real-time log surface: fixed or streaming, follow/pause, filter, export, virtual rows.
  * 实时日志面板：固定或流式、跟随/暂停、筛选、导出与虚拟行。
@@ -264,15 +265,15 @@ defineExpose({ scrollToBottom, entries: filtered })
     <div v-else-if="filtered.length === 0" class="py-10 text-center text-sm text-subtle" role="status">
       {{ t('log.empty') }}
     </div>
-    <div v-else ref="containerRef" class="yd-log-body" :style="{ height }" role="log" :aria-label="listLabel" @scroll.passive="handleScroll">
-      <div v-if="virtualEnabled" class="yd-log-inner" :style="{ height: `${totalSize}px` }">
+    <div v-else ref="containerRef" class="yd-log-body" v-yd-style="{ height }" role="log" :aria-label="listLabel" @scroll.passive="handleScroll">
+      <div v-if="virtualEnabled" class="yd-log-inner" v-yd-style="{ height: `${totalSize}px` }">
         <div
           v-for="row in virtualRows"
           :key="row.entry.id || row.item.index"
           class="yd-log-row"
           data-virtual="true"
           :data-level="row.entry.level"
-          :style="{ transform: `translateY(${row.item.start}px)`, height: `${row.item.size ?? rowHeight}px` }"
+          v-yd-style="{ transform: `translateY(${row.item.start}px)`, height: `${row.item.size ?? rowHeight}px` }"
         >
           <span class="yd-log-time">{{ rowTime(row.entry) }}</span>
           <span class="yd-log-level">{{ String(row.entry.level).toUpperCase() }}</span>

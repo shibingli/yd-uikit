@@ -1,5 +1,20 @@
 # 变更日志
 
+## 0.1.2 — 2026-12-18
+
+减小 npm 包体积，无公共 API 变更。
+
+### 优化
+
+- KaTeX 字体只随包发布 WOFF2（目标浏览器均支持），移除冗余 WOFF/TTF。
+- `@yd-uikit/vue` tarball 由约 993 KB 降至约 445 KB；`@yd-uikit/react` 由约 919 KB 降至约 372 KB。
+- Vue 动态样式改为 `v-yd-style` CSSOM 指令，SSR 不输出内联 `style` 属性；静态宽度改用 CSS 类，支持严格 CSP `style-src-attr 'none'`。
+- 5 个包及工作区依赖统一升级至 `0.1.2`。
+
+### 验证
+
+- `pnpm verify` 通过；本地 npm pack 体积与 Node ESM 导入冒烟通过。
+
 ## 0.1.1 — 2026-12-18
 
 修复发布包在 Node ESM 环境下的导入问题。

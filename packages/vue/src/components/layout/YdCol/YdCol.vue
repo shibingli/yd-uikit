@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Responsive grid column. Span values are 1–24; breakpoint props override the base span.
  * 响应式网格列，跨度为 1–24；断点属性覆盖基础跨度。
@@ -62,7 +63,7 @@ const style = computed(() => {
     :is="as"
     class="yd-col"
     :data-offset="offset > 0 ? 'true' : undefined"
-    :style="style"
+    v-yd-style="style"
   >
     <slot />
   </component>

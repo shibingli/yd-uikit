@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Combobox with optional search, groups, async options and multiple selection.
  * 支持可选检索、分组、异步选项与多选的组合框。
@@ -778,14 +779,14 @@ defineExpose({
           role="listbox"
           :aria-multiselectable="multiple ? 'true' : undefined"
           :aria-label="ariaLabel || t('select.placeholder')"
-          :style="virtualized ? { paddingTop: '0', paddingBottom: '0' } : undefined"
+          v-yd-style="virtualized ? { paddingTop: '0', paddingBottom: '0' } : undefined"
           @scroll.passive="onOptionsScroll"
         >
           <div
             v-if="renderedRows.length > 0"
             :data-yd-select-virtual="virtualized ? 'true' : undefined"
             :class="virtualized ? 'relative w-full' : undefined"
-            :style="
+            v-yd-style="
               virtualized ? { height: `${totalSize}px`, flexShrink: '0' } : { display: 'contents' }
             "
           >
@@ -793,7 +794,7 @@ defineExpose({
               <div
                 v-if="entry.row.kind === 'group'"
                 class="yd-menu-label"
-                :style="virtualRowStyle(entry)"
+                v-yd-style="virtualRowStyle(entry)"
               >
                 {{ entry.row.label }}
               </div>
@@ -807,7 +808,7 @@ defineExpose({
                 :aria-setsize="virtualized ? displayOptions.length : undefined"
                 :aria-posinset="virtualized ? entry.row.index + 1 : undefined"
                 :data-active="activeIndex === entry.row.index ? 'true' : undefined"
-                :style="virtualRowStyle(entry)"
+                v-yd-style="virtualRowStyle(entry)"
                 @mouseenter="!entry.row.option.disabled && (activeIndex = entry.row.index)"
                 @mousedown.prevent
                 @click="choose(entry.row.option)"

@@ -1,6 +1,6 @@
 {
   "name": "yd-uikit",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "type": "module",
   "description": "YD-UIKit — company-wide Vue 3 first UI/UX component system with Tailwind CSS v4 and offline Iconify",

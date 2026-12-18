@@ -1,4 +1,5 @@
 <script setup lang="ts" generic="T">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Fixed-height virtual list. Only visible rows plus overscan are mounted.
  * 固定行高虚拟列表，仅挂载可见行与缓冲行。
@@ -72,7 +73,7 @@ defineExpose({ scrollToIndex, scrollToBottom, scrollTop: (value: number) => {
   <div
     ref="containerRef"
     class="relative overflow-y-auto overscroll-contain"
-    :style="{ height: toSize(height) }"
+    v-yd-style="{ height: toSize(height) }"
     :role="role"
     :aria-label="ariaLabel"
     @scroll.passive="handleScroll"
@@ -80,12 +81,12 @@ defineExpose({ scrollToIndex, scrollToBottom, scrollTop: (value: number) => {
     <div v-if="empty" class="grid h-full place-items-center">
       <slot name="empty" />
     </div>
-    <div v-else class="relative w-full" :style="{ height: `${totalSize}px` }">
+    <div v-else class="relative w-full" v-yd-style="{ height: `${totalSize}px` }">
       <div
         v-for="row in virtualRows"
         :key="row.key"
         class="absolute inset-x-0 top-0"
-        :style="{ transform: `translateY(${row.item.start}px)`, height: `${row.item.size}px` }"
+        v-yd-style="{ transform: `translateY(${row.item.start}px)`, height: `${row.item.size}px` }"
         role="listitem"
         :aria-setsize="items.length"
         :aria-posinset="row.item.index + 1"

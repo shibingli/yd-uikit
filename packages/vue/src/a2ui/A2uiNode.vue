@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Recursive A2UI basic-catalog renderer. Unknown components fail visibly instead of silently.
  * 递归 A2UI 基础目录渲染器。未知组件显式失败，而不是静默丢弃。
@@ -372,7 +373,7 @@ const chartType = computed<'line' | 'bar' | 'area' | 'pie' | 'sparkline'>(() => 
   <div
     v-if="component"
     class="min-w-0"
-    :style="weightStyle"
+    v-yd-style="weightStyle"
     :data-a2ui-type="nodeType"
     :data-a2ui-id="nodeId"
   >
@@ -390,7 +391,7 @@ const chartType = computed<'line' | 'bar' | 'area' | 'pie' | 'sparkline'>(() => 
         v-if="imageUrl"
         :src="imageUrl"
         :alt="imageDescription || t('a2ui.image_alt')"
-        :style="imageStyle"
+        v-yd-style="imageStyle"
         loading="lazy"
         decoding="async"
         class="block"
@@ -444,7 +445,7 @@ const chartType = computed<'line' | 'bar' | 'area' | 'pie' | 'sparkline'>(() => 
     </template>
 
     <template v-else-if="nodeType === 'Row'">
-      <div class="yd-a2ui-row flex min-w-0 flex-wrap gap-3" :style="rowStyle">
+      <div class="yd-a2ui-row flex min-w-0 flex-wrap gap-3" v-yd-style="rowStyle">
         <A2uiNode
           v-for="child in childRefs"
           :key="child.key"
@@ -455,7 +456,7 @@ const chartType = computed<'line' | 'bar' | 'area' | 'pie' | 'sparkline'>(() => 
     </template>
 
     <template v-else-if="nodeType === 'Column'">
-      <div class="yd-a2ui-column flex min-w-0 flex-col gap-3" :style="columnStyle">
+      <div class="yd-a2ui-column flex min-w-0 flex-col gap-3" v-yd-style="columnStyle">
         <A2uiNode
           v-for="child in childRefs"
           :key="child.key"
@@ -466,7 +467,7 @@ const chartType = computed<'line' | 'bar' | 'area' | 'pie' | 'sparkline'>(() => 
     </template>
 
     <template v-else-if="nodeType === 'List'">
-      <div class="yd-a2ui-list flex min-w-0 gap-2" :style="listStyle">
+      <div class="yd-a2ui-list flex min-w-0 gap-2" v-yd-style="listStyle">
         <A2uiNode
           v-for="child in childRefs"
           :key="child.key"

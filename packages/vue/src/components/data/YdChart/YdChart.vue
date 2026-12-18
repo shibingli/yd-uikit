@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Dependency-free SVG charts with a shared token palette and accessible data table.
  * 无依赖 SVG 图表，共享 Token 色板并提供可访问数据表。
@@ -285,7 +286,7 @@ onBeforeUnmount(() => {
     <div v-else class="relative">
       <svg
         :viewBox="`0 0 ${width} ${height}`"
-        :style="{ height: `${height}px` }"
+        v-yd-style="{ height: `${height}px` }"
         role="img"
         :aria-label="ariaLabel || t('chart.label')"
         @pointermove="onPointerMove"
@@ -408,10 +409,10 @@ onBeforeUnmount(() => {
           stroke-dasharray="3 3"
         />
       </svg>
-      <div v-if="hoverIndex >= 0" class="yd-chart-tooltip" :style="tooltipStyle">
+      <div v-if="hoverIndex >= 0" class="yd-chart-tooltip" v-yd-style="tooltipStyle">
         <p class="font-medium text-foreground">{{ tooltipLabel }}</p>
         <p v-for="(item, index) in hoveredSeriesValues" :key="`${item.label}-${index}`" class="flex items-center gap-1.5">
-          <span class="inline-block size-2 rounded-full" :style="{ background: item.color }" />
+          <span class="inline-block size-2 rounded-full" v-yd-style="{ background: item.color }" />
           <span class="text-muted">{{ item.label }}</span>
           <span class="yd-numeric ml-auto text-foreground">{{ format(item.value) }}</span>
         </p>
@@ -419,7 +420,7 @@ onBeforeUnmount(() => {
     </div>
     <figcaption v-if="showLegend && legendItems.length > 0" class="mt-2 flex flex-wrap gap-x-4 gap-y-1">
       <span v-for="(item, index) in legendItems" :key="`${item.label}-${index}`" class="inline-flex items-center gap-1.5 text-xs text-muted">
-        <span class="inline-block size-2 rounded-full" :style="{ background: item.color }" />
+        <span class="inline-block size-2 rounded-full" v-yd-style="{ background: item.color }" />
         {{ item.label }}
       </span>
     </figcaption>

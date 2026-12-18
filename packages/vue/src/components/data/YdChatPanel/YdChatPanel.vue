@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * AI conversation surface: messages, streaming, attachments, feedback and a composer.
  * Markdown/A2UI rendering is supplied by a message slot or the markdown entry point.
@@ -486,7 +487,7 @@ defineExpose({ scrollToBottom, focus: () => inputRef.value?.focus(), submit })
 </script>
 
 <template>
-  <section class="yd-chat" :style="{ height }" :aria-label="resolvedTitle">
+  <section class="yd-chat" v-yd-style="{ height }" :aria-label="resolvedTitle">
     <header v-if="showHeader" class="yd-chat-header">
       <slot name="header">
         <div class="min-w-0">

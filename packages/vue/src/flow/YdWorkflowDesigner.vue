@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Drag-and-drop workflow designer: palette, canvas, inspector, validation, execution and JSON I/O.
  * 拖拽式工作流设计器：节点面板、画布、属性检查、校验、执行与 JSON 导入导出。
@@ -890,7 +891,7 @@ function onCanvasKeydown(event: KeyboardEvent): void {
   <div
     class="yd-flow yd-flow-designer"
     :data-readonly="readonly ? 'true' : undefined"
-    :style="{ height }"
+    v-yd-style="{ height }"
     :aria-label="ariaLabel || t('flow.title')"
     @keydown="onCanvasKeydown"
   >
@@ -995,7 +996,7 @@ function onCanvasKeydown(event: KeyboardEvent): void {
       class="yd-flow-body"
       :data-palette="paletteVisible ? 'true' : undefined"
       :data-inspector="inspectorVisible ? 'true' : undefined"
-      :style="{ gridTemplateColumns: bodyColumns }"
+      v-yd-style="{ gridTemplateColumns: bodyColumns }"
     >
       <aside v-if="paletteVisible" class="yd-flow-palette" :aria-label="t('flow.palette')">
         <div class="border-b border-border p-2">
@@ -1015,7 +1016,7 @@ function onCanvasKeydown(event: KeyboardEvent): void {
               @dragstart="onPaletteDragStart($event, definition.type)"
               @click="addNode(definition.type)"
             >
-              <span class="grid size-6 shrink-0 place-items-center rounded" :style="{ background: `${definition.color}18`, color: definition.color }">
+              <span class="grid size-6 shrink-0 place-items-center rounded" v-yd-style="{ background: `${definition.color}18`, color: definition.color }">
                 <YdIcon :name="definition.icon" :size="13" decorative />
               </span>
               <span class="min-w-0 flex-1 truncate text-left">{{ t(definition.labelKey) }}</span>

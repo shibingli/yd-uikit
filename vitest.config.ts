@@ -10,6 +10,7 @@ export default defineConfig({
   plugins: [vue()],
   resolve: {
     alias: {
+      '@': fileURLToPath(new URL('./packages/vue/src', import.meta.url)),
       '@yd-uikit/headless': fileURLToPath(new URL('./packages/headless/src/index.ts', import.meta.url)),
       '@yd-uikit/icons': fileURLToPath(new URL('./packages/icons/src/index.ts', import.meta.url)),
       '@yd-uikit/tokens': fileURLToPath(new URL('./packages/tokens/src/index.ts', import.meta.url)),

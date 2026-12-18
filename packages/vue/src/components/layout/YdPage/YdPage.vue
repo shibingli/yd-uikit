@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Centered page container with consistent maximum width and spacing.
  * 居中的页面容器，提供一致的最大宽度与间距。
@@ -38,7 +39,7 @@ const gap = computed(() => {
 </script>
 
 <template>
-  <div class="yd-page flex w-full flex-col" :style="{ maxWidth, padding, gap }">
+  <div class="yd-page flex w-full flex-col" v-yd-style="{ maxWidth, padding, gap }">
     <slot name="header" />
     <slot />
     <slot name="footer" />

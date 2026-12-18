@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Classic application layout with optional header, aside, content and footer.
  * 经典应用布局，支持可选页眉、侧栏、内容与页脚。
@@ -39,7 +40,7 @@ const hasAside = computed(() => Boolean(slots.aside))
 </script>
 
 <template>
-  <div class="yd-layout" :style="style">
+  <div class="yd-layout" v-yd-style="style">
     <header v-if="$slots.header" class="yd-layout-header" :class="stickyHeader ? 'sticky top-0' : undefined">
       <slot name="header" :collapsed="collapsed" />
     </header>

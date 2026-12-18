@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Skeleton placeholder with one or more animated lines.
  * 一行或多行动画占位骨架。
@@ -35,7 +36,7 @@ const style = computed(() => ({
       v-for="line in lines"
       :key="line"
       class="yd-skeleton"
-      :style="line === lines && lines > 1 ? { ...style, width: '65%' } : style"
+      v-yd-style="line === lines && lines > 1 ? { ...style, width: '65%' } : style"
     />
   </div>
 </template>

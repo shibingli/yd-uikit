@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vYdStyle } from '@/directives/ydStyle'
 /*
  * Two-pane transfer control with search, select-all and disabled items.
  * 带检索、全选与禁用项的双栏穿梭框。
@@ -172,7 +173,7 @@ function selectAllTarget(checked: boolean): void {
         <div
           ref="sourceListRef"
           class="yd-transfer-list min-h-0 overflow-y-auto overscroll-contain p-1"
-          :style="{ height }"
+          v-yd-style="{ height }"
           :role="filteredSource.length > 0 ? 'list' : undefined"
           :aria-labelledby="`${autoId}-source`"
           @scroll.passive="handleSourceScroll"
@@ -198,12 +199,12 @@ function selectAllTarget(checked: boolean): void {
               </YdCheckbox>
             </div>
           </div>
-          <div v-else class="yd-transfer-spacer relative w-full" :style="{ height: `${sourceTotalSize}px` }">
+          <div v-else class="yd-transfer-spacer relative w-full" v-yd-style="{ height: `${sourceTotalSize}px` }">
             <div
               v-for="row in sourceRows"
               :key="row.item.value"
               class="yd-transfer-row absolute inset-x-0 top-0 flex items-center overflow-hidden px-2"
-              :style="{ transform: `translateY(${row.virtual.start}px)`, height: `${TRANSFER_ROW_HEIGHT}px` }"
+              v-yd-style="{ transform: `translateY(${row.virtual.start}px)`, height: `${TRANSFER_ROW_HEIGHT}px` }"
               role="listitem"
               :aria-setsize="filteredSource.length"
               :aria-posinset="row.virtual.index + 1"
@@ -294,7 +295,7 @@ function selectAllTarget(checked: boolean): void {
         <div
           ref="targetListRef"
           class="yd-transfer-list min-h-0 overflow-y-auto overscroll-contain p-1"
-          :style="{ height }"
+          v-yd-style="{ height }"
           :role="filteredTarget.length > 0 ? 'list' : undefined"
           :aria-labelledby="`${autoId}-target`"
           @scroll.passive="handleTargetScroll"
@@ -320,12 +321,12 @@ function selectAllTarget(checked: boolean): void {
               </YdCheckbox>
             </div>
           </div>
-          <div v-else class="yd-transfer-spacer relative w-full" :style="{ height: `${targetTotalSize}px` }">
+          <div v-else class="yd-transfer-spacer relative w-full" v-yd-style="{ height: `${targetTotalSize}px` }">
             <div
               v-for="row in targetRows"
               :key="row.item.value"
               class="yd-transfer-row absolute inset-x-0 top-0 flex items-center overflow-hidden px-2"
-              :style="{ transform: `translateY(${row.virtual.start}px)`, height: `${TRANSFER_ROW_HEIGHT}px` }"
+              v-yd-style="{ transform: `translateY(${row.virtual.start}px)`, height: `${TRANSFER_ROW_HEIGHT}px` }"
               role="listitem"
               :aria-setsize="filteredTarget.length"
               :aria-posinset="row.virtual.index + 1"
