@@ -1,4 +1,12 @@
-import { cpSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -20,4 +28,22 @@ for (const file of readdirSync(sourceDir)) {
   if (!file.endsWith('.woff2')) continue
   cpSync(resolve(sourceDir, file), resolve(targetDir, file))
 }
-console.log('vue: copied KaTeX WOFF2 fonts')
+
+const markdownCssPath = resolve(packageDir, 'dist/markdown.css')
+if (existsSync(markdownCssPath)) {
+  const css = readFileSync(markdownCssPath, 'utf8')
+  const stripped = css.replace(
+    /,\s*url\(["']?fonts\/KaTeX_[^)"']+\.(?:woff|ttf)["']?\)\s*format\(["']?(?:woff|truetype)["']?\)/g,
+    '',
+  )
+  const remaining = [...stripped.matchAll(/url\(([^)]+)\)/g)]
+    .map((match) => match[1].replace(/["']/g, '').trim())
+    .filter((url) => url.startsWith('fonts/'))
+  for (const url of remaining) {
+    if (!url.endsWith('.woff2') || !existsSync(resolve(packageDir, 'dist', url))) {
+      throw new Error(`vue: invalid KaTeX font reference in markdown.css: ${url}`)
+    }
+  }
+  if (stripped !== css) writeFileSync(markdownCssPath, stripped)
+}
+console.log('vue: copied KaTeX WOFF2 fonts and removed unused fallback references')
