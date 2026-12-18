@@ -89,6 +89,21 @@ function submitDialog(): void {
 function confirmDelete(): void {
   toast.error(t('feedback.deleted_message'), t('feedback.deleted_title'))
 }
+
+function showUndoToast(): void {
+  toast.show({
+    title: t('feedback.undo_title'),
+    message: t('feedback.undo_message'),
+    tone: 'warning',
+    duration: 8000,
+    action: {
+      label: t('feedback.undo_action'),
+      onClick: () => {
+        toast.success(t('feedback.undo_done'), t('feedback.undo_done_title'))
+      },
+    },
+  })
+}
 </script>
 
 <template>
@@ -154,6 +169,14 @@ function confirmDelete(): void {
             </YdButton>
             <YdButton
               variant="soft"
+              tone="warning"
+              icon="undo-2"
+              @click="showUndoToast"
+            >
+              {{ t('feedback.undo_toast') }}
+            </YdButton>
+            <YdButton
+              variant="soft"
               tone="info"
               icon="info"
               @click="message.info(t('feedback.global_message_text'))"
@@ -161,6 +184,9 @@ function confirmDelete(): void {
               {{ t('feedback.global_message') }}
             </YdButton>
           </div>
+          <p class="mt-3 text-xs text-subtle">
+            {{ t('feedback.toast_action_note') }}
+          </p>
           <div class="mt-3 flex flex-col gap-2">
             <YdMessage
               v-if="showMessage"
@@ -258,6 +284,14 @@ function confirmDelete(): void {
         </YdFormField>
         <YdAlert tone="info" :title="t('feedback.about_title')">
           {{ t('feedback.about_text') }}
+        </YdAlert>
+        <YdAlert
+          tone="danger"
+          :title="t('feedback.error_alert_title')"
+          code="ERR_SAVE_FAILED"
+          request-id="req_20261218_7f3a9c"
+        >
+          {{ t('feedback.error_alert_text') }}
         </YdAlert>
       </div>
       <template #footer>

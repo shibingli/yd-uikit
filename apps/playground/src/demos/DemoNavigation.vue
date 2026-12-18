@@ -30,6 +30,8 @@ import { usePlaygroundI18n } from '../i18n'
 const { t } = usePlaygroundI18n()
 const toast = useToast()
 const tab = ref('overview')
+const dockTab = ref('')
+const hideWizardNav = ref(false)
 const wizardIndex = ref(0)
 const workspace = ref('')
 const invited = ref('')
@@ -44,6 +46,16 @@ const tabs = computed<YdTabItem[]>(() => [
   { key: 'members', label: t('navigation.tab_members'), icon: 'users' },
   { key: 'settings', label: t('navigation.tab_settings'), icon: 'settings' },
 ])
+const dockTabs = computed<YdTabItem[]>(() => [
+  { key: 'all', label: t('navigation.dock_all'), icon: 'layout-grid' },
+  { key: 'running', label: t('navigation.dock_running'), icon: 'play' },
+  { key: 'failed', label: t('navigation.dock_failed'), icon: 'circle-x' },
+])
+const dockLabel = computed(
+  () =>
+    dockTabs.value.find((item) => item.key === dockTab.value)?.label ??
+    t('navigation.dock_unselected'),
+)
 const activityItems = computed(() => [
   t('navigation.activity_updated'),
   t('navigation.activity_members'),
@@ -183,10 +195,38 @@ function selectHorizontal(item: YdNavItem): void {
       </YdTabs>
     </YdCard>
 
+    <YdCard :title="t('navigation.dock_title')" :description="t('navigation.dock_desc')">
+      <div class="yd-surface overflow-x-auto p-2">
+        <YdTabs
+          v-model="dockTab"
+          :items="dockTabs"
+          variant="segment"
+          :auto-select="false"
+          :panel="false"
+          :aria-label="t('navigation.dock_aria')"
+        />
+      </div>
+      <p class="mt-3 text-xs text-muted" aria-live="polite">
+        {{ t('navigation.dock_status', { label: dockLabel }) }}
+      </p>
+      <p class="mt-1 text-xs text-subtle">{{ t('navigation.dock_note') }}</p>
+    </YdCard>
+
     <YdRow :gutter="16" :row-gutter="16">
       <YdCol :span="24" :lg="14">
         <YdCard :title="t('navigation.wizard_title')" :description="t('navigation.wizard_desc')">
-          <YdWizard v-model="wizardIndex" :steps="steps" @finish="finishWizard">
+          <div
+            class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-control bg-surface-2 px-3 py-2"
+          >
+            <p class="text-xs text-muted">{{ t('navigation.hide_nav_hint') }}</p>
+            <YdSwitch v-model="hideWizardNav" :label="t('navigation.hide_nav')" size="sm" />
+          </div>
+          <YdWizard
+            v-model="wizardIndex"
+            :steps="steps"
+            :hide-nav="hideWizardNav"
+            @finish="finishWizard"
+          >
             <template #default="{ index }">
               <div v-if="index === 0" class="flex flex-col gap-3">
                 <YdFormField :label="t('navigation.workspace_name')" required>

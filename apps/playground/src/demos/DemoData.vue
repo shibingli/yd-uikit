@@ -217,6 +217,7 @@ function formatNumber(value: unknown): string {
             <p class="text-xs text-muted">
               {{ t('data.selected_page', { selected: selected.length, page }) }}
             </p>
+            <p class="text-xs text-subtle">{{ t('data.actions_width_note') }}</p>
           </div>
           <div class="flex items-center gap-1.5">
             <YdBadge tone="primary" variant="soft">
@@ -235,6 +236,7 @@ function formatNumber(value: unknown): string {
         :columns="columns"
         :rows="pagedRows"
         row-key="id"
+        actions-width="auto"
         selectable
         clickable
         @row-click="(row) => toast.info(t('data.open_project', { name: String(row.name) }))"
@@ -254,6 +256,15 @@ function formatNumber(value: unknown): string {
             icon-only
             :aria-label="t('data.edit')"
             @click="toast.info(t('data.edit_project', { name: String(row.name) }))"
+          />
+          <YdButton
+            size="xs"
+            variant="ghost"
+            tone="neutral"
+            icon="copy"
+            icon-only
+            :aria-label="t('data.duplicate')"
+            @click="toast.info(t('data.duplicate_project', { name: String(row.name) }))"
           />
         </template>
       </YdTable>

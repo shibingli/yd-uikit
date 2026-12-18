@@ -17,6 +17,8 @@ const props = withDefaults(
     orientation?: 'horizontal' | 'vertical'
     linear?: boolean
     hideFooter?: boolean
+    /** Hide the step navigation and progress bar. | 隐藏步骤导航与进度条。 */
+    hideNav?: boolean
     finishLabel?: string
     nextLabel?: string
     backLabel?: string
@@ -28,6 +30,7 @@ const props = withDefaults(
     orientation: 'horizontal',
     linear: true,
     hideFooter: false,
+    hideNav: false,
     finishLabel: '',
     nextLabel: '',
     backLabel: '',
@@ -139,7 +142,7 @@ defineExpose({ next, previous, goTo, validateCurrent })
 
 <template>
   <section class="flex min-w-0 flex-col gap-4" :aria-label="navLabel">
-    <nav class="min-w-0" :aria-label="t('wizard.label')">
+    <nav v-if="!hideNav" class="min-w-0" :aria-label="t('wizard.label')">
       <ol
         class="flex gap-1 overflow-x-auto"
         :class="orientation === 'vertical' ? 'flex-col' : 'items-start'"

@@ -16,6 +16,8 @@ const props = withDefaults(
     itemKey?: (item: T, index: number) => string | number
     ariaLabel?: string
     role?: string
+    itemRole?: string
+    isItemSelected?: (item: T, index: number) => boolean
   }>(),
   {
     itemHeight: 40,
@@ -24,6 +26,8 @@ const props = withDefaults(
     itemKey: undefined,
     ariaLabel: undefined,
     role: 'list',
+    itemRole: undefined,
+    isItemSelected: undefined,
   },
 )
 
@@ -38,6 +42,13 @@ const { containerRef, items: virtualItems, totalSize, onScroll, scrollToIndex, v
   getKey: (index) => props.itemKey?.(props.items[index], index) ?? index,
 })
 const empty = computed(() => props.items.length === 0)
+const resolvedItemRole = computed(() => {
+  if (props.itemRole) return props.itemRole
+  if (props.role === 'listbox') return 'option'
+  if (props.role === 'menu') return 'menuitem'
+  if (props.role === 'tree') return 'treeitem'
+  return 'listitem'
+})
 const virtualRows = computed(() =>
   virtualItems.value
     .filter((item) => item.index < props.items.length)
@@ -87,9 +98,10 @@ defineExpose({ scrollToIndex, scrollToBottom, scrollTop: (value: number) => {
         :key="row.key"
         class="absolute inset-x-0 top-0"
         v-yd-style="{ transform: `translateY(${row.item.start}px)`, height: `${row.item.size}px` }"
-        role="listitem"
+        :role="resolvedItemRole"
         :aria-setsize="items.length"
         :aria-posinset="row.item.index + 1"
+        :aria-selected="resolvedItemRole === 'option' ? Boolean(props.isItemSelected?.(row.value, row.item.index)) : undefined"
       >
         <slot :item="row.value" :index="row.item.index" />
       </div>

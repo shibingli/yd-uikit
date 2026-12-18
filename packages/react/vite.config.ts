@@ -17,6 +17,7 @@ export default defineConfig({
       insertTypesEntry: true,
       clearPureImport: true,
       compilerOptions: { declarationMap: false },
+      aliasesExclude: [/^@yd-uikit\//],
     }),
   ],
   resolve: {

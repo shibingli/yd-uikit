@@ -34,6 +34,23 @@ describe('virtualized components', () => {
     wrapper.unmount()
   })
 
+  it('exposes listbox option roles and selection for virtual rows', () => {
+    const wrapper = mount(YdVirtualList, {
+      props: {
+        items: rows(3),
+        itemHeight: 40,
+        role: 'listbox',
+        isItemSelected: (item: unknown) => (item as { id: number }).id === 1,
+      },
+      slots: { default: '<div>item</div>' },
+    })
+    const items = wrapper.findAll('[role="option"]')
+    expect(items).toHaveLength(3)
+    expect(items[1].attributes('aria-selected')).toBe('true')
+    expect(items[0].attributes('aria-selected')).toBe('false')
+    wrapper.unmount()
+  })
+
   it('measures the log viewport after an empty initial state and grows with entries', async () => {
     const wrapper = mount(YdLogViewer, {
       props: { entries: [], virtual: true, height: '200px' },

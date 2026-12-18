@@ -133,6 +133,15 @@ export interface YdChatMessage {
   feedback?: 'up' | 'down' | null
 }
 
+export interface YdToastAction {
+  /** Action label shown inside the toast. | 轻提示内显示的操作文案。 */
+  label: string
+  /** Runs before the toast is dismissed by default. | 默认在关闭轻提示前执行。 */
+  onClick: () => void
+  /** Set false to keep the toast after the action runs. | 设为 false 时执行操作后不关闭。 */
+  dismissOnClick?: boolean
+}
+
 export interface YdToastItem {
   id: string
   title?: string
@@ -140,6 +149,7 @@ export interface YdToastItem {
   tone?: YdTone
   duration?: number
   dismissible?: boolean
+  action?: YdToastAction
 }
 
 export interface YdCommandItem {

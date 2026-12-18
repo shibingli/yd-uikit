@@ -3,7 +3,7 @@
  * 由视口与组合式函数共享的全局轻提示队列。
  */
 import { readonly, shallowRef } from 'vue'
-import type { YdToastItem, YdTone } from '../../types'
+import type { YdToastAction, YdToastItem, YdTone } from '../../types'
 
 export interface ToastOptions {
   title?: string
@@ -11,11 +11,14 @@ export interface ToastOptions {
   tone?: YdTone
   duration?: number
   dismissible?: boolean
+  action?: YdToastAction
   id?: string
 }
 
 const state = shallowRef<YdToastItem[]>([])
 const timers = new Map<string, ReturnType<typeof setTimeout>>()
+const deadlines = new Map<string, number>()
+const remaining = new Map<string, number>()
 let sequence = 0
 
 function nextId(): string {
@@ -27,13 +30,55 @@ export function dismissToast(id: string): void {
   const timer = timers.get(id)
   if (timer) clearTimeout(timer)
   timers.delete(id)
+  deadlines.delete(id)
+  remaining.delete(id)
   state.value = state.value.filter((item) => item.id !== id)
 }
 
 export function clearToasts(): void {
   for (const timer of timers.values()) clearTimeout(timer)
   timers.clear()
+  deadlines.clear()
+  remaining.clear()
   state.value = []
+}
+
+/**
+ * Pauses an auto-dismiss timer and remembers the remaining time.
+ * 暂停自动关闭计时并记录剩余时间。
+ */
+export function pauseToast(id: string): void {
+  const timer = timers.get(id)
+  if (!timer) return
+  clearTimeout(timer)
+  timers.delete(id)
+  const deadline = deadlines.get(id)
+  deadlines.delete(id)
+  if (deadline !== undefined) remaining.set(id, Math.max(0, deadline - Date.now()))
+}
+
+/**
+ * Resumes the remaining auto-dismiss time after a pause.
+ * 在暂停后恢复剩余的自动关闭时间。
+ */
+export function resumeToast(id: string): void {
+  if (timers.has(id)) return
+  if (!state.value.some((item) => item.id === id)) {
+    remaining.delete(id)
+    return
+  }
+  const left = remaining.get(id)
+  if (left === undefined) return
+  remaining.delete(id)
+  if (left <= 0) {
+    dismissToast(id)
+    return
+  }
+  deadlines.set(id, Date.now() + left)
+  timers.set(
+    id,
+    setTimeout(() => dismissToast(id), left),
+  )
 }
 
 export function showToast(options: ToastOptions): string {
@@ -45,6 +90,7 @@ export function showToast(options: ToastOptions): string {
     tone: options.tone ?? 'info',
     duration: options.duration ?? 4000,
     dismissible: options.dismissible ?? true,
+    action: options.action,
   }
   const existing = state.value.findIndex((toast) => toast.id === id)
   if (existing >= 0) {
@@ -54,7 +100,11 @@ export function showToast(options: ToastOptions): string {
   }
   const previous = timers.get(id)
   if (previous) clearTimeout(previous)
+  timers.delete(id)
+  deadlines.delete(id)
+  remaining.delete(id)
   if ((item.duration ?? 0) > 0) {
+    deadlines.set(id, Date.now() + (item.duration ?? 0))
     timers.set(
       id,
       setTimeout(() => dismissToast(id), item.duration),
@@ -99,6 +149,8 @@ export function useToast(): {
   show: typeof showToast
   dismiss: typeof dismissToast
   clear: typeof clearToasts
+  pause: typeof pauseToast
+  resume: typeof resumeToast
   success: typeof toastSuccess
   error: typeof toastError
   warning: typeof toastWarning
@@ -109,6 +161,8 @@ export function useToast(): {
     show: showToast,
     dismiss: dismissToast,
     clear: clearToasts,
+    pause: pauseToast,
+    resume: resumeToast,
     success: toastSuccess,
     error: toastError,
     warning: toastWarning,

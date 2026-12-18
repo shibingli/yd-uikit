@@ -33,6 +33,8 @@ const props = withDefaults(
     overscan?: number
     loadingRows?: number
     stickyHeader?: boolean
+    /** Override the actions column width, e.g. 'auto' or 120. | 覆盖操作列宽度，例如 'auto' 或 120。 */
+    actionsWidth?: number | string
   }>(),
   {
     rowKey: 'id',
@@ -50,6 +52,7 @@ const props = withDefaults(
     overscan: 6,
     loadingRows: 5,
     stickyHeader: true,
+    actionsWidth: undefined,
   },
 )
 
@@ -195,6 +198,9 @@ function rowName(row: Row, index: number): string {
 }
 
 const scrollHeight = computed(() => (props.virtual ? toCssSize(props.height) : undefined))
+const actionsColumnStyle = computed(() =>
+  props.actionsWidth === undefined ? undefined : { width: toCssSize(props.actionsWidth) },
+)
 </script>
 
 <template>
@@ -216,7 +222,7 @@ const scrollHeight = computed(() => (props.virtual ? toCssSize(props.height) : u
           :key="column.key"
           v-yd-style="column.width ? { width: toCssSize(column.width) } : undefined"
         />
-        <col v-if="hasActions" class="yd-table-actions-col" />
+        <col v-if="hasActions" class="yd-table-actions-col" v-yd-style="actionsColumnStyle" />
       </colgroup>
       <thead :class="stickyHeader ? 'sticky top-0 z-[1]' : undefined">
         <tr>

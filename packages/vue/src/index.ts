@@ -11,6 +11,8 @@ export {
   showToast,
   dismissToast,
   clearToasts,
+  pauseToast,
+  resumeToast,
   toastSuccess,
   toastError,
   toastWarning,

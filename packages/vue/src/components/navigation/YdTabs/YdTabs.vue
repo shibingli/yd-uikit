@@ -17,6 +17,10 @@ const props = withDefaults(
     ariaLabel?: string
     addable?: boolean
     addLabel?: string
+    /** Fall back to the first enabled tab when the model value is empty. | 模型值为空时是否自动选中第一个可用标签。 */
+    autoSelect?: boolean
+    /** Render the tabpanel wrapper and slot content. | 是否渲染面板容器与插槽内容。 */
+    panel?: boolean
   }>(),
   {
     variant: 'line',
@@ -24,6 +28,8 @@ const props = withDefaults(
     ariaLabel: undefined,
     addable: false,
     addLabel: '',
+    autoSelect: true,
+    panel: true,
   },
 )
 
@@ -43,14 +49,16 @@ const currentKey = computed(() => {
   if (active.value && props.items.some((item) => item.key === active.value && !item.disabled)) {
     return active.value
   }
-  return enabledItems.value[0]?.key ?? ''
+  return props.autoSelect ? enabledItems.value[0]?.key ?? '' : ''
 })
+const tabbableKey = computed(() => currentKey.value || enabledItems.value[0]?.key || '')
 const activeItem = computed(() => props.items.find((item) => item.key === currentKey.value) ?? null)
 const navLabel = computed(() => props.ariaLabel || t('tabs.label'))
 
 watch(
   () => props.items,
   () => {
+    if (!props.autoSelect) return
     if (!currentKey.value) return
     if (active.value !== currentKey.value) active.value = currentKey.value
   },
@@ -141,9 +149,9 @@ defineExpose({ select, active: currentKey })
           role="tab"
           :data-variant="variant === 'segment' ? 'segment' : undefined"
           :aria-selected="currentKey === item.key ? 'true' : 'false'"
-          :aria-controls="panelId(item.key)"
+          :aria-controls="panel && currentKey === item.key ? panelId(item.key) : undefined"
           :aria-disabled="item.disabled ? 'true' : undefined"
-          :tabindex="currentKey === item.key ? 0 : -1"
+          :tabindex="tabbableKey === item.key ? 0 : -1"
           @click="select(item.key)"
         >
           <YdIcon v-if="item.icon" :name="item.icon" :size="15" decorative />
@@ -172,6 +180,7 @@ defineExpose({ select, active: currentKey })
       </button>
     </div>
     <div
+      v-if="panel && currentKey"
       :id="panelId(currentKey)"
       class="min-w-0 flex-1"
       role="tabpanel"

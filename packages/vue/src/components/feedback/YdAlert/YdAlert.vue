@@ -15,6 +15,10 @@ const props = withDefaults(
     icon?: string
     dismissible?: boolean
     showIcon?: boolean
+    /** Machine-readable error code for structured inline errors. | 结构化行内错误的机器可读错误码。 */
+    code?: string
+    /** Request ID for support correlation; never contains user data. | 用于支持排查的请求 ID，不含用户数据。 */
+    requestId?: string
   }>(),
   {
     tone: 'info',
@@ -22,6 +26,8 @@ const props = withDefaults(
     icon: undefined,
     dismissible: false,
     showIcon: true,
+    code: '',
+    requestId: '',
   },
 )
 
@@ -54,6 +60,11 @@ const role = computed(() => (props.tone === 'danger' || props.tone === 'warning'
       <div :class="title ? 'mt-0.5 text-muted' : undefined">
         <slot />
       </div>
+      <p v-if="code || requestId" class="yd-numeric mt-1 text-[11px] text-subtle">
+        <span v-if="code">{{ code }}</span>
+        <span v-if="code && requestId"> · </span>
+        <span v-if="requestId">{{ t('state.request_id', { id: requestId }) }}</span>
+      </p>
     </div>
     <button
       v-if="dismissible"

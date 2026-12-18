@@ -14,6 +14,8 @@ export function YdAlert({
   title,
   icon,
   dismissible = false,
+  code,
+  requestId,
   onDismiss,
   children,
   className,
@@ -22,6 +24,10 @@ export function YdAlert({
   title?: string
   icon?: string
   dismissible?: boolean
+  /** Machine-readable error code for structured inline errors. | 结构化行内错误的机器可读错误码。 */
+  code?: string
+  /** Request ID for support correlation; never contains user data. | 用于支持排查的请求 ID，不含用户数据。 */
+  requestId?: string
   onDismiss?: () => void
   children: ReactNode
   className?: string
@@ -53,6 +59,13 @@ export function YdAlert({
       <div className="min-w-0 flex-1">
         {title && <p className="font-semibold">{title}</p>}
         <div className={title ? 'mt-0.5 text-muted' : undefined}>{children}</div>
+        {(code || requestId) && (
+          <p className="yd-numeric mt-1 text-[11px] text-subtle">
+            {code}
+            {code && requestId ? ' · ' : ''}
+            {requestId ? t('state.request_id', { id: requestId }) : ''}
+          </p>
+        )}
       </div>
       {dismissible && (
         <button

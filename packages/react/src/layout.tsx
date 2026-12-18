@@ -3,7 +3,14 @@
  * React 页面布局：应用外壳、页面容器、页头、面包屑与栅格。
  */
 import { createFocusTrap, cx, lockBodyScroll } from '@yd-uikit/headless'
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react'
 import { YdButton } from './primitives'
 import { YdIcon } from './icon'
 import { useYdI18n } from './provider'
@@ -175,6 +182,8 @@ export function YdPageHeader({
   breadcrumb,
   actions,
   showBack = false,
+  backLabel,
+  backHref,
   onBack,
   children,
 }: {
@@ -183,18 +192,33 @@ export function YdPageHeader({
   breadcrumb?: ReactNode
   actions?: ReactNode
   showBack?: boolean
-  onBack?: () => void
+  backLabel?: string
+  /** Renders the back control as a real link, preserving middle-click/new-tab. | 返回控件渲染为真实链接，支持中键与新标签打开。 */
+  backHref?: string
+  onBack?: (event: ReactMouseEvent<HTMLElement>) => void
   children?: ReactNode
 }) {
   const { t } = useYdI18n()
+  const backText = backLabel || t('common.back')
   return (
     <header className="yd-page-header">
       {breadcrumb && <div className="mb-2">{breadcrumb}</div>}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 items-start gap-2">
-          {showBack && (
-            <YdButton variant="ghost" tone="neutral" size="sm" iconOnly icon="arrow-left" aria-label={t('common.back')} onClick={onBack} />
-          )}
+          {showBack &&
+            (backHref ? (
+              <a
+                className="yd-page-btn mt-0.5 shrink-0"
+                href={backHref}
+                aria-label={backText}
+                title={backText}
+                onClick={(event) => onBack?.(event)}
+              >
+                <YdIcon name="arrow-left" size={16} decorative />
+              </a>
+            ) : (
+              <YdButton variant="ghost" tone="neutral" size="sm" iconOnly icon="arrow-left" aria-label={backText} onClick={onBack} />
+            ))}
           <div className="min-w-0">
             <h1 className="truncate text-lg font-semibold leading-tight text-foreground">{title}</h1>
             {description && <p className="mt-1 break-words text-sm text-muted">{description}</p>}

@@ -221,6 +221,10 @@ interface ToastApi {
   toasts: YdToastItem[]
   show: (options: Omit<YdToastItem, 'id'> & { id?: string }) => string
   dismiss: (id: string) => void
+  /** Pauses an auto-dismiss timer and remembers the remaining time. | 暂停自动关闭计时并记录剩余时间。 */
+  pause: (id: string) => void
+  /** Resumes the remaining auto-dismiss time after a pause. | 在暂停后恢复剩余的自动关闭时间。 */
+  resume: (id: string) => void
   clear: () => void
   success: (message: string, title?: string) => string
   error: (message: string, title?: string) => string
@@ -235,13 +239,46 @@ let toastSequence = 0
 function ToastProvider({ children, withViewport }: { children: ReactNode; withViewport: boolean }) {
   const [toasts, setToasts] = useState<YdToastItem[]>([])
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  const deadlines = useRef(new Map<string, number>())
+  const remaining = useRef(new Map<string, number>())
 
   const dismiss = useCallback((id: string) => {
     const timer = timers.current.get(id)
     if (timer) clearTimeout(timer)
     timers.current.delete(id)
+    deadlines.current.delete(id)
+    remaining.current.delete(id)
     setToasts((list) => list.filter((item) => item.id !== id))
   }, [])
+
+  const pause = useCallback((id: string) => {
+    const timer = timers.current.get(id)
+    if (!timer) return
+    clearTimeout(timer)
+    timers.current.delete(id)
+    const deadline = deadlines.current.get(id)
+    deadlines.current.delete(id)
+    if (deadline !== undefined) remaining.current.set(id, Math.max(0, deadline - Date.now()))
+  }, [])
+
+  const resume = useCallback(
+    (id: string) => {
+      if (timers.current.has(id)) return
+      const left = remaining.current.get(id)
+      if (left === undefined) return
+      remaining.current.delete(id)
+      if (left <= 0) {
+        dismiss(id)
+        return
+      }
+      deadlines.current.set(id, Date.now() + left)
+      timers.current.set(
+        id,
+        setTimeout(() => dismiss(id), left),
+      )
+    },
+    [dismiss],
+  )
 
   const show = useCallback(
     (options: Omit<YdToastItem, 'id'> & { id?: string }) => {
@@ -257,7 +294,10 @@ function ToastProvider({ children, withViewport }: { children: ReactNode; withVi
       const existing = timers.current.get(id)
       if (existing) clearTimeout(existing)
       timers.current.delete(id)
+      deadlines.current.delete(id)
+      remaining.current.delete(id)
       if (duration > 0) {
+        deadlines.current.set(id, Date.now() + duration)
         timers.current.set(
           id,
           setTimeout(() => dismiss(id), duration),
@@ -269,10 +309,14 @@ function ToastProvider({ children, withViewport }: { children: ReactNode; withVi
   )
 
   useEffect(() => {
-    const map = timers.current
+    const timerMap = timers.current
+    const deadlineMap = deadlines.current
+    const remainingMap = remaining.current
     return () => {
-      for (const timer of map.values()) clearTimeout(timer)
-      map.clear()
+      for (const timer of timerMap.values()) clearTimeout(timer)
+      timerMap.clear()
+      deadlineMap.clear()
+      remainingMap.clear()
     }
   }, [])
 
@@ -281,17 +325,21 @@ function ToastProvider({ children, withViewport }: { children: ReactNode; withVi
       toasts,
       show,
       dismiss,
+      pause,
+      resume,
       clear: () => {
         setToasts([])
         for (const timer of timers.current.values()) clearTimeout(timer)
         timers.current.clear()
+        deadlines.current.clear()
+        remaining.current.clear()
       },
       success: (message, title) => show({ message, title, tone: 'success' }),
       error: (message, title) => show({ message, title, tone: 'danger', duration: 6000 }),
       warning: (message, title) => show({ message, title, tone: 'warning', duration: 5000 }),
       info: (message, title) => show({ message, title, tone: 'info' }),
     }),
-    [toasts, show, dismiss],
+    [toasts, show, dismiss, pause, resume],
   )
 
   return (
@@ -311,10 +359,37 @@ export function useToast(): ToastApi {
 }
 
 export function YdToastViewport() {
-  const { toasts, dismiss } = useToast()
+  const { toasts, dismiss, pause, resume } = useToast()
   const { t } = useYdI18n()
   const config = useYdConfig()
+  const pauseReasons = useRef(new Map<string, Set<'hover' | 'focus'>>())
+
+  useEffect(() => {
+    const ids = new Set(toasts.map((toast) => toast.id))
+    for (const id of pauseReasons.current.keys()) {
+      if (!ids.has(id)) pauseReasons.current.delete(id)
+    }
+  }, [toasts])
+
   if (typeof document === 'undefined') return null
+
+  const hold = (id: string, reason: 'hover' | 'focus'): void => {
+    const reasons = pauseReasons.current.get(id) ?? new Set<'hover' | 'focus'>()
+    const first = reasons.size === 0
+    reasons.add(reason)
+    pauseReasons.current.set(id, reasons)
+    if (first) pause(id)
+  }
+
+  const release = (id: string, reason: 'hover' | 'focus'): void => {
+    const reasons = pauseReasons.current.get(id)
+    if (!reasons) return
+    reasons.delete(reason)
+    if (reasons.size > 0) return
+    pauseReasons.current.delete(id)
+    resume(id)
+  }
+
   const target =
     config.teleportTo instanceof HTMLElement
       ? config.teleportTo
@@ -337,6 +412,13 @@ export function YdToastViewport() {
           className="yd-toast"
           data-tone={toast.tone}
           role={toast.tone === 'danger' ? 'alert' : 'status'}
+          onMouseEnter={() => hold(toast.id, 'hover')}
+          onMouseLeave={() => release(toast.id, 'hover')}
+          onFocus={() => hold(toast.id, 'focus')}
+          onBlur={(event) => {
+            if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return
+            release(toast.id, 'focus')
+          }}
         >
           <YdIcon
             name={icons[toast.tone ?? 'info'] ?? 'info'}
@@ -347,6 +429,20 @@ export function YdToastViewport() {
           <div className="min-w-0 flex-1">
             {toast.title && <p className="text-sm font-semibold">{toast.title}</p>}
             <p className="text-sm text-muted">{toast.message}</p>
+            {toast.action && (
+              <button
+                type="button"
+                className="yd-btn mt-1.5"
+                data-variant="link"
+                data-size="sm"
+                onClick={() => {
+                  toast.action?.onClick()
+                  if (toast.action?.dismissOnClick !== false) dismiss(toast.id)
+                }}
+              >
+                {toast.action.label}
+              </button>
+            )}
           </div>
           <button
             type="button"

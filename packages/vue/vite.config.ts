@@ -18,6 +18,7 @@ export default defineConfig({
       clearPureImport: true,
       copyDtsFiles: true,
       compilerOptions: { declarationMap: false },
+      aliasesExclude: [/^@yd-uikit\//],
     }),
   ],
   resolve: {

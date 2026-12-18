@@ -12,6 +12,8 @@ withDefaults(
     description?: string
     showBack?: boolean
     backLabel?: string
+    /** Renders the back control as a real link, preserving middle-click/new-tab. | 返回控件渲染为真实链接，支持中键与新标签打开。 */
+    backHref?: string
     sticky?: boolean
   }>(),
   {
@@ -19,11 +21,12 @@ withDefaults(
     description: '',
     showBack: false,
     backLabel: '',
+    backHref: undefined,
     sticky: false,
   },
 )
 
-const emit = defineEmits<{ back: [] }>()
+const emit = defineEmits<{ back: [event: MouseEvent] }>()
 const { t } = useYdI18n()
 </script>
 
@@ -37,16 +40,28 @@ const { t } = useYdI18n()
     </div>
     <div class="flex flex-wrap items-start justify-between gap-3">
       <div class="flex min-w-0 flex-1 items-start gap-2">
-        <button
-          v-if="showBack"
-          type="button"
-          class="yd-page-btn mt-0.5 shrink-0"
-          :aria-label="backLabel || t('common.back')"
-          :title="backLabel || t('common.back')"
-          @click="emit('back')"
-        >
-          <YdIcon name="arrow-left" :size="16" decorative />
-        </button>
+        <slot name="back" :label="backLabel || t('common.back')" :href="backHref">
+          <a
+            v-if="showBack && backHref"
+            :href="backHref"
+            class="yd-page-btn mt-0.5 shrink-0"
+            :aria-label="backLabel || t('common.back')"
+            :title="backLabel || t('common.back')"
+            @click="emit('back', $event)"
+          >
+            <YdIcon name="arrow-left" :size="16" decorative />
+          </a>
+          <button
+            v-else-if="showBack"
+            type="button"
+            class="yd-page-btn mt-0.5 shrink-0"
+            :aria-label="backLabel || t('common.back')"
+            :title="backLabel || t('common.back')"
+            @click="emit('back', $event)"
+          >
+            <YdIcon name="arrow-left" :size="16" decorative />
+          </button>
+        </slot>
         <div class="min-w-0">
           <h1 class="truncate text-lg font-semibold leading-tight text-foreground">
             <slot name="title">{{ title }}</slot>

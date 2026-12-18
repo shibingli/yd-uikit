@@ -258,6 +258,8 @@ export function YdTabs({
   onChange,
   ariaLabel,
   variant = 'line',
+  autoSelect = true,
+  panel = true,
   children,
 }: {
   items: YdTabItem[]
@@ -265,6 +267,10 @@ export function YdTabs({
   onChange?: (key: string) => void
   ariaLabel?: string
   variant?: 'line' | 'segment'
+  /** Fall back to the first enabled tab when the active key is empty. | 活动键为空时是否自动选中第一个可用标签。 */
+  autoSelect?: boolean
+  /** Render the tabpanel wrapper and children. | 是否渲染面板容器与子内容。 */
+  panel?: boolean
   children?: ReactNode
 }) {
   const { t } = useYdI18n()
@@ -273,7 +279,10 @@ export function YdTabs({
   const current =
     activeKey && items.some((item) => item.key === activeKey && !item.disabled)
       ? activeKey
-      : enabledItems[0]?.key ?? ''
+      : autoSelect
+        ? enabledItems[0]?.key ?? ''
+        : ''
+  const tabbableKey = current || enabledItems[0]?.key || ''
   const tabId = (key: string) => `${autoId}-tab-${key}`
   const panelId = (key: string) => `${autoId}-panel-${key}`
   const focusTab = (key: string) => {
@@ -291,10 +300,10 @@ export function YdTabs({
             role="tab"
             data-variant={variant === 'segment' ? 'segment' : undefined}
             aria-selected={current === item.key}
-            aria-controls={panelId(item.key)}
+            aria-controls={panel && current === item.key ? panelId(item.key) : undefined}
             aria-disabled={item.disabled || undefined}
             disabled={item.disabled}
-            tabIndex={current === item.key ? 0 : -1}
+            tabIndex={tabbableKey === item.key ? 0 : -1}
             onClick={() => onChange?.(item.key)}
             onKeyDown={(event) => {
               if (event.key === 'Home' || event.key === 'End') {
@@ -324,9 +333,11 @@ export function YdTabs({
           </button>
         ))}
       </div>
-      <div id={panelId(current)} role="tabpanel" aria-labelledby={tabId(current)} tabIndex={0}>
-        {children}
-      </div>
+      {panel && current && (
+        <div id={panelId(current)} role="tabpanel" aria-labelledby={tabId(current)} tabIndex={0}>
+          {children}
+        </div>
+      )}
     </div>
   )
 }
@@ -402,6 +413,8 @@ export interface YdTableProps {
   height?: string | number
   overscan?: number
   actions?: (row: Row, index: number) => ReactNode
+  /** Override the actions column width, e.g. 'auto' or 120. | 覆盖操作列宽度，例如 'auto' 或 120。 */
+  actionsWidth?: number | string
   caption?: string
 }
 
@@ -424,6 +437,7 @@ export function YdTable({
   height = '26rem',
   overscan = 6,
   actions,
+  actionsWidth,
   caption,
 }: YdTableProps) {
   const { t } = useYdI18n()
@@ -499,7 +513,15 @@ export function YdTable({
                 )}
               </th>
             ))}
-            {actions && <th scope="col" className="text-right">{t('common.actions')}</th>}
+            {actions && (
+              <th
+                scope="col"
+                className="text-right"
+                style={actionsWidth !== undefined ? { width: typeof actionsWidth === 'number' ? `${actionsWidth}px` : actionsWidth } : undefined}
+              >
+                {t('common.actions')}
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
