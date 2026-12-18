@@ -1,6 +1,6 @@
 {
   "name": "@yd-uikit/playground",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "type": "module",
   "scripts": {
@@ -10,7 +10,7 @@
     "typecheck": "vue-tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@yd-uikit/vue": "0.1.5",
+    "@yd-uikit/vue": "0.1.6",
     "vue": "3.5.47",
     "baklavajs": "2.8.1",
     "dompurify": "3.5.1",

@@ -46,6 +46,7 @@ export default defineConfig({
         /^@yd-uikit\//,
         /^@baklavajs\//,
         'baklavajs',
+        'baklavajs/dist/esm/index.js',
         'markdown-it',
         'katex',
         'dompurify',

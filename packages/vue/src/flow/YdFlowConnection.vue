@@ -3,7 +3,8 @@
  * Renders a Baklava connection with configurable arrowheads and animated data-flow ticks.
  * 渲染 Baklava 连线，支持可配置箭头与刻度数据流动画。
  */
-import { Components, type Connection } from 'baklavajs'
+import { Components } from 'baklavajs/dist/esm/index.js'
+import type { Connection } from 'baklavajs'
 import { onMounted, onUpdated, ref, watch } from 'vue'
 import type { YdWorkflowArrowMode } from '@yd-uikit/headless'
 

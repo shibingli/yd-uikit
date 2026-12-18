@@ -1,6 +1,6 @@
 {
   "name": "yd-uikit",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "private": true,
   "type": "module",
   "description": "YD-UIKit — company-wide Vue 3 first UI/UX component system with Tailwind CSS v4 and offline Iconify",
@@ -26,8 +26,9 @@
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "test:unit": "vitest run",
-    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm verify:types && pnpm verify:fonts && pnpm verify:offline && pnpm verify:icons && pnpm verify:size",
+    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm verify:types && pnpm verify:flow-esm && pnpm verify:fonts && pnpm verify:offline && pnpm verify:icons && pnpm verify:size",
     "verify:types": "node scripts/verify-types.mjs",
+    "verify:flow-esm": "node scripts/verify-flow-esm.mjs",
     "verify:fonts": "node scripts/verify-fonts.mjs",
     "verify:offline": "node scripts/verify-offline.mjs",
     "verify:icons": "node scripts/verify-icons.mjs",

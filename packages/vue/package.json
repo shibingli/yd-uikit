@@ -1,6 +1,6 @@
 {
   "name": "@yd-uikit/vue",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "description": "YD-UIKit Vue 3 component suite — Tailwind CSS v4, offline icons, i18n, theming and workflow orchestration",
   "license": "Apache-2.0",
   "type": "module",
@@ -48,9 +48,9 @@
     "test": "node -e \"console.log('vue: run root pnpm test')\""
   },
   "dependencies": {
-    "@yd-uikit/headless": "0.1.5",
-    "@yd-uikit/icons": "0.1.5",
-    "@yd-uikit/tokens": "0.1.5"
+    "@yd-uikit/headless": "0.1.6",
+    "@yd-uikit/icons": "0.1.6",
+    "@yd-uikit/tokens": "0.1.6"
   },
   "peerDependencies": {
     "vue": "^3.4.0",

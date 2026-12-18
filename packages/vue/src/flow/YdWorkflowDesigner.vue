@@ -30,7 +30,7 @@ import {
   UNDO_COMMAND,
   ZOOM_TO_FIT_GRAPH_COMMAND,
   useBaklava,
-} from 'baklavajs'
+} from 'baklavajs/dist/esm/index.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, useId, watch } from 'vue'
 import { useYdI18n } from '../config'
 import YdBadge from '../components/primitives/YdBadge/YdBadge.vue'

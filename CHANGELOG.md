@@ -1,5 +1,20 @@
 # 变更日志
 
+## 0.1.6 — 2026-12-18
+
+修复工作流子入口在 Node ESM 下的导入失败。
+
+### 修复
+
+- `@yd-uikit/vue/flow` 显式导入 BaklavaJS 的 ESM 产物（`baklavajs/dist/esm/index.js`），避免 Node ESM 解析无 `exports` 映射的 CJS 主入口时无法链接 `REDO_COMMAND`、`Components` 等命名导出。
+- 新增 `verify:flow-esm` 门禁：构建后直接以 Node ESM 导入 `dist/flow.js`，防止回归。
+- 版本升至 0.1.6。
+
+### 验证
+
+- `pnpm verify` 通过；125 个单元测试通过。
+- `verify:flow-esm` 通过；发布包可在 Node ESM 中导入 `@yd-uikit/vue/flow`。
+
 ## 0.1.5 — 2026-12-18
 
 吸收 icon 项目反馈，补齐工作流选中事件与虚拟列表活动项契约。

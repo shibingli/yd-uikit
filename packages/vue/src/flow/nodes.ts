@@ -2,15 +2,14 @@
  * BaklavaJS node construction and graph/model conversion for the workflow designer.
  * 工作流设计器的 BaklavaJS 节点构建与图/模型转换。
  */
-import {
-  Node,
-  NodeInterface,
-  type AbstractNode,
-  type AbstractNodeConstructor,
-  type Connection,
-  type Editor,
-  type IBaklavaViewModel,
-  type INodeState,
+import { Node, NodeInterface } from 'baklavajs/dist/esm/index.js'
+import type {
+  AbstractNode,
+  AbstractNodeConstructor,
+  Connection,
+  Editor,
+  IBaklavaViewModel,
+  INodeState,
 } from 'baklavajs'
 import type {
   YdWorkflowArrowMode,
