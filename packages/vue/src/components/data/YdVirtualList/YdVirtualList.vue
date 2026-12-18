@@ -4,7 +4,7 @@ import { vYdStyle } from '@/directives/ydStyle'
  * Fixed-height virtual list. Only visible rows plus overscan are mounted.
  * 固定行高虚拟列表，仅挂载可见行与缓冲行。
  */
-import { computed, watch } from 'vue'
+import { computed, useId, watch } from 'vue'
 import { useVirtualizer } from '../../../composables/useVirtualizer'
 
 const props = withDefaults(
@@ -18,6 +18,8 @@ const props = withDefaults(
     role?: string
     itemRole?: string
     isItemSelected?: (item: T, index: number) => boolean
+    itemId?: (item: T, index: number) => string
+    activeIndex?: number
   }>(),
   {
     itemHeight: 40,
@@ -28,6 +30,8 @@ const props = withDefaults(
     role: 'list',
     itemRole: undefined,
     isItemSelected: undefined,
+    itemId: undefined,
+    activeIndex: undefined,
   },
 )
 
@@ -42,6 +46,7 @@ const { containerRef, items: virtualItems, totalSize, onScroll, scrollToIndex, v
   getKey: (index) => props.itemKey?.(props.items[index], index) ?? index,
 })
 const empty = computed(() => props.items.length === 0)
+const autoId = useId()
 const resolvedItemRole = computed(() => {
   if (props.itemRole) return props.itemRole
   if (props.role === 'listbox') return 'option'
@@ -49,15 +54,62 @@ const resolvedItemRole = computed(() => {
   if (props.role === 'tree') return 'treeitem'
   return 'listitem'
 })
-const virtualRows = computed(() =>
-  virtualItems.value
+
+function itemDomId(item: T, index: number): string {
+  return props.itemId?.(item, index) ?? `${autoId}-item-${index}`
+}
+
+const activeDescendantId = computed(() => {
+  const index = props.activeIndex
+  if (index === undefined || index < 0 || index >= props.items.length) return undefined
+  return itemDomId(props.items[index], index)
+})
+// aria-activedescendant is only valid on composite widgets, not role="list".
+// aria-activedescendant 仅适用于复合控件，role="list" 不绑定。
+const ACTIVE_DESCENDANT_ROLES = new Set([
+  'combobox',
+  'grid',
+  'listbox',
+  'menu',
+  'menubar',
+  'radiogroup',
+  'tablist',
+  'tree',
+  'treegrid',
+])
+const containerActiveDescendantId = computed(() =>
+  ACTIVE_DESCENDANT_ROLES.has(props.role) ? activeDescendantId.value : undefined,
+)
+
+const virtualRows = computed(() => {
+  const rows = virtualItems.value
     .filter((item) => item.index < props.items.length)
     .map((item) => ({
       item,
       key: props.itemKey?.(props.items[item.index], item.index) ?? item.index,
       value: props.items[item.index],
-    })),
-)
+    }))
+  const active = props.activeIndex
+  // Keep the active row mounted so aria-activedescendant never points at a missing node.
+  // 保持活动行挂载，避免 aria-activedescendant 指向不存在的节点。
+  if (
+    active !== undefined &&
+    active >= 0 &&
+    active < props.items.length &&
+    !rows.some((row) => row.item.index === active)
+  ) {
+    const start = virtualizer.getOffsetForIndex(active)
+    const size = virtualizer.getSizeForIndex(active)
+    const key = props.itemKey?.(props.items[active], active) ?? active
+    rows.push({
+      item: { index: active, key, start, size, end: start + size },
+      key,
+      value: props.items[active],
+    })
+    rows.sort((left, right) => left.item.index - right.item.index)
+  }
+  return rows
+})
 
 watch(
   () => [props.itemHeight, props.overscan],
@@ -75,9 +127,16 @@ function scrollToBottom(): void {
   element.scrollTop = element.scrollHeight
 }
 
-defineExpose({ scrollToIndex, scrollToBottom, scrollTop: (value: number) => {
+function scrollTop(value: number): void {
   if (containerRef.value) containerRef.value.scrollTop = value
-} })
+}
+
+function getItemId(index: number): string | undefined {
+  if (index < 0 || index >= props.items.length) return undefined
+  return itemDomId(props.items[index], index)
+}
+
+defineExpose({ scrollToIndex, scrollToBottom, scrollTop, getItemId, activeDescendantId })
 </script>
 
 <template>
@@ -87,6 +146,7 @@ defineExpose({ scrollToIndex, scrollToBottom, scrollTop: (value: number) => {
     v-yd-style="{ height: toSize(height) }"
     :role="role"
     :aria-label="ariaLabel"
+    :aria-activedescendant="containerActiveDescendantId"
     @scroll.passive="handleScroll"
   >
     <div v-if="empty" class="grid h-full place-items-center">
@@ -98,6 +158,7 @@ defineExpose({ scrollToIndex, scrollToBottom, scrollTop: (value: number) => {
         :key="row.key"
         class="absolute inset-x-0 top-0"
         v-yd-style="{ transform: `translateY(${row.item.start}px)`, height: `${row.item.size}px` }"
+        :id="itemDomId(row.value, row.item.index)"
         :role="resolvedItemRole"
         :aria-setsize="items.length"
         :aria-posinset="row.item.index + 1"

@@ -350,7 +350,24 @@ export interface YdVirtualListProps<T> {
   renderItem: (item: T, index: number) => ReactNode
   empty?: ReactNode
   ariaLabel?: string
+  role?: string
+  itemRole?: string
+  isItemSelected?: (item: T, index: number) => boolean
+  itemId?: (item: T, index: number) => string
+  activeIndex?: number
 }
+
+const ACTIVE_DESCENDANT_ROLES = new Set([
+  'combobox',
+  'grid',
+  'listbox',
+  'menu',
+  'menubar',
+  'radiogroup',
+  'tablist',
+  'tree',
+  'treegrid',
+])
 
 export function YdVirtualList<T>({
   items,
@@ -360,16 +377,60 @@ export function YdVirtualList<T>({
   renderItem,
   empty,
   ariaLabel,
+  role = 'list',
+  itemRole,
+  isItemSelected,
+  itemId,
+  activeIndex,
 }: YdVirtualListProps<T>) {
+  const autoId = useId()
   const { containerRef, items: virtualItems, totalSize, onScroll } = useVirtualizer({
     count: items.length,
     estimateSize: itemHeight,
     overscan,
   })
   const heightValue = typeof height === 'number' ? `${height}px` : height
+  const resolvedItemRole =
+    itemRole ??
+    (role === 'listbox' ? 'option' : role === 'menu' ? 'menuitem' : role === 'tree' ? 'treeitem' : 'listitem')
+  const rowId = (item: T, index: number): string =>
+    itemId?.(item, index) ?? `${autoId}-item-${index}`
   const visibleItems = virtualItems.filter((item) => item.index < items.length)
+  // Keep the active row mounted so aria-activedescendant never points at a missing node.
+  // 保持活动行挂载，避免 aria-activedescendant 指向不存在的节点。
+  if (
+    activeIndex !== undefined &&
+    activeIndex >= 0 &&
+    activeIndex < items.length &&
+    !visibleItems.some((item) => item.index === activeIndex)
+  ) {
+    const start = activeIndex * itemHeight
+    visibleItems.push({
+      index: activeIndex,
+      key: activeIndex,
+      start,
+      size: itemHeight,
+      end: start + itemHeight,
+    })
+    visibleItems.sort((left, right) => left.index - right.index)
+  }
+  const activeDescendantId =
+    activeIndex !== undefined && activeIndex >= 0 && activeIndex < items.length
+      ? rowId(items[activeIndex], activeIndex)
+      : undefined
+  const containerActiveDescendantId = ACTIVE_DESCENDANT_ROLES.has(role)
+    ? activeDescendantId
+    : undefined
   return (
-    <div ref={containerRef} className="relative overflow-y-auto overscroll-contain" style={{ height: heightValue }} role="list" aria-label={ariaLabel} onScroll={onScroll}>
+    <div
+      ref={containerRef}
+      className="relative overflow-y-auto overscroll-contain"
+      style={{ height: heightValue }}
+      role={role}
+      aria-label={ariaLabel}
+      aria-activedescendant={containerActiveDescendantId}
+      onScroll={onScroll}
+    >
       {items.length === 0 ? (
         <div className="grid h-full place-items-center">{empty}</div>
       ) : (
@@ -377,11 +438,17 @@ export function YdVirtualList<T>({
           {visibleItems.map((item) => (
             <div
               key={item.key}
+              id={rowId(items[item.index], item.index)}
               className="absolute inset-x-0 top-0"
               style={{ transform: `translateY(${item.start}px)`, height: `${item.size}px` }}
-              role="listitem"
+              role={resolvedItemRole}
               aria-setsize={items.length}
               aria-posinset={item.index + 1}
+              aria-selected={
+                resolvedItemRole === 'option'
+                  ? Boolean(isItemSelected?.(items[item.index], item.index))
+                  : undefined
+              }
             >
               {renderItem(items[item.index], item.index)}
             </div>

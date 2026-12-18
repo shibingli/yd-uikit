@@ -51,6 +51,51 @@ describe('virtualized components', () => {
     wrapper.unmount()
   })
 
+  it('exposes the active option id for aria-activedescendant', () => {
+    const wrapper = mount(YdVirtualList, {
+      props: {
+        items: rows(3),
+        itemHeight: 40,
+        role: 'listbox',
+        activeIndex: 1,
+        itemId: (item: unknown) => `row-${(item as { id: number }).id}`,
+      },
+      slots: { default: '<div>item</div>' },
+    })
+    expect(wrapper.findAll('[role="option"]')[1].attributes('id')).toBe('row-1')
+    expect(wrapper.attributes('aria-activedescendant')).toBe('row-1')
+    expect(
+      (wrapper.vm as unknown as { activeDescendantId?: string }).activeDescendantId,
+    ).toBe('row-1')
+    wrapper.unmount()
+  })
+
+  it('keeps the active option mounted when it scrolls outside the virtual window', () => {
+    const wrapper = mount(YdVirtualList, {
+      props: {
+        items: rows(200),
+        itemHeight: 40,
+        role: 'listbox',
+        activeIndex: 150,
+        itemId: (item: unknown) => `row-${(item as { id: number }).id}`,
+      },
+      slots: { default: '<div>item</div>' },
+    })
+    expect(wrapper.find('#row-150').exists()).toBe(true)
+    expect(wrapper.attributes('aria-activedescendant')).toBe('row-150')
+    expect(wrapper.findAll('[role="option"]').length).toBeLessThan(200)
+    wrapper.unmount()
+  })
+
+  it('does not bind aria-activedescendant on a plain list', () => {
+    const wrapper = mount(YdVirtualList, {
+      props: { items: rows(3), itemHeight: 40, activeIndex: 1 },
+      slots: { default: '<div>item</div>' },
+    })
+    expect(wrapper.attributes('aria-activedescendant')).toBeUndefined()
+    wrapper.unmount()
+  })
+
   it('measures the log viewport after an empty initial state and grows with entries', async () => {
     const wrapper = mount(YdLogViewer, {
       props: { entries: [], virtual: true, height: '200px' },

@@ -1,5 +1,21 @@
 # 变更日志
 
+## 0.1.5 — 2026-12-18
+
+吸收 icon 项目反馈，补齐工作流选中事件与虚拟列表活动项契约。
+
+### 修复
+
+- `YdWorkflowDesigner` 在选中节点身份变化时发送 `node-select`（纯模型快照，取消选中为 `null`）；删除、撤销或重新加载后不再保留失效选中节点。
+- `YdVirtualList`（Vue/React）新增 `activeIndex`、`itemId`：为虚拟行生成或使用稳定 DOM ID，暴露 `activeDescendantId` 与 `getItemId(index)`，并保持活动行挂载；`listbox`/`menu`/`tree` 自动维护 `aria-activedescendant`，适配层无需再用 DOM 选中兜底。
+- React `YdVirtualList` 同步 `role`、`itemRole`、`isItemSelected` 契约。
+- 新增 `verify:types` 门禁：发布声明不得逃逸包目录或引用 `headless/src` 等未发布源码，避免被 `skipLibCheck` 掩盖。
+
+### 验证
+
+- `pnpm verify` 通过；125 个单元测试通过。
+- `verify:types` 扫描 205 个发布声明文件并通过；注入旧版 `headless/src` 引用可被门禁拦截。
+
 ## 0.1.4 — 2026-12-18
 
 修复 `markdown.css` 引用未随包发布的 KaTeX 回退字体。

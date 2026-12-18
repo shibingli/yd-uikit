@@ -47,6 +47,7 @@ import {
   graphToWorkflow,
   registerWorkflowNodeTypes,
   selectedWorkflowNode,
+  workflowNodeSnapshot,
   type WorkflowConnection,
   type WorkflowNodeInstance,
 } from './nodes'
@@ -309,9 +310,17 @@ const selectedEdgeSettings = computed(() =>
     : { arrow: 'end' as const, animated: false },
 )
 
-watch(selectedNode, (node) => {
-  if (node) selectedEdgeId.value = null
-})
+watch(
+  selectedNode,
+  (node, previous) => {
+    if (node) selectedEdgeId.value = null
+    // Emit only when the selected identity changes; title/config edits keep the same node.
+    // 仅在选中节点身份变化时发送；标题/配置编辑不重复发送。
+    if ((node?.id ?? null) === (previous?.id ?? null)) return
+    emit('node-select', node ? workflowNodeSnapshot(node) : null)
+  },
+  { flush: 'post' },
+)
 
 function edgeSetting(id: string): { arrow: YdWorkflowArrowMode; animated: boolean } {
   return edgeSettings.value[id] ?? { arrow: 'end', animated: false }

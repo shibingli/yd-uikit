@@ -5,7 +5,11 @@
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import { defineComponent, h, nextTick, reactive, ref } from 'vue'
-import { createWorkflowNode, type YdWorkflowGraph } from '@yd-uikit/headless'
+import {
+  createWorkflowNode,
+  type YdWorkflowGraph,
+  type YdWorkflowNode,
+} from '@yd-uikit/headless'
 import YdWorkflowDesigner from './YdWorkflowDesigner.vue'
 
 function sampleGraph(ids: string[]): YdWorkflowGraph {
@@ -111,6 +115,34 @@ describe('YdWorkflowDesigner model synchronization', () => {
     model.value.nodes.push(createWorkflowNode('start', { x: 400, y: 0 }, { id: 'external', title: 'external' }))
     await settle()
     expect(footerCounts(wrapper)[0]).toBe(3)
+
+    wrapper.unmount()
+  })
+
+  it('emits node-select when selection changes and clears after removal', async () => {
+    const wrapper = mount(YdWorkflowDesigner, {
+      props: { modelValue: sampleGraph(['start']) },
+      attachTo: document.body,
+    })
+    await settle()
+    expect(wrapper.emitted('node-select')).toBeUndefined()
+
+    await wrapper.find('.baklava-node').trigger('pointerdown')
+    await settle()
+    const clicked = wrapper.emitted('node-select')?.at(-1)?.[0] as YdWorkflowNode | null
+    expect(clicked?.id).toBe('start')
+
+    await wrapper.findAll('.yd-flow-palette-item')[0].trigger('click')
+    await settle()
+    const selected = wrapper.emitted('node-select')?.at(-1)?.[0] as YdWorkflowNode | null
+    expect(selected?.type).toBe('start')
+    expect(selected?.id).toBeTruthy()
+    // The event exposes a plain model node, not the live Baklava instance. | 事件仅暴露纯模型节点。
+    expect(selected && 'events' in selected).toBe(false)
+
+    await wrapper.find('.yd-flow-designer').trigger('keydown', { key: 'Delete' })
+    await settle()
+    expect(wrapper.emitted('node-select')?.at(-1)?.[0]).toBeNull()
 
     wrapper.unmount()
   })

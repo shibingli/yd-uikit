@@ -173,22 +173,27 @@ function asWorkflowNode(node: AbstractNode): WorkflowNodeInstance | null {
   return node as WorkflowNodeInstance
 }
 
-/** Projects the live Baklava graph into the stable workflow model. */
+/** Projects a live Baklava node into a plain, caller-safe workflow node. | 将实时 Baklava 节点投影为调用方安全的纯工作流节点。 */
+export function workflowNodeSnapshot(node: WorkflowNodeInstance): YdWorkflowNode {
+  return {
+    id: node.id,
+    type: node.type,
+    title: node.title,
+    position: { x: node.position.x, y: node.position.y },
+    config: JSON.parse(configJson(node.config ?? {})) as Record<string, unknown>,
+    status: node.status ?? 'idle',
+    ...(node.message ? { message: node.message } : {}),
+  }
+}
+
+/** Projects the live Baklava graph into the stable workflow model. | 将实时 Baklava 图投影为稳定的工作流模型。 */
 export function graphToWorkflow(viewModel: IBaklavaViewModel): YdWorkflowGraph {
   const graph = viewModel.displayedGraph
   const nodes: YdWorkflowNode[] = []
   for (const raw of graph.nodes) {
     const node = asWorkflowNode(raw)
     if (!node) continue
-    nodes.push({
-      id: node.id,
-      type: node.type,
-      title: node.title,
-      position: { x: node.position.x, y: node.position.y },
-      config: JSON.parse(configJson(node.config ?? {})) as Record<string, unknown>,
-      status: node.status ?? 'idle',
-      ...(node.message ? { message: node.message } : {}),
-    })
+    nodes.push(workflowNodeSnapshot(node))
   }
   const edges = graph.connections.map((connection) => {
     // Resolve by interface identity: node ids can be replaced after construction.
@@ -297,6 +302,10 @@ export function applyWorkflowToBaklava(
 }
 
 export function selectedWorkflowNode(viewModel: IBaklavaViewModel): WorkflowNodeInstance | null {
-  const node = viewModel.displayedGraph.selectedNodes[0]
-  return node ? asWorkflowNode(node) : null
+  const graph = viewModel.displayedGraph
+  const node = graph.selectedNodes[0]
+  // Removal and undo can leave the selection array pointing at a detached node.
+  // 删除与撤销可能让选中数组仍指向已移除节点，此时视为未选中。
+  if (!node || !graph.nodes.includes(node)) return null
+  return asWorkflowNode(node)
 }

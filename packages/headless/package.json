@@ -1,6 +1,6 @@
 {
   "name": "@yd-uikit/headless",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Framework-neutral behaviour for YD-UIKit (virtualizer, i18n, theme, streams, A2UI, workflow)",
   "license": "Apache-2.0",
   "type": "module",

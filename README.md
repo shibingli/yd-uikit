@@ -2,6 +2,18 @@
 
 企业级、AI 友好、开箱即用的 UI/UX 组件系统。沉淀自 flux-y、fluxy-iot、agent_os、icon、kv、radarlore、ppt2html 等多个企业项目的成功实践；**Vue 3 原生优先**，React 18/19 复用同一套设计 Token、样式与无头核心。内建离线 Iconify、中英文、明暗主题、A2UI、BaklavaJS 工作流编排、Markdown/公式/Mermaid 与 AI 会话，并提供从设计规范、组件、演练场到测试与离线门禁的完整工程基线。
 
+## 界面预览
+
+| 总览与品牌 | 数据展示 |
+| --- | --- |
+| ![总览与品牌](docs/assets/screenshots/overview.png) | ![数据展示](docs/assets/screenshots/data.png) |
+
+| Markdown / AI / A2UI | 工作流编排 |
+| --- | --- |
+| ![高级组件](docs/assets/screenshots/advanced.png) | ![工作流编排](docs/assets/screenshots/workflow.png) |
+
+> 截图来自 `pnpm dev` 演练场（1440×900，浅色主题）；演练场同时支持深色主题与中英文切换。
+
 ## 定位
 
 - **企业级**：面向中后台与关键业务页面，覆盖 UI 一致性、可访问性、离线安全、性能预算与 CMMI 文档基线。
@@ -136,7 +148,7 @@ pnpm dev            # Vue 演练场 http://localhost:5190
 pnpm typecheck
 pnpm test
 pnpm build
-pnpm verify         # lint + typecheck + test + build + offline + icons
+pnpm verify         # lint + typecheck + test + build + types/fonts/offline/icons/size
 ```
 
 Windows 使用 PowerShell 7（`pwsh`），UTF-8 无 BOM；详见 `AGENTS.md`。
