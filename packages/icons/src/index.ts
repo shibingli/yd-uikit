@@ -3,7 +3,7 @@
  * 离线 Iconify 核心。所有图标数据在构建期内联，不存在任何网络代码路径。
  */
 import { getIconData, iconToSVG, type IconifyIcon } from '@iconify/utils'
-import lucideSubset from './collections/lucide-subset.json'
+import lucideSubset from './collections/lucide-subset.json' with { type: 'json' }
 
 type IconifyCollection = Parameters<typeof getIconData>[0]
 

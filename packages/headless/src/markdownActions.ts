@@ -4,7 +4,7 @@
  * 已渲染 Markdown 的渐进式 DOM 增强：代码块复制按钮、Mermaid 复制/导出操作。
  * 框架无关且幂等。
  */
-import { copyText, downloadBlob } from './clipboard'
+import { copyText, downloadBlob } from './clipboard.js'
 
 export interface MarkdownActionLabels {
   copyCode: string

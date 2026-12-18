@@ -1,5 +1,20 @@
 # 变更日志
 
+## 0.1.1 — 2026-12-18
+
+修复发布包在 Node ESM 环境下的导入问题。
+
+### 修复
+
+- `@yd-uikit/headless` 的相对导入补充 `.js` 扩展，避免 Node ESM `ERR_MODULE_NOT_FOUND`。
+- `@yd-uikit/icons` 的 Lucide JSON 导入增加 `with { type: 'json' }`，满足 Node ESM import attribute 要求。
+- `tokens`、`icons`、`headless`、`vue`、`react` 及工作区依赖统一升级至 `0.1.1`。
+
+### 验证
+
+- `pnpm verify` 通过：96 个单元测试、类型检查、构建、129 资产离线门禁、218 图标门禁与体积门禁。
+- 本地 `node --input-type=module` 导入 `headless`、`icons`、`vue`、`react` 均通过。
+
 ## 0.1.0 — 2026-12-18
 
 首个工程基线。

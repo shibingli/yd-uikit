@@ -4,7 +4,7 @@
  * 面向 SSE 与 WebSocket 的聊天流控制器。
  * 将常见 token/delta 载荷（包括 OpenAI 风格 choices）归一化为聊天事件。
  */
-import { Emitter } from './emitter'
+import { Emitter } from './emitter.js'
 
 export type ChatStreamStatus = 'idle' | 'connecting' | 'open' | 'closed' | 'error'
 

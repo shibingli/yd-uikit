@@ -3,8 +3,8 @@
  * supply extra locales or override any key without adding vue-i18n or react-i18next.
  * 内置 i18n 控制器。组件不硬编码可见文案；应用可补充语言或覆盖任意键，无需引入 vue-i18n 或 react-i18next。
  */
-import { enUS } from './locales/en-US'
-import { zhCN } from './locales/zh-CN'
+import { enUS } from './locales/en-US.js'
+import { zhCN } from './locales/zh-CN.js'
 
 export type YdMessages = Record<string, string>
 export type YdLocaleMessages = Record<string, YdMessages>

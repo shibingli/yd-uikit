@@ -2,7 +2,7 @@
  * Log stream controller for SSE and WebSocket sources with bounded buffering and reconnects.
  * 面向 SSE 与 WebSocket 的日志流控制器，提供有界缓冲与重连。
  */
-import { Emitter } from './emitter'
+import { Emitter } from './emitter.js'
 
 export type YdLogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal' | (string & {})
 

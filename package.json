@@ -1,6 +1,6 @@
 {
   "name": "yd-uikit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "YD-UIKit — company-wide Vue 3 first UI/UX component system with Tailwind CSS v4 and offline Iconify",
@@ -14,7 +14,7 @@
     "node": ">=22.13.0",
     "pnpm": ">=10.0.0"
   },
-    "scripts": {
+  "scripts": {
     "dev": "pnpm --filter @yd-uikit/playground dev",
     "build": "pnpm build:lib && pnpm build:apps",
     "build:lib": "pnpm --filter \"./packages/**\" -r build",

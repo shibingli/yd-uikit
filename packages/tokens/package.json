@@ -1,11 +1,18 @@
 {
   "name": "@yd-uikit/tokens",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "YD-UIKit semantic design tokens for Tailwind CSS v4",
   "license": "Apache-2.0",
   "type": "module",
-  "sideEffects": ["*.css"],
-  "files": ["dist", "src/*.css", "LICENSE", "NOTICE"],
+  "sideEffects": [
+    "*.css"
+  ],
+  "files": [
+    "dist",
+    "src/*.css",
+    "LICENSE",
+    "NOTICE"
+  ],
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

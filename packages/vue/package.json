@@ -1,11 +1,17 @@
 {
   "name": "@yd-uikit/vue",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "YD-UIKit Vue 3 component suite — Tailwind CSS v4, offline icons, i18n, theming and workflow orchestration",
   "license": "Apache-2.0",
   "type": "module",
-  "sideEffects": ["*.css"],
-  "files": ["dist", "LICENSE", "NOTICE"],
+  "sideEffects": [
+    "*.css"
+  ],
+  "files": [
+    "dist",
+    "LICENSE",
+    "NOTICE"
+  ],
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -42,9 +48,9 @@
     "test": "node -e \"console.log('vue: run root pnpm test')\""
   },
   "dependencies": {
-    "@yd-uikit/headless": "0.1.0",
-    "@yd-uikit/icons": "0.1.0",
-    "@yd-uikit/tokens": "0.1.0"
+    "@yd-uikit/headless": "0.1.1",
+    "@yd-uikit/icons": "0.1.1",
+    "@yd-uikit/tokens": "0.1.1"
   },
   "peerDependencies": {
     "vue": "^3.4.0",
@@ -56,12 +62,24 @@
     "mermaid": "^12.0.0"
   },
   "peerDependenciesMeta": {
-    "baklavajs": { "optional": true },
-    "markdown-it": { "optional": true },
-    "katex": { "optional": true },
-    "dompurify": { "optional": true },
-    "highlight.js": { "optional": true },
-    "mermaid": { "optional": true }
+    "baklavajs": {
+      "optional": true
+    },
+    "markdown-it": {
+      "optional": true
+    },
+    "katex": {
+      "optional": true
+    },
+    "dompurify": {
+      "optional": true
+    },
+    "highlight.js": {
+      "optional": true
+    },
+    "mermaid": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@types/markdown-it": "14.1.2",
