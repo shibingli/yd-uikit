@@ -103,6 +103,82 @@ describe('workflow validation', () => {
     expect(events).toContain('finish')
   })
 
+  it('skips unreachable nodes that have no incoming edge', async () => {
+    const graph = validGraph()
+    graph.nodes.push(
+      createWorkflowNode('action', { x: 0, y: 300 }, { id: 'orphan', config: { name: 'Lonely', params: {} } }),
+    )
+    const executor = vi.fn(async ({ node }) => ({ status: 'success' as const, output: node.id }))
+    const result = await runWorkflowGraph(graph, { executor })
+    expect(result.status).toBe('success')
+    expect(result.nodes.orphan?.status).toBe('skipped')
+    expect(executor).toHaveBeenCalledTimes(3)
+  })
+
+  it('uses caller definitions for branch ports', async () => {
+    const routerDefinition = {
+      type: 'router',
+      category: 'logic' as const,
+      labelKey: 'router',
+      icon: 'git-branch',
+      color: '#336699',
+      inputs: [{ id: 'in', labelKey: 'in' }],
+      outputs: [
+        { id: 'ok', labelKey: 'ok' },
+        { id: 'err', labelKey: 'err' },
+      ],
+      config: [],
+    }
+    const graph = validGraph()
+    graph.nodes = [
+      createWorkflowNode('start', { x: 0, y: 0 }, { id: 'start' }),
+      { id: 'router', type: 'router', title: 'Router', position: { x: 100, y: 0 }, config: {} },
+      createWorkflowNode('action', { x: 200, y: 0 }, { id: 'ok-end', config: { name: 'OK', params: {} } }),
+      createWorkflowNode('action', { x: 200, y: 120 }, { id: 'err-end', config: { name: 'ERR', params: {} } }),
+    ]
+    graph.edges = [
+      createWorkflowEdge('start', 'out', 'router', 'in'),
+      createWorkflowEdge('router', 'ok', 'ok-end', 'in'),
+      createWorkflowEdge('router', 'err', 'err-end', 'in'),
+    ]
+    const executor = vi.fn(async ({ node }) =>
+      node.id === 'router'
+        ? { status: 'success' as const, branch: 'err' }
+        : { status: 'success' as const },
+    )
+    const result = await runWorkflowGraph(graph, { executor, definitions: [routerDefinition] })
+    expect(result.status).toBe('success')
+    expect(result.nodes['err-end']?.status).toBe('success')
+    expect(result.nodes['ok-end']?.status).toBe('skipped')
+    expect(executor).toHaveBeenCalledTimes(3)
+  })
+
+  it('blocks execution on structural errors, not only cycles', async () => {
+    const graph = validGraph()
+    graph.nodes[1].type = 'unknown-type'
+    const executor = vi.fn()
+    const result = await runWorkflowGraph(graph, { executor })
+    expect(result.status).toBe('failed')
+    expect(result.error).toContain('unknown_type')
+    expect(executor).not.toHaveBeenCalled()
+  })
+
+  it('treats a webhook as a valid root', async () => {
+    const graph = createEmptyWorkflowGraph()
+    const webhook = createWorkflowNode('webhook', { x: 0, y: 0 }, {
+      id: 'webhook',
+      config: { url: 'https://example.com/hook', method: 'POST' },
+    })
+    const end = createWorkflowNode('end', { x: 200, y: 0 }, { id: 'end' })
+    graph.nodes = [webhook, end]
+    graph.edges = [createWorkflowEdge('webhook', 'out', 'end', 'in')]
+    expect(validateWorkflowGraph(graph).filter((issue) => issue.severity === 'error')).toEqual([])
+    const executor = vi.fn(async () => ({ status: 'success' as const }))
+    const result = await runWorkflowGraph(graph, { executor })
+    expect(result.status).toBe('success')
+    expect(executor).toHaveBeenCalledTimes(2)
+  })
+
   it('skips the inactive branch of a condition', async () => {
     const graph = createEmptyWorkflowGraph()
     const start = graph.nodes[0]

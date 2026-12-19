@@ -395,11 +395,37 @@
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-danger) 28%, transparent);
   }
 
+  /* Provider sizes scale typography and padding; the md default stays unchanged. */
+  /* Provider 尺寸调整字体与内边距；md 默认视觉保持不变。 */
+  .yd-textarea[data-size='sm'] {
+    min-height: 4.25rem;
+    padding: 0.5rem var(--yd-control-padding-sm);
+    font-size: 0.8125rem;
+    line-height: 1.5;
+  }
+
+  .yd-textarea[data-size='lg'] {
+    min-height: 7rem;
+    padding: 0.75rem var(--yd-control-padding-lg);
+    font-size: 0.9375rem;
+    line-height: 1.6;
+  }
+
   .yd-slider {
     width: 100%;
     height: 1.25rem;
     accent-color: var(--color-primary);
     cursor: pointer;
+  }
+
+  /* Provider sizes adjust the slider hit area while keeping the native control. */
+  /* Provider 尺寸调整滑块命中区，同时保留原生控件。 */
+  .yd-slider[data-size='sm'] {
+    height: 1rem;
+  }
+
+  .yd-slider[data-size='lg'] {
+    height: 1.5rem;
   }
 
   .yd-slider:disabled {
@@ -507,6 +533,54 @@
 
   .yd-check input:checked + .yd-radio-box .yd-radio-dot {
     opacity: 1;
+  }
+
+  /* Provider sizes for checkboxes and radio groups; md keeps the default visuals. */
+  /* 复选框与单选组的 Provider 尺寸；md 保持默认视觉。 */
+  .yd-check[data-size='sm'],
+  fieldset[data-size='sm'] .yd-check {
+    gap: 0.375rem;
+    min-height: 1.25rem;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+  }
+
+  .yd-check[data-size='sm'] .yd-check-box,
+  fieldset[data-size='sm'] .yd-check-box {
+    width: 1rem;
+    height: 1rem;
+  }
+
+  .yd-check[data-size='sm'] .yd-radio-dot,
+  fieldset[data-size='sm'] .yd-radio-dot {
+    width: 0.375rem;
+    height: 0.375rem;
+  }
+
+  .yd-check[data-size='lg'],
+  fieldset[data-size='lg'] .yd-check {
+    gap: 0.625rem;
+    min-height: 1.75rem;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+  }
+
+  .yd-check[data-size='lg'] .yd-check-box,
+  fieldset[data-size='lg'] .yd-check-box {
+    width: 1.375rem;
+    height: 1.375rem;
+  }
+
+  .yd-check[data-size='lg'] .yd-check-box svg,
+  fieldset[data-size='lg'] .yd-check-box svg {
+    width: 0.875rem;
+    height: 0.875rem;
+  }
+
+  .yd-check[data-size='lg'] .yd-radio-dot,
+  fieldset[data-size='lg'] .yd-radio-dot {
+    width: 0.625rem;
+    height: 0.625rem;
   }
 
   .yd-switch-label {

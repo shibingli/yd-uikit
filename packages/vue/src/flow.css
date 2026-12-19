@@ -230,9 +230,26 @@
     font-size: 0.6875rem;
   }
 
+  /* Read-only keeps selection and canvas navigation but disables graph editing. */
+  /* 只读模式保留选中与画布浏览，但禁用图编辑。 */
   .yd-flow-designer[data-readonly='true'] .yd-flow-canvas .baklava-editor {
-    pointer-events: none;
     opacity: 0.92;
+  }
+
+  /* Vendor themes re-enable pointer events on every node descendant; disable the subtree and
+     re-enable only the node root so clicks still select it. */
+  /* 供应商主题会为所有节点后代恢复 pointer-events；这里禁用整棵子树，仅重新启用节点根节点以保留选中。 */
+  .yd-flow-designer[data-readonly='true'] .yd-flow-canvas .node-container * {
+    pointer-events: none;
+  }
+
+  .yd-flow-designer[data-readonly='true'] .yd-flow-canvas .node-container > .baklava-node {
+    pointer-events: auto;
+  }
+
+  .yd-flow-designer[data-readonly='true'] .yd-flow-canvas .baklava-node .__resize-handle,
+  .yd-flow-designer[data-readonly='true'] .yd-flow-canvas .yd-flow-node-menu-button {
+    display: none;
   }
 
   @media (max-width: 1024px) {

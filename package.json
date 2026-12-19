@@ -1,6 +1,6 @@
 {
   "name": "yd-uikit",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "type": "module",
   "description": "YD-UIKit — company-wide Vue 3 first UI/UX component system with Tailwind CSS v4 and offline Iconify",
@@ -26,9 +26,10 @@
     "typecheck": "pnpm -r typecheck",
     "test": "vitest run",
     "test:unit": "vitest run",
-    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm verify:types && pnpm verify:flow-esm && pnpm verify:fonts && pnpm verify:offline && pnpm verify:icons && pnpm verify:size",
+    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm verify:cjs && pnpm verify:types && pnpm verify:flow-esm && pnpm verify:fonts && pnpm verify:offline && pnpm verify:icons && pnpm verify:size",
     "verify:types": "node scripts/verify-types.mjs",
     "verify:flow-esm": "node scripts/verify-flow-esm.mjs",
+    "verify:cjs": "node scripts/verify-cjs.mjs",
     "verify:fonts": "node scripts/verify-fonts.mjs",
     "verify:offline": "node scripts/verify-offline.mjs",
     "verify:icons": "node scripts/verify-icons.mjs",
@@ -43,9 +44,11 @@
     "@types/node": "26.6.12",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
+    "@types/ws": "8.18.2",
     "@vitejs/plugin-react": "6.3.1",
     "@vitejs/plugin-vue": "6.1.1",
     "@vue/test-utils": "2.6.0",
+    "axe-core": "4.14.1",
     "eslint": "10.17.0",
     "eslint-plugin-vue": "10.13.0",
     "globals": "17.15.0",
@@ -61,6 +64,7 @@
     "vitest": "5.1.2",
     "vue": "3.5.47",
     "vue-eslint-parser": "10.5.1",
-    "vue-tsc": "3.4.2"
+    "vue-tsc": "3.4.2",
+    "ws": "8.23.3"
   }
 }

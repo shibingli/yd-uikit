@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  A2UI_LIMITS,
   createA2uiStore,
   joinA2uiPath,
   mapA2uiIcon,
@@ -150,6 +151,50 @@ describe('A2UI store', () => {
   it('maps material icon names to local icons', () => {
     expect(mapA2uiIcon('warning')).toBe('triangle-exclamation-point')
     expect(mapA2uiIcon('unknownName')).toBe('unknownName')
+  })
+
+  it('caps component counts and data payload sizes', () => {
+    const store = createA2uiStore()
+    store.process({ createSurface: { surfaceId: 'limited' } })
+    const components = Array.from({ length: A2UI_LIMITS.components + 5 }, (_, index) => ({
+      id: `node-${index}`,
+      component: 'Text',
+      text: 'x',
+    }))
+    const result = store.process({
+      updateComponents: { surfaceId: 'limited', components },
+    })
+    expect(result.errors).toContain('too_many_a2ui_components')
+    expect(store.getSurface('limited')!.components.size).toBe(A2UI_LIMITS.components)
+
+    const oversized = 'x'.repeat(A2UI_LIMITS.stringLength + 1)
+    const dataResult = store.process({
+      updateDataModel: { surfaceId: 'limited', path: '/oversized', value: oversized },
+    })
+    expect(dataResult.errors).toContain('a2ui_data_too_large')
+    expect(store.getData('limited', '/oversized')).toBeUndefined()
+  })
+
+  it('bounds deep paths, values and template expansion', () => {
+    const store = createA2uiStore()
+    store.process({
+      createSurface: {
+        surfaceId: 'deep',
+        dataModel: { items: Array.from({ length: A2UI_LIMITS.templateItems + 10 }, () => ({})) },
+        components: [{ id: 'root', component: 'List', children: [{ componentId: 'row', path: '/items' }] }],
+      },
+    })
+    const surface = store.getSurface('deep')!
+    expect(store.childRefs(surface, { componentId: 'row', path: '/items' })).toHaveLength(
+      A2UI_LIMITS.templateItems,
+    )
+    expect(resolveA2uiPath({ ok: true }, '/a'.repeat(A2UI_LIMITS.pathSegments + 1))).toBeUndefined()
+
+    let deep: unknown = 'leaf'
+    for (let index = 0; index < A2UI_LIMITS.valueDepth + 5; index += 1) {
+      deep = { nested: deep }
+    }
+    expect(JSON.stringify(resolveA2uiValue(deep, {}))).not.toContain('leaf')
   })
 
   it('tracks surface versions independently', () => {

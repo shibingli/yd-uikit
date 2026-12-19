@@ -36,6 +36,7 @@ const tokens = [
 
 const variants = ['solid', 'soft', 'outline', 'ghost', 'link'] as const
 const tones = ['primary', 'neutral', 'success', 'warning', 'danger'] as const
+const configSample = '{"tenant":"yd-cloud","locale":"zh-CN"}'
 </script>
 
 <template>
@@ -185,7 +186,7 @@ const tones = ['primary', 'neutral', 'success', 'warning', 'danger'] as const
               >
                 {{ t('overview.refresh') }}
               </YdButton>
-              <YdCopyButton text='{"tenant":"yd-cloud","locale":"zh-CN"}' :label="t('overview.copy_config')" />
+              <YdCopyButton :text="configSample" :label="t('overview.copy_config')" />
             </div>
           </div>
         </YdCard>

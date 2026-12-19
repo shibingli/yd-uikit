@@ -147,6 +147,81 @@ describe('YdWorkflowDesigner model synchronization', () => {
     wrapper.unmount()
   })
 
+  it('emits node-select for distinct nodes that share an id', async () => {
+    const graph = sampleGraph(['start', 'agent'])
+    // Malformed external models can reuse ids; selection must still report each node.
+    // 外部模型可能复用 ID；选中切换仍须逐个上报。
+    graph.nodes[1].id = graph.nodes[0].id
+    const wrapper = mount(YdWorkflowDesigner, {
+      props: { modelValue: graph },
+      attachTo: document.body,
+    })
+    await settle()
+
+    const nodes = wrapper.findAll('.baklava-node')
+    await nodes[0].trigger('pointerdown')
+    await settle()
+    await nodes[1].trigger('pointerdown')
+    await settle()
+
+    const titles = (wrapper.emitted('node-select') ?? []).map(
+      (event) => (event[0] as YdWorkflowNode | null)?.title ?? null,
+    )
+    expect(titles).toEqual(['start', 'agent'])
+
+    wrapper.unmount()
+  })
+
+  it('keeps readonly graphs immutable while selection still works', async () => {
+    const wrapper = mount(YdWorkflowDesigner, {
+      props: { modelValue: sampleGraph(['start', 'agent']), readonly: true },
+      attachTo: document.body,
+    })
+    await settle()
+
+    await wrapper.find('.baklava-node').trigger('pointerdown')
+    await settle()
+    expect((wrapper.emitted('node-select')?.at(-1)?.[0] as YdWorkflowNode | null)?.id).toBe(
+      'start',
+    )
+
+    // BaklavaJS binds editing hotkeys on the editor element; readonly must block them.
+    // BaklavaJS 在编辑器元素上绑定编辑快捷键；只读模式必须拦截。
+    wrapper.find('.baklava-editor').element.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }),
+    )
+    await settle()
+
+    expect(wrapper.findAll('.baklava-node')).toHaveLength(2)
+    expect(wrapper.emitted('change')).toBeUndefined()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+
+    wrapper.unmount()
+  })
+
+  it('executes an editor-owned undo hotkey only once', async () => {
+    const wrapper = mount(YdWorkflowDesigner, {
+      props: { modelValue: sampleGraph(['start']) },
+      attachTo: document.body,
+    })
+    await settle()
+
+    await wrapper.findAll('.yd-flow-palette-item')[0].trigger('click')
+    await settle()
+    await wrapper.findAll('.yd-flow-palette-item')[0].trigger('click')
+    await settle()
+    expect(footerCounts(wrapper)[0]).toBe(3)
+
+    const editor = wrapper.find('.baklava-editor').element
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', ctrlKey: true, bubbles: true }))
+    editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }))
+    editor.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control', bubbles: true }))
+    await settle()
+    expect(footerCounts(wrapper)[0]).toBe(2)
+
+    wrapper.unmount()
+  })
+
   it('skips no-op canvas commits without emitting change', async () => {
     const wrapper = mount(YdWorkflowDesigner, {
       props: { modelValue: sampleGraph(['start']) },

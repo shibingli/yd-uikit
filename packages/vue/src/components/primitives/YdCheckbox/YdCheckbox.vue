@@ -4,6 +4,8 @@
  * 保留原生输入语义、使用 Token 样式的复选框。
  */
 import { computed, onMounted, ref, useId, watch } from 'vue'
+import { useYdControlSize } from '../../../config'
+import type { YdSize } from '../../../types'
 import YdIcon from '../YdIcon/YdIcon.vue'
 
 const props = withDefaults(
@@ -11,6 +13,7 @@ const props = withDefaults(
     id?: string
     name?: string
     label?: string
+    size?: YdSize
     hideLabel?: boolean
     indeterminate?: boolean
     disabled?: boolean
@@ -24,6 +27,7 @@ const props = withDefaults(
     id: undefined,
     name: undefined,
     label: '',
+    size: undefined,
     hideLabel: false,
     indeterminate: false,
     disabled: false,
@@ -38,6 +42,7 @@ const props = withDefaults(
 const model = defineModel<boolean>({ default: false })
 const emit = defineEmits<{ change: [checked: boolean] }>()
 const autoId = useId()
+const resolvedSize = useYdControlSize(() => props.size)
 const inputId = computed(() => props.id ?? `yd-checkbox-${autoId}`)
 const inputRef = ref<HTMLInputElement | null>(null)
 const accessibleLabel = computed(() => props.ariaLabel || props.label || undefined)
@@ -68,6 +73,7 @@ function onClick(event: MouseEvent): void {
 <template>
   <label
     class="yd-check"
+    :data-size="resolvedSize"
     :data-disabled="disabled || readonly ? 'true' : undefined"
     :for="inputId"
   >

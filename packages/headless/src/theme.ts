@@ -57,6 +57,7 @@ export class ThemeController {
   private readonly media: MediaQueryList | null
   private systemListener: ((event: MediaQueryListEvent) => void) | null = null
   private storageListener: ((event: StorageEvent) => void) | null = null
+  private attached = false
 
   constructor(options: ThemeControllerOptions = {}) {
     this.options = options
@@ -83,7 +84,6 @@ export class ThemeController {
           this.emit()
         }
       }
-      this.media.addEventListener?.('change', this.systemListener)
     }
     if (typeof window !== 'undefined') {
       this.storageListener = (event) => {
@@ -101,9 +101,29 @@ export class ThemeController {
           this.emit()
         }
       }
+    }
+    this.attach()
+    if (options.applyToDocument !== false) this.apply()
+  }
+
+  private attach(): void {
+    if (this.attached) return
+    if (this.media && this.systemListener) {
+      this.media.addEventListener?.('change', this.systemListener)
+    }
+    if (typeof window !== 'undefined' && this.storageListener) {
       window.addEventListener('storage', this.storageListener)
     }
-    if (options.applyToDocument !== false) this.apply()
+    this.attached = true
+  }
+
+  /**
+   * Re-attaches listeners after a destroy. React StrictMode unmounts and remounts effects,
+   * so providers revive the controller instead of recreating it.
+   * 在 destroy 后重新挂载监听。React StrictMode 会卸载并重新挂载副作用，因此由 Provider 复活控制器。
+   */
+  revive(): void {
+    this.attach()
   }
 
   get mode(): YdThemeMode {
@@ -180,12 +200,14 @@ export class ThemeController {
   }
 
   destroy(): void {
+    if (!this.attached) return
     if (this.media && this.systemListener) {
       this.media.removeEventListener?.('change', this.systemListener)
     }
     if (typeof window !== 'undefined' && this.storageListener) {
       window.removeEventListener('storage', this.storageListener)
     }
+    this.attached = false
     this.listeners.clear()
   }
 }

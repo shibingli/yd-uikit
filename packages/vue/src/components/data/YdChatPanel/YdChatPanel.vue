@@ -10,6 +10,7 @@ import {
   copyText,
   createChatStream,
   formatTime,
+  isSafeLinkUrl,
   type ChatStreamController,
   type ChatStreamEvent,
   type ChatStreamOptions,
@@ -203,6 +204,33 @@ function ensureStreamController(): ChatStreamController | null {
   if (props.stream.transport === 'websocket') controller.connect()
   return controller
 }
+
+// Endpoint, transport or header changes must not reuse a stale controller.
+// 端点、传输或请求头变化时不得复用旧控制器。
+watch(
+  () => [
+    props.stream?.url,
+    props.stream?.transport,
+    props.stream?.withCredentials,
+    JSON.stringify(props.stream?.headers ?? {}),
+    JSON.stringify(props.stream?.protocols ?? ''),
+  ],
+  () => {
+    if (!streamController) return
+    if (managedStreaming.value) {
+      flushStreamBuffers()
+      const id = activeAssistantId.value
+      if (id) patchMessage(id, { status: 'complete' })
+      managedStreaming.value = false
+      activeAssistantId.value = null
+    }
+    for (const dispose of streamDisposers) dispose()
+    streamDisposers = []
+    streamController.destroy()
+    streamController = null
+    streamStatus.value = 'idle'
+  },
+)
 
 const streamingState = computed(() => props.streaming || managedStreaming.value)
 
@@ -617,7 +645,7 @@ defineExpose({ scrollToBottom, focus: () => inputRef.value?.focus(), submit })
               <div v-if="message.attachments?.length" class="mt-2 flex flex-wrap gap-1.5">
                 <span v-for="attachment in message.attachments" :key="attachment.id" class="yd-tag">
                   <YdIcon :name="attachment.type?.startsWith('image/') ? 'image' : 'file-text'" :size="12" decorative />
-                  <a v-if="attachment.url" :href="attachment.url" target="_blank" rel="noopener noreferrer" class="truncate max-w-48">{{ attachment.name }}</a>
+                  <a v-if="attachment.url && isSafeLinkUrl(attachment.url)" :href="attachment.url" target="_blank" rel="noopener noreferrer" class="truncate max-w-48">{{ attachment.name }}</a>
                   <span v-else class="truncate max-w-48">{{ attachment.name }}</span>
                 </span>
               </div>
@@ -625,7 +653,7 @@ defineExpose({ scrollToBottom, focus: () => inputRef.value?.focus(), submit })
                 <p class="mb-1 text-[11px] font-medium text-subtle">{{ t('chat.citations') }}</p>
                 <ol class="flex flex-col gap-0.5 text-xs">
                   <li v-for="(citation, citationIndex) in message.citations" :key="citationIndex">
-                    <a v-if="citation.url" :href="citation.url" target="_blank" rel="noopener noreferrer" class="text-primary underline">
+                    <a v-if="citation.url && isSafeLinkUrl(citation.url)" :href="citation.url" target="_blank" rel="noopener noreferrer" class="text-primary underline">
                       [{{ citationIndex + 1 }}] {{ citation.title }}
                     </a>
                     <span v-else>[{{ citationIndex + 1 }}] {{ citation.title }}</span>

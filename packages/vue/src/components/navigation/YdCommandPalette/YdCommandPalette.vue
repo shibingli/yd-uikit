@@ -65,7 +65,8 @@ watch(open, (value) => {
   if (value) {
     query.value = ''
     activeIndex.value = 0
-    void nextTick(() => inputRef.value?.focus())
+    // Focus is owned by useOverlay's initialFocus so the opener is recorded before focus moves.
+    // 焦点由 useOverlay 的 initialFocus 管理，确保先记录打开者再移动焦点。
   }
 })
 

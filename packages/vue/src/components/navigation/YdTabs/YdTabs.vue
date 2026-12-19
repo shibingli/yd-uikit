@@ -55,12 +55,15 @@ const tabbableKey = computed(() => currentKey.value || enabledItems.value[0]?.ke
 const activeItem = computed(() => props.items.find((item) => item.key === currentKey.value) ?? null)
 const navLabel = computed(() => props.ariaLabel || t('tabs.label'))
 
+// Keep the model in sync when the resolved tab changes (for example an active tab becomes
+// disabled in place). Immediate sync initialises the model without emitting a mount event.
+// 解析出的标签变化时同步模型（例如活动标签被就地禁用）。首次同步仅初始化，不发送挂载事件。
 watch(
-  () => props.items,
-  () => {
-    if (!props.autoSelect) return
-    if (!currentKey.value) return
-    if (active.value !== currentKey.value) active.value = currentKey.value
+  currentKey,
+  (key, previous) => {
+    if (!props.autoSelect || !key || active.value === key) return
+    active.value = key
+    if (previous !== undefined) emit('change', key)
   },
   { immediate: true },
 )

@@ -218,12 +218,14 @@ export function graphToWorkflow(viewModel: IBaklavaViewModel): YdWorkflowGraph {
       animated: typed.animated ?? false,
     }
   })
+  const extras = graphExtras(graph)
   return {
     version: 1,
-    id: graph.id || 'workflow',
-    name: '',
+    id: extras.ydModelId ?? graph.id ?? 'workflow',
+    name: extras.ydModelName ?? '',
     nodes,
     edges,
+    ...(extras.ydMetadata ? { metadata: extras.ydMetadata } : {}),
   }
 }
 
@@ -231,6 +233,21 @@ export interface ApplyWorkflowResult {
   warnings: string[]
   added: number
   connected: number
+}
+
+/**
+ * Model fields that Baklava's Graph does not own. Stored on the live graph so the designer
+ * and the public graph projection keep id/name/metadata across commits and exports.
+ * Baklava 图不承载的模型字段；挂在实时图上，使设计器与公共投影在提交/导出后保留 id/name/metadata。
+ */
+interface WorkflowGraphExtras {
+  ydModelId?: string
+  ydModelName?: string
+  ydMetadata?: Record<string, unknown>
+}
+
+function graphExtras(graph: object): WorkflowGraphExtras {
+  return graph as WorkflowGraphExtras
 }
 
 /**
@@ -246,6 +263,12 @@ export function applyWorkflowToBaklava(
 ): ApplyWorkflowResult {
   const warnings: string[] = []
   const graph = viewModel.displayedGraph
+  const extras = graphExtras(graph)
+  extras.ydModelId = model.id
+  extras.ydModelName = model.name
+  extras.ydMetadata = model.metadata
+    ? (JSON.parse(JSON.stringify(model.metadata)) as Record<string, unknown>)
+    : undefined
   for (const node of [...graph.nodes]) graph.removeNode(node)
   const definitionMap = new Map(definitions.map((definition) => [definition.type, definition]))
   const instances = new Map<string, WorkflowNodeInstance>()

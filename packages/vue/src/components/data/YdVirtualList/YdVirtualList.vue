@@ -4,8 +4,9 @@ import { vYdStyle } from '@/directives/ydStyle'
  * Fixed-height virtual list. Only visible rows plus overscan are mounted.
  * 固定行高虚拟列表，仅挂载可见行与缓冲行。
  */
-import { computed, useId, watch } from 'vue'
+import { computed, onMounted, useId, watch } from 'vue'
 import { useVirtualizer } from '../../../composables/useVirtualizer'
+import type { YdVirtualListActiveItem } from './types'
 
 const props = withDefaults(
   defineProps<{
@@ -35,7 +36,10 @@ const props = withDefaults(
   },
 )
 
-const emit = defineEmits<{ scroll: [event: Event] }>()
+const emit = defineEmits<{
+  scroll: [event: Event]
+  'active-change': [active: YdVirtualListActiveItem<T> | null]
+}>()
 const toSize = (value: string | number): string =>
   typeof value === 'number' ? `${value}px` : value
 
@@ -59,11 +63,22 @@ function itemDomId(item: T, index: number): string {
   return props.itemId?.(item, index) ?? `${autoId}-item-${index}`
 }
 
-const activeDescendantId = computed(() => {
+const activeItem = computed<YdVirtualListActiveItem<T> | null>(() => {
   const index = props.activeIndex
-  if (index === undefined || index < 0 || index >= props.items.length) return undefined
-  return itemDomId(props.items[index], index)
+  if (index === undefined || index < 0 || index >= props.items.length) return null
+  return { index, id: itemDomId(props.items[index], index), item: props.items[index] }
 })
+const activeDescendantId = computed(() => activeItem.value?.id)
+
+// Report the active row id without requiring a template ref, so an external combobox can bind
+// aria-activedescendant and clear it when the active index becomes invalid.
+// 无需模板 ref 即可获取活动行 ID，供外部组合框绑定 aria-activedescendant 并在失效时清空。
+watch(
+  [() => props.activeIndex, activeDescendantId],
+  () => emit('active-change', activeItem.value),
+  { flush: 'post' },
+)
+onMounted(() => emit('active-change', activeItem.value))
 // aria-activedescendant is only valid on composite widgets, not role="list".
 // aria-activedescendant 仅适用于复合控件，role="list" 不绑定。
 const ACTIVE_DESCENDANT_ROLES = new Set([
@@ -136,7 +151,14 @@ function getItemId(index: number): string | undefined {
   return itemDomId(props.items[index], index)
 }
 
-defineExpose({ scrollToIndex, scrollToBottom, scrollTop, getItemId, activeDescendantId })
+defineExpose({
+  scrollToIndex,
+  scrollToBottom,
+  scrollTop,
+  getItemId,
+  activeDescendantId,
+  activeItem,
+})
 </script>
 
 <template>
@@ -160,8 +182,8 @@ defineExpose({ scrollToIndex, scrollToBottom, scrollTop, getItemId, activeDescen
         v-yd-style="{ transform: `translateY(${row.item.start}px)`, height: `${row.item.size}px` }"
         :id="itemDomId(row.value, row.item.index)"
         :role="resolvedItemRole"
-        :aria-setsize="items.length"
-        :aria-posinset="row.item.index + 1"
+        :aria-setsize="resolvedItemRole === 'listitem' ? undefined : items.length"
+        :aria-posinset="resolvedItemRole === 'listitem' ? undefined : row.item.index + 1"
         :aria-selected="resolvedItemRole === 'option' ? Boolean(props.isItemSelected?.(row.value, row.item.index)) : undefined"
       >
         <slot :item="row.value" :index="row.item.index" />

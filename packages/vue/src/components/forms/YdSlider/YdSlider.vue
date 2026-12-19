@@ -4,7 +4,8 @@
  * 带标签、数值显示与步长的范围滑块。
  */
 import { computed, useId } from 'vue'
-import { useYdI18n } from '../../../config'
+import { useYdControlSize, useYdI18n } from '../../../config'
+import type { YdSize } from '../../../types'
 
 const props = withDefaults(
   defineProps<{
@@ -14,6 +15,7 @@ const props = withDefaults(
     max?: number
     step?: number
     label?: string
+    size?: YdSize
     hideLabel?: boolean
     showValue?: boolean
     disabled?: boolean
@@ -28,6 +30,7 @@ const props = withDefaults(
     max: 100,
     step: 1,
     label: '',
+    size: undefined,
     hideLabel: false,
     showValue: true,
     disabled: false,
@@ -41,6 +44,7 @@ const model = defineModel<number>({ default: 0 })
 const emit = defineEmits<{ change: [value: number] }>()
 const { t } = useYdI18n()
 const autoId = useId()
+const resolvedSize = useYdControlSize(() => props.size)
 const inputId = computed(() => props.id ?? `yd-slider-${autoId}`)
 const displayValue = computed(() =>
   Math.min(props.max, Math.max(props.min, Number.isFinite(model.value) ? model.value : props.min)),
@@ -59,7 +63,7 @@ function onInput(event: Event): void {
 </script>
 
 <template>
-  <div class="yd-field">
+  <div class="yd-field" :data-size="resolvedSize">
     <div v-if="label || showValue" class="flex items-center justify-between gap-2">
       <label v-if="label" class="yd-label" :class="hideLabel ? 'sr-only' : undefined" :for="inputId">
         {{ label }}
@@ -70,6 +74,7 @@ function onInput(event: Event): void {
       :id="inputId"
       class="yd-slider"
       type="range"
+      :data-size="resolvedSize"
       :name="name"
       :min="min"
       :max="max"

@@ -26,3 +26,15 @@ export interface A2uiRuntime {
 }
 
 export const A2UI_RUNTIME: InjectionKey<A2uiRuntime> = Symbol('yd-uikit-a2ui-runtime')
+
+export interface A2uiRecursionContext {
+  /** Ancestor component ids, nearest last. | 祖先组件 ID，最近的在后。 */
+  ids: readonly string[]
+  /** Current nesting depth. | 当前嵌套深度。 */
+  depth: number
+}
+
+export const A2UI_RECURSION: InjectionKey<A2uiRecursionContext> = Symbol(
+  'yd-uikit-a2ui-recursion',
+)
+export const A2UI_MAX_DEPTH = 64

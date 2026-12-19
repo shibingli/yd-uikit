@@ -12,6 +12,7 @@ import {
   resolveA2uiStringList,
   resolveA2uiText,
   resolveA2uiValue,
+  safeMediaUrl,
   type A2uiComponent,
   type A2uiStore,
   type A2uiSurface,
@@ -26,14 +27,15 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type CSSProperties,
   type ReactNode,
 } from 'react'
 import { YdButton, YdCheckbox, YdInput, YdRadioGroup, YdSlider } from '../primitives'
+import { YdChart, type YdChartSeries, type YdChartType } from '../chart'
 import { YdIcon } from '../icon'
 import { YdAlert, YdEmptyState, YdErrorState } from '../feedback'
 import { YdDialog } from '../overlays'
 import { useYdI18n } from '../provider'
+import { applyYdStyle, type YdStyleMap } from '../style'
 
 interface Runtime {
   store: A2uiStore
@@ -201,6 +203,7 @@ const A2uiSurface = memo(function A2uiSurface({
       setTab: (key, value) => setActiveTabs((current) => ({ ...current, [key]: value })),
       setModal: (key, value) => setModals((current) => ({ ...current, [key]: value })),
       dispatch: (sourceId, action, scope) => {
+        if (readonly) return
         const payload = store.buildAction(surfaceId, sourceId, action, scope)
         if (payload) {
           onAction?.(payload)
@@ -220,9 +223,30 @@ const A2uiSurface = memo(function A2uiSurface({
     typeof surface.theme.agentDisplayName === 'string'
       ? `${t('a2ui.surface')} · ${surface.theme.agentDisplayName}`
       : t('a2ui.surface')
+  const surfaceStyle: Record<string, string> = {}
+  const themeString = (value: unknown) =>
+    typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) ? value : ''
+  const primary = themeString(surface.theme.primaryColor)
+  if (primary) {
+    surfaceStyle['--color-primary'] = primary
+    const red = Number.parseInt(primary.slice(1, 3), 16)
+    const green = Number.parseInt(primary.slice(3, 5), 16)
+    const blue = Number.parseInt(primary.slice(5, 7), 16)
+    const luminance = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255
+    surfaceStyle['--color-on-primary'] = luminance > 0.6 ? '#111827' : '#ffffff'
+  }
+  const background = themeString(surface.theme.backgroundColor)
+  if (background) surfaceStyle['--color-background'] = background
+  const foreground = themeString(surface.theme.foregroundColor)
+  if (foreground) surfaceStyle['--color-foreground'] = foreground
   return (
     <RuntimeContext.Provider value={runtime}>
-      <div className="yd-a2ui-surface" role="group" aria-label={label}>
+      <div
+        className="yd-a2ui-surface"
+        role="group"
+        aria-label={label}
+        ref={(node) => applyYdStyle(node, surfaceStyle)}
+      >
         {surface.components.has(surface.rootId) ? (
           <A2uiNode nodeId={surface.rootId} scope="" />
         ) : (
@@ -239,10 +263,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
-function A2uiNode({ nodeId, scope }: { nodeId: string; scope: string }) {
+function A2uiNode({
+  nodeId,
+  scope,
+  depth = 0,
+  ancestors = [],
+}: {
+  nodeId: string
+  scope: string
+  depth?: number
+  ancestors?: readonly string[]
+}) {
   const runtime = useContext(RuntimeContext)
   const { t } = useYdI18n()
   if (!runtime) throw new Error('A2uiNode must be rendered inside YdA2uiRenderer. | A2uiNode 必须在 YdA2uiRenderer 内渲染。')
+  // Cyclic or excessively deep component graphs degrade to a visible warning instead of recursing.
+  // 循环或过深的组件图降级为可见警告，而不是继续递归。
+  if (depth >= 64 || ancestors.includes(nodeId)) {
+    return <YdAlert tone="warning" title={t('a2ui.recursion_blocked')} />
+  }
+  const nextAncestors = [...ancestors, nodeId]
   const surface = runtime.store.getSurface(runtime.surfaceId)
   const component = surface?.components.get(nodeId)
   if (!component) return null
@@ -278,12 +318,17 @@ function A2uiNode({ nodeId, scope }: { nodeId: string; scope: string }) {
   const accessLabel = typeof accessibility.label === 'string' ? accessibility.label : undefined
   const required = JSON.stringify(props['@checks'] ?? '').includes('required')
   const weight = num(props.weight, 0)
-  const weightStyle: CSSProperties | undefined = weight > 0 ? { flexGrow: weight, flexBasis: '0%' } : undefined
+  const weightStyle: YdStyleMap | null = weight > 0 ? { flexGrow: weight, flexBasis: '0%' } : null
   const dispatch = () => runtime.dispatch(nodeId, props.action, scope)
   const renderText = runtime.renderText
 
   const wrap = (content: ReactNode) => (
-    <div className="min-w-0" style={weightStyle} data-a2ui-type={nodeType} data-a2ui-id={nodeId}>
+    <div
+      className="min-w-0"
+      ref={(node) => applyYdStyle(node, weightStyle)}
+      data-a2ui-type={nodeType}
+      data-a2ui-id={nodeId}
+    >
       {content}
     </div>
   )
@@ -297,13 +342,21 @@ function A2uiNode({ nodeId, scope }: { nodeId: string; scope: string }) {
     )
   }
   if (nodeType === 'Image') {
+    const imageUrl = safeMediaUrl(text(props.url))
+    if (!imageUrl) return null
     return wrap(
       <img
-        src={text(props.url)}
+        src={imageUrl}
         alt={text(props.description) || t('a2ui.image_alt')}
         loading="lazy"
         decoding="async"
-        style={{ maxWidth: '100%', borderRadius: '8px', objectFit: String(props.fit ?? 'fill') as CSSProperties['objectFit'] }}
+        ref={(node) =>
+          applyYdStyle(node, {
+            maxWidth: '100%',
+            borderRadius: '8px',
+            objectFit: String(props.fit ?? 'fill'),
+          })
+        }
       />,
     )
   }
@@ -319,13 +372,16 @@ function A2uiNode({ nodeId, scope }: { nodeId: string; scope: string }) {
     return wrap(<YdIcon name={mapA2uiIcon(resolveA2uiValue(raw, data, scope))} size={20} title={accessLabel} decorative={!accessLabel} />)
   }
   if (nodeType === 'Video') {
-    return wrap(<video src={text(props.url)} controls preload="metadata" className="max-h-80 w-full rounded-card bg-black" />)
+    const videoUrl = safeMediaUrl(text(props.url))
+    if (!videoUrl) return null
+    return wrap(<video src={videoUrl} controls preload="metadata" className="max-h-80 w-full rounded-card bg-black" />)
   }
   if (nodeType === 'AudioPlayer') {
+    const audioUrl = safeMediaUrl(text(props.url))
     return wrap(
       <div className="flex flex-col gap-1">
         {props.description ? <p className="text-xs text-muted">{text(props.description)}</p> : null}
-        <audio src={text(props.url)} controls preload="metadata" className="w-full" />
+        {audioUrl ? <audio src={audioUrl} controls preload="metadata" className="w-full" /> : null}
       </div>,
     )
   }
@@ -335,8 +391,13 @@ function A2uiNode({ nodeId, scope }: { nodeId: string; scope: string }) {
       props.justify === 'center' ? 'center' : props.justify === 'end' ? 'flex-end' : props.justify === 'spaceBetween' ? 'space-between' : props.justify === 'spaceAround' ? 'space-around' : props.justify === 'spaceEvenly' ? 'space-evenly' : 'flex-start'
     const alignItems = props.align === 'center' ? 'center' : props.align === 'end' ? 'flex-end' : props.align === 'start' ? 'flex-start' : 'stretch'
     return wrap(
-      <div className={nodeType === 'List' ? 'yd-a2ui-list flex min-w-0 flex-wrap gap-2' : 'flex min-w-0 flex-wrap gap-3'} style={{ flexDirection: direction, justifyContent, alignItems }}>
-        {children.map((ref) => <A2uiNode key={ref.key} nodeId={ref.id} scope={ref.scope} />)}
+      <div
+        className={nodeType === 'List' ? 'yd-a2ui-list flex min-w-0 flex-wrap gap-2' : 'flex min-w-0 flex-wrap gap-3'}
+        ref={(node) => applyYdStyle(node, { flexDirection: direction, justifyContent, alignItems })}
+      >
+        {children.map((ref) => (
+          <A2uiNode key={ref.key} nodeId={ref.id} scope={ref.scope} depth={depth + 1} ancestors={nextAncestors} />
+        ))}
       </div>,
     )
   }
@@ -344,7 +405,7 @@ function A2uiNode({ nodeId, scope }: { nodeId: string; scope: string }) {
     const child = single('child')
     return wrap(
       <div className="yd-card p-3">
-        {child ? <A2uiNode nodeId={child.id} scope={child.scope} /> : null}
+        {child ? <A2uiNode nodeId={child.id} scope={child.scope} depth={depth + 1} ancestors={nextAncestors} /> : null}
       </div>,
     )
   }
@@ -375,11 +436,11 @@ function A2uiNode({ nodeId, scope }: { nodeId: string; scope: string }) {
       <>
         {trigger ? (
           <div onClick={() => runtime.setModal(key, true)}>
-            <A2uiNode nodeId={trigger.id} scope={trigger.scope} />
+            <A2uiNode nodeId={trigger.id} scope={trigger.scope} depth={depth + 1} ancestors={nextAncestors} />
           </div>
         ) : null}
         <YdDialog open={open} onOpenChange={(value) => runtime.setModal(key, value)} title={accessLabel || t('a2ui.surface')}>
-          {content ? <A2uiNode nodeId={content.id} scope={content.scope} /> : null}
+          {content ? <A2uiNode nodeId={content.id} scope={content.scope} depth={depth + 1} ancestors={nextAncestors} /> : null}
         </YdDialog>
       </>,
     )
@@ -395,9 +456,10 @@ function A2uiNode({ nodeId, scope }: { nodeId: string; scope: string }) {
         tone={props.variant === 'primary' ? 'primary' : 'neutral'}
         size="sm"
         aria-label={accessLabel}
+        disabled={runtime.readonly}
         onClick={dispatch}
       >
-        {child ? <A2uiNode nodeId={child.id} scope={child.scope} /> : null}
+        {child ? <A2uiNode nodeId={child.id} scope={child.scope} depth={depth + 1} ancestors={nextAncestors} /> : null}
       </YdButton>,
     )
   }
@@ -536,6 +598,34 @@ function A2uiNode({ nodeId, scope }: { nodeId: string; scope: string }) {
         <span className="yd-label">{text(props.label)}</span>
         <YdInput type={inputType} value={value} disabled={runtime.readonly} onChange={(next) => setBound(props.value, 'value', next)} />
       </label>,
+    )
+  }
+  if (nodeType === 'Chart') {
+    // Unknown chart types degrade to a line chart; empty data is handled by YdChart.
+    // 未知图表类型降级为折线图；空数据由 YdChart 处理。
+    const categories = (Array.isArray(props.categories) ? props.categories : []).map((category) =>
+      text(category),
+    )
+    const rawSeries = Array.isArray(props.series) ? props.series : []
+    const chartSeries: YdChartSeries[] = rawSeries.filter(isRecord).map((item, index) => ({
+      key: String(item.key ?? index),
+      label: text(item.label ?? t('a2ui.series', { index: index + 1 })),
+      ...(typeof item.color === 'string' ? { color: item.color } : {}),
+      values: (Array.isArray(item.values) ? item.values : []).map((value) => num(value, 0)),
+    }))
+    const rawType = String(props.chartType ?? props.type ?? 'line')
+    const chartType: YdChartType =
+      rawType === 'bar' || rawType === 'area' || rawType === 'pie' || rawType === 'sparkline'
+        ? rawType
+        : 'line'
+    return wrap(
+      <YdChart
+        type={chartType}
+        categories={categories}
+        series={chartSeries}
+        height={num(props.height, 240)}
+        ariaLabel={accessLabel || text(props.title)}
+      />,
     )
   }
   return wrap(

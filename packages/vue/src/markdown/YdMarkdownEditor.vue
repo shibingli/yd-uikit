@@ -223,6 +223,11 @@ function toggleFullscreen(): void {
   fullscreen.value = !fullscreen.value
 }
 
+// Tab inserts indentation by default; pressing Escape once releases it so keyboard users
+// can leave the editor without a pointer (WCAG 2.1.2).
+// Tab 默认插入缩进；先按 Escape 释放，键盘用户即可移出编辑器（WCAG 2.1.2）。
+let tabReleased = false
+
 function onKeydown(event: KeyboardEvent): void {
   const mod = event.ctrlKey || event.metaKey
   if (mod && event.key.toLowerCase() === 'b') {
@@ -237,12 +242,24 @@ function onKeydown(event: KeyboardEvent): void {
   } else if (mod && event.key === 'Enter') {
     event.preventDefault()
     emit('submit', model.value)
-  } else if (event.key === 'Tab' && !event.shiftKey && !props.readonly && !props.disabled) {
-    event.preventDefault()
-    insertText('  ')
-  } else if (event.key === 'Escape' && fullscreen.value) {
-    event.preventDefault()
-    fullscreen.value = false
+  } else if (event.key === 'Escape') {
+    if (fullscreen.value) {
+      event.preventDefault()
+      fullscreen.value = false
+    } else {
+      tabReleased = true
+    }
+  } else if (event.key === 'Tab') {
+    if (tabReleased) {
+      tabReleased = false
+      return
+    }
+    if (!event.shiftKey && !props.readonly && !props.disabled) {
+      event.preventDefault()
+      insertText('  ')
+    }
+  } else {
+    tabReleased = false
   }
 }
 
@@ -369,7 +386,7 @@ defineExpose({ focus: () => textareaRef.value?.focus() })
       <span>{{ t('markdown.words', { count: words }) }}</span>
       <span>·</span>
       <span>{{ t('markdown.characters', { count: characters }) }}</span>
-      <span class="ml-auto text-subtle">{{ t('chat.send_hint') }}</span>
+      <span class="ml-auto text-subtle">{{ t('markdown.tab_hint') }}</span>
     </footer>
 
     <YdDialog v-model="formulaOpen" :title="t('markdown.formula')" size="sm">

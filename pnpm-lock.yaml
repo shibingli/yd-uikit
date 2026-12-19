@@ -193,6 +193,9 @@ importers:
       '@types/react-dom':
         specifier: 19.3.0
         version: 19.3.0(@types/react@19.3.4)
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
       '@vitejs/plugin-react':
         specifier: 6.3.1
         version: 6.3.1(vite@8.4.4(@types/node@26.6.12)(jiti@2.7.0))
@@ -202,6 +205,9 @@ importers:
       '@vue/test-utils':
         specifier: 2.6.0
         version: 2.6.0(@vue/compiler-dom@3.5.47)(@vue/server-renderer@3.5.47)(vue@3.5.47(typescript@5.9.3))
+      axe-core:
+        specifier: 4.14.1
+        version: 4.14.1
       eslint:
         specifier: 10.17.0
         version: 10.17.0(jiti@2.7.0)
@@ -250,11 +256,14 @@ importers:
       vue-tsc:
         specifier: 3.4.2
         version: 3.4.2(typescript@5.9.3)
+      ws:
+        specifier: 8.23.3
+        version: 8.23.3
 
   apps/playground:
     dependencies:
       '@yd-uikit/vue':
-        specifier: 0.1.6
+        specifier: 0.1.7
         version: link:../../packages/vue
       baklavajs:
         specifier: 2.8.1
@@ -294,25 +303,24 @@ importers:
   packages/headless: {}
 
   packages/icons:
-    dependencies:
-      '@iconify/utils':
-        specifier: 3.1.8
-        version: 3.1.8
     devDependencies:
       '@iconify-json/lucide':
         specifier: 1.2.167
         version: 1.2.167
+      '@iconify/utils':
+        specifier: 3.1.8
+        version: 3.1.8
 
   packages/react:
     dependencies:
       '@yd-uikit/headless':
-        specifier: 0.1.6
+        specifier: 0.1.7
         version: link:../headless
       '@yd-uikit/icons':
-        specifier: 0.1.6
+        specifier: 0.1.7
         version: link:../icons
       '@yd-uikit/tokens':
-        specifier: 0.1.6
+        specifier: 0.1.7
         version: link:../tokens
     devDependencies:
       '@types/markdown-it':
@@ -351,13 +359,13 @@ importers:
   packages/vue:
     dependencies:
       '@yd-uikit/headless':
-        specifier: 0.1.6
+        specifier: 0.1.7
         version: link:../headless
       '@yd-uikit/icons':
-        specifier: 0.1.6
+        specifier: 0.1.7
         version: link:../icons
       '@yd-uikit/tokens':
-        specifier: 0.1.6
+        specifier: 0.1.7
         version: link:../tokens
     devDependencies:
       '@types/markdown-it':
@@ -1042,6 +1050,9 @@ packages:
   '@types/trusted-types@2.0.7':
     resolution: {integrity: sha512-ScaPdn1dQczgbl0QFTeTOmVHFULt394XJgOQNoyVhZ6r2vLnMLJfBPd53SB52T/3G36VI1/g2MZaX0cwDuXsfw==}
 
+  '@types/ws@8.18.2':
+    resolution: {integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==}
+
   '@typescript-eslint/eslint-plugin@8.76.0':
     resolution: {integrity: sha512-zZlTnZBaPtAuFcbFsFjUU5DcAj47rn4YH6I1gmIt9KqWYwsSjVDM6Sw/HlahpynfX/a2tTu3ybRCqUeuLMWS2g==}
     engines: {node: ^18.18.0 || ^20.9.0 || >=21.1.0}
@@ -1236,6 +1247,10 @@ packages:
   assertion-error@2.0.1:
     resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
     engines: {node: '>=12'}
+
+  axe-core@4.14.1:
+    resolution: {integrity: sha512-FHfa+lmNjQZfJz1q8wKqIDwC6DExcHt/pkjNQb09a3NPjCKg2rhu5qb2S4r76ASyFNNtuFooJpZe37OgudVGtQ==}
+    engines: {node: '>=4'}
 
   baklavajs@2.8.1:
     resolution: {integrity: sha512-dfZx1fsVMz7K5cKXKLglCOPyZGSGMkgx0z8wAgIE8vSsMRS9axx08ZjAz7StJrMV3mxH/qmoqq9Mw+nw7jQukw==}
@@ -2379,6 +2394,18 @@ packages:
     resolution: {integrity: sha512-BN22B5eaMMI9UMtjrGd5g5eCYPpCPDUy0FJXbYsaT5zYxjFOckS53SQDE3pWkVoWpHXVb3BrYcEN4Twa55B5cA==}
     engines: {node: '>=0.10.0'}
 
+  ws@8.23.3:
+    resolution: {integrity: sha512-ezVYJPCegmCKBHT601xMRCmEkPIfkpOPwDjbAtrqG2JTYl5BlJgC5EUDoHRCq81oSMoqA0Tr0S4pns1xtL+PSg==}
+    engines: {node: '>=10.0.0'}
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+
   xml-name-validator@5.0.0:
     resolution: {integrity: sha512-EvGK8EJ3DhaHfbRlETOWAS5pO9MZITeauHKJyb8wyajUfQUenkIg2MvLDTZ4T/TgIcm3HU0TFBgWWboAZ30UHg==}
     engines: {node: '>=18'}
@@ -2959,6 +2986,10 @@ snapshots:
   '@types/trusted-types@2.0.7':
     optional: true
 
+  '@types/ws@8.18.2':
+    dependencies:
+      '@types/node': 26.6.12
+
   '@typescript-eslint/eslint-plugin@8.76.0(@typescript-eslint/parser@8.76.0(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3))(eslint@10.17.0(jiti@2.7.0))(typescript@5.9.3)':
     dependencies:
       '@eslint-community/regexpp': 4.12.4
@@ -3202,6 +3233,8 @@ snapshots:
   argparse@3.0.4: {}
 
   assertion-error@2.0.1: {}
+
+  axe-core@4.14.1: {}
 
   baklavajs@2.8.1:
     dependencies:
@@ -4281,6 +4314,8 @@ snapshots:
   why-is-node-running@3.2.1: {}
 
   word-wrap@1.2.5: {}
+
+  ws@8.23.3: {}
 
   xml-name-validator@5.0.0: {}
 

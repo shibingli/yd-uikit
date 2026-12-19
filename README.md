@@ -23,7 +23,7 @@
 
 ## 特性
 
-- **Vue 3.4+ / React 18.3+**：同一套语义 Token、`.yd-*` 组件样式与无头核心。
+- **Vue 3.5+ / React 18.3+**：同一套语义 Token、`.yd-*` 组件样式与无头核心（Vue 侧使用 `useId` 等 3.5 API）。
 - **Tailwind CSS v4 CSS-first**：`@theme` 是颜色、字体、圆角、阴影的唯一真源；禁止裸色值与第二套 CSS 框架。
 - **离线图标**：构建期从 Lucide 子集化（218 个图标），无运行时 Iconify API 请求。
 - **按需引入**：每个组件可摇树；Markdown、工作流、A2UI 为独立入口与独立可选 CSS。
@@ -118,10 +118,12 @@ export function App() {
 | `@yd-uikit/vue/flow`       | BaklavaJS 工作流编排                       | `style.css` + `@yd-uikit/vue/flow.css`                       |
 | `@yd-uikit/vue/a2ui`       | A2UI 协议渲染                              | `style.css`                                                  |
 | `@yd-uikit/react`          | React 核心组件                             | `@yd-uikit/react/style.css`                                  |
-| `@yd-uikit/react/markdown` | Markdown 渲染与 Markdown 会话              | `style.css` + `@yd-uikit/react/markdown.css`                 |
+| `@yd-uikit/react/markdown` | Markdown 编辑器、渲染器与 Markdown 会话     | `style.css` + `@yd-uikit/react/markdown.css`                 |
 | `@yd-uikit/react/a2ui`     | A2UI 协议渲染                              | `style.css`                                                  |
 
 选项依赖（`markdown-it`、`katex`、`dompurify`、`highlight.js`、`mermaid`、`baklavajs`）为可选 peer，仅安装用到的入口。
+
+> 发布包同时提供 **ESM 与 CJS**（`exports` 的 `import`/`require` 条件）；推荐 ESM。Vue/React 子入口与 `flow` 均有 CJS 产物，`flow.cjs` 已内联 BaklavaJS 依赖；图标渲染器已内置，CJS 不再依赖 ESM-only 包。Node 需 22.13+。
 
 ## 按需自动导入
 

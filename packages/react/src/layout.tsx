@@ -7,13 +7,13 @@ import {
   useEffect,
   useRef,
   useState,
-  type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react'
 import { YdButton } from './primitives'
 import { YdIcon } from './icon'
 import { useYdI18n } from './provider'
+import { useYdDomStyle } from './style'
 
 export function YdAppShell({
   brand,
@@ -87,10 +87,12 @@ export function YdAppShell({
     [],
   )
 
-  const style = {
+  const shellRef = useRef<HTMLDivElement | null>(null)
+  useYdDomStyle(shellRef, {
     '--yd-shell-sidebar-width': collapsed ? collapsedWidth : sidebarWidth,
     '--yd-shell-header-height': headerHeight,
-  } as CSSProperties
+  })
+  useYdDomStyle(mobileDrawerRef, { width: 'min(18rem, 88vw)' })
 
   const sidebarContent = (
     <>
@@ -107,7 +109,7 @@ export function YdAppShell({
   )
 
   return (
-    <div className="yd-app-shell" style={style} aria-label={ariaLabel || t('layout.label')}>
+    <div ref={shellRef} className="yd-app-shell" aria-label={ariaLabel || t('layout.label')}>
       {!isMobile && (
         <aside className="yd-shell-sidebar" data-collapsed={collapsed || undefined} aria-label={t('nav.label')}>
           {sidebarContent}
@@ -138,7 +140,7 @@ export function YdAppShell({
       </div>
       {isMobile && mobileOpen && (
         <div className="yd-overlay" data-drawer="true" onClick={(event) => event.target === event.currentTarget && setMobileOpen(false)}>
-          <aside ref={mobileDrawerRef} className="yd-drawer" data-placement="left" style={{ width: 'min(18rem, 88vw)' }} role="dialog" aria-modal="true" aria-label={t('nav.label')}>
+          <aside ref={mobileDrawerRef} className="yd-drawer" data-placement="left" role="dialog" aria-modal="true" aria-label={t('nav.label')}>
             <header className="flex items-center justify-between gap-2 border-b border-border px-3 py-2.5">
               <span className="text-sm font-semibold">{brandLabel}</span>
               <button type="button" className="yd-page-btn" aria-label={t('layout.close_sidebar')} onClick={() => setMobileOpen(false)}>
@@ -149,6 +151,89 @@ export function YdAppShell({
           </aside>
         </div>
       )}
+    </div>
+  )
+}
+
+export interface YdLayoutProps {
+  /** Optional page header. | 可选页眉。 */
+  header?: ReactNode
+  /** Optional sidebar. | 可选侧栏。 */
+  aside?: ReactNode
+  /** Optional footer inside the content column. | 内容列中的可选页脚。 */
+  footer?: ReactNode
+  /** Main content. | 主要内容。 */
+  children: ReactNode
+  headerHeight?: string | number
+  asideWidth?: string | number
+  collapsedWidth?: string | number
+  collapsed?: boolean
+  stickyHeader?: boolean
+  stickyAside?: boolean
+  asidePosition?: 'left' | 'right'
+  contentPadding?: string | number
+  ariaLabel?: string
+  className?: string
+}
+
+/*
+ * Classic application layout with optional header, aside, content and footer.
+ * 经典应用布局，支持可选页眉、侧栏、内容与页脚。
+ */
+export function YdLayout({
+  header,
+  aside,
+  footer,
+  children,
+  headerHeight = '3.5rem',
+  asideWidth = '16rem',
+  collapsedWidth = '3.5rem',
+  collapsed = false,
+  stickyHeader = true,
+  stickyAside = true,
+  asidePosition = 'left',
+  contentPadding = '1.25rem',
+  ariaLabel,
+  className,
+}: YdLayoutProps) {
+  const { t } = useYdI18n()
+  const toCssSize = (value: string | number): string =>
+    typeof value === 'number' ? `${value}px` : /^\d+$/.test(value) ? `${value}px` : value
+  const layoutRef = useRef<HTMLDivElement | null>(null)
+  useYdDomStyle(layoutRef, {
+    '--yd-layout-header-height': toCssSize(headerHeight),
+    '--yd-layout-aside-width': toCssSize(collapsed ? collapsedWidth : asideWidth),
+    '--yd-layout-content-padding': toCssSize(contentPadding),
+  })
+  return (
+    <div
+      ref={layoutRef}
+      className={cx('yd-layout', className)}
+      aria-label={ariaLabel || t('layout.label')}
+    >
+      {header && (
+        <header className={cx('yd-layout-header', stickyHeader && 'sticky top-0')}>{header}</header>
+      )}
+      <div className="yd-layout-body">
+        {aside && (
+          <aside
+            className={cx(
+              'yd-layout-aside',
+              stickyAside && 'sticky',
+              asidePosition === 'right' ? 'order-2' : 'order-1',
+            )}
+            data-collapsed={collapsed ? 'true' : undefined}
+          >
+            {aside}
+          </aside>
+        )}
+        <div className={cx('yd-layout-main', asidePosition === 'right' ? 'order-1' : 'order-2')}>
+          <main className="yd-layout-content" tabIndex={-1}>
+            {children}
+          </main>
+          {footer && <footer className="yd-layout-footer">{footer}</footer>}
+        </div>
+      </div>
     </div>
   )
 }
@@ -169,8 +254,16 @@ export function YdPage({
   const width = typeof maxWidth === 'number' ? `${maxWidth}px` : maxWidth
   const paddingValue = { none: '0', sm: '0.75rem', md: '1.25rem', lg: '2rem' }[padding]
   const gapValue = { none: '0', sm: '0.75rem', md: '1rem', lg: '1.5rem' }[gap]
+  const pageRef = useRef<HTMLDivElement | null>(null)
+  useYdDomStyle(pageRef, {
+    // `full` means no cap; the stylesheet already stretches the page to 100%.
+    // `full` 表示不设上限；样式表已让页面铺满宽度。
+    maxWidth: width === 'full' ? undefined : width,
+    padding: paddingValue,
+    gap: gapValue,
+  })
   return (
-    <div className={cx('yd-page flex w-full flex-col', className)} style={{ maxWidth: width, padding: paddingValue, gap: gapValue }}>
+    <div ref={pageRef} className={cx('yd-page flex w-full flex-col', className)}>
       {children}
     </div>
   )
@@ -292,13 +385,14 @@ export function YdRow({
   children: ReactNode
   className?: string
 }) {
-  const style = {
+  const rowRef = useRef<HTMLDivElement | null>(null)
+  useYdDomStyle(rowRef, {
     '--yd-row-gap': typeof gutter === 'number' ? `${gutter}px` : gutter,
     '--yd-row-row-gap': typeof rowGutter === 'number' ? `${rowGutter}px` : rowGutter,
     '--yd-row-align': align,
-  } as CSSProperties
+  })
   return (
-    <div className={cx('yd-row', className)} style={style}>
+    <div ref={rowRef} className={cx('yd-row', className)}>
       {children}
     </div>
   )
@@ -326,15 +420,18 @@ export function YdCol({
   className?: string
 }) {
   const clamp = (value?: number) => (value === undefined ? undefined : String(Math.min(24, Math.max(1, value))))
-  const style: Record<string, string | undefined> = { '--yd-col-span': clamp(span) }
-  if (xs !== undefined) style['--yd-col-xs'] = clamp(xs)
-  if (sm !== undefined) style['--yd-col-sm'] = clamp(sm)
-  if (md !== undefined) style['--yd-col-md'] = clamp(md)
-  if (lg !== undefined) style['--yd-col-lg'] = clamp(lg)
-  if (xl !== undefined) style['--yd-col-xl'] = clamp(xl)
-  if (xxl !== undefined) style['--yd-col-2xl'] = clamp(xxl)
+  const colRef = useRef<HTMLDivElement | null>(null)
+  useYdDomStyle(colRef, {
+    '--yd-col-span': clamp(span),
+    '--yd-col-xs': clamp(xs),
+    '--yd-col-sm': clamp(sm),
+    '--yd-col-md': clamp(md),
+    '--yd-col-lg': clamp(lg),
+    '--yd-col-xl': clamp(xl),
+    '--yd-col-2xl': clamp(xxl),
+  })
   return (
-    <div className={cx('yd-col', className)} style={style as CSSProperties}>
+    <div ref={colRef} className={cx('yd-col', className)}>
       {children}
     </div>
   )

@@ -1,6 +1,6 @@
 {
   "name": "@yd-uikit/vue",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "YD-UIKit Vue 3 component suite — Tailwind CSS v4, offline icons, i18n, theming and workflow orchestration",
   "license": "Apache-2.0",
   "type": "module",
@@ -10,31 +10,37 @@
   "files": [
     "dist",
     "LICENSE",
-    "NOTICE"
+    "NOTICE",
+    "THIRD-PARTY-NOTICES.md"
   ],
-  "main": "./dist/index.js",
+  "main": "./dist/index.cjs",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
     },
     "./flow": {
       "types": "./dist/flow.d.ts",
-      "import": "./dist/flow.js"
+      "import": "./dist/flow.js",
+      "require": "./dist/flow.cjs"
     },
     "./a2ui": {
       "types": "./dist/a2ui.d.ts",
-      "import": "./dist/a2ui.js"
+      "import": "./dist/a2ui.js",
+      "require": "./dist/a2ui.cjs"
     },
     "./markdown": {
       "types": "./dist/markdown.d.ts",
-      "import": "./dist/markdown.js"
+      "import": "./dist/markdown.js",
+      "require": "./dist/markdown.cjs"
     },
     "./resolver": {
       "types": "./dist/resolver.d.ts",
-      "import": "./dist/resolver.js"
+      "import": "./dist/resolver.js",
+      "require": "./dist/resolver.cjs"
     },
     "./style.css": "./dist/style.css",
     "./markdown.css": "./dist/markdown.css",
@@ -42,18 +48,19 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "vite build && pnpm build:css",
+    "build": "vite build && vite build --mode cjs && pnpm build:css",
     "build:css": "tailwindcss -i src/styles.css -o dist/style.css --minify && tailwindcss -i src/markdown.css -o dist/markdown.css --minify && tailwindcss -i src/flow.css -o dist/flow.css --minify && node scripts/copy-fonts.mjs",
     "typecheck": "vue-tsc --noEmit -p tsconfig.json",
-    "test": "node -e \"console.log('vue: run root pnpm test')\""
+    "test": "node -e \"console.log('vue: run root pnpm test')\"",
+    "prepack": "node ../../scripts/copy-notices.mjs"
   },
   "dependencies": {
-    "@yd-uikit/headless": "0.1.6",
-    "@yd-uikit/icons": "0.1.6",
-    "@yd-uikit/tokens": "0.1.6"
+    "@yd-uikit/headless": "0.1.7",
+    "@yd-uikit/icons": "0.1.7",
+    "@yd-uikit/tokens": "0.1.7"
   },
   "peerDependencies": {
-    "vue": "^3.4.0",
+    "vue": "^3.5.0",
     "baklavajs": "^2.8.0",
     "markdown-it": "^14.0.0 || ^15.0.0",
     "katex": "^0.16.0 || ^0.19.0",

@@ -78,20 +78,22 @@ function onToggle(): void {
         <YdIcon name="chevron-down" :size="12" decorative :class="open ? 'rotate-180' : undefined" />
       </YdButton>
     </template>
-    <div role="menu" :aria-label="t('theme.label')" class="flex flex-col gap-0.5">
-      <button
-        v-for="item in modes"
-        :key="item.value"
-        type="button"
-        class="yd-menu-item"
-        role="menuitemradio"
-        :aria-checked="mode === item.value ? 'true' : 'false'"
-        @click="choose(item.value)"
-      >
-        <YdIcon :name="item.icon" :size="15" decorative />
-        <span class="flex-1">{{ item.label }}</span>
-        <YdIcon v-if="mode === item.value" name="check" :size="14" decorative class="text-primary" />
-      </button>
-    </div>
+    <template #default="{ close }">
+      <div role="menu" :aria-label="t('theme.label')" class="flex flex-col gap-0.5">
+        <button
+          v-for="item in modes"
+          :key="item.value"
+          type="button"
+          class="yd-menu-item"
+          role="menuitemradio"
+          :aria-checked="mode === item.value ? 'true' : 'false'"
+          @click="choose(item.value); close()"
+        >
+          <YdIcon :name="item.icon" :size="15" decorative />
+          <span class="flex-1">{{ item.label }}</span>
+          <YdIcon v-if="mode === item.value" name="check" :size="14" decorative class="text-primary" />
+        </button>
+      </div>
+    </template>
   </YdPopover>
 </template>

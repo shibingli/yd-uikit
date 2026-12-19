@@ -139,9 +139,36 @@ const cells = computed<CalendarCell[]>(() => {
   })
 })
 
+// A grid requires row-owned cells; grouping preserves the CSS grid via display: contents.
+// grid 要求由行拥有单元格；用 display: contents 分组以保留 CSS 网格布局。
+const weeks = computed<CalendarCell[][]>(() => {
+  const result: CalendarCell[][] = []
+  for (let index = 0; index < cells.value.length; index += 7) {
+    result.push(cells.value.slice(index, index + 7))
+  }
+  return result
+})
+
+// One grid cell stays tabbable even when the tracked focus date became disabled, so keyboard
+// users never lose the grid after bounds change or a month switch.
+// 即使跟踪的焦点日期变为禁用，网格仍保留一个可 Tab 单元格，避免边界变化或跨月后丢失焦点。
+const tabbableIso = computed(() => {
+  const focused = cells.value.find((cell) => cell.iso === focusedIso.value)
+  if (focused && !focused.disabled) return focused.iso
+  const selectedIso = selectedDate.value ? formatISO(selectedDate.value) : null
+  const selected = selectedIso
+    ? cells.value.find((cell) => cell.iso === selectedIso && !cell.disabled)
+    : undefined
+  if (selected) return selected.iso
+  const todayIso = formatISO(today)
+  const todayCell = cells.value.find((cell) => cell.iso === todayIso && !cell.disabled)
+  if (todayCell) return todayCell.iso
+  return cells.value.find((cell) => !cell.disabled)?.iso ?? null
+})
+
 watch(isOpen, (open) => {
   if (!open) return
-  const base = selectedDate.value ?? today
+  const base = nearestEnabledDate(selectedDate.value ?? today)
   viewYear.value = base.getFullYear()
   viewMonth.value = base.getMonth()
   focusedIso.value = formatISO(base)
@@ -211,16 +238,6 @@ function clear(): void {
   closePanel(true)
 }
 
-function changeMonth(delta: number): void {
-  const next = new Date(viewYear.value, viewMonth.value + delta, 1)
-  viewYear.value = next.getFullYear()
-  viewMonth.value = next.getMonth()
-  const focused = parseDate(focusedIso.value)
-  const day = focused ? Math.min(focused.getDate(), 28) : 1
-  focusedIso.value = formatISO(new Date(viewYear.value, viewMonth.value, day))
-  void nextTick(() => focusCell(focusedIso.value))
-}
-
 function isDateDisabled(date: Date): boolean {
   const time = startOfDay(date).getTime()
   return (
@@ -229,12 +246,84 @@ function isDateDisabled(date: Date): boolean {
   )
 }
 
+// Selected and current dates can fall outside the bounds; open on the closest enabled bound so
+// the grid always starts with a focusable cell.
+// 选中日期与当前日期可能超出范围；打开时落在最近的可用边界，确保网格始终有可聚焦单元格。
+function nearestEnabledDate(date: Date): Date {
+  if (!isDateDisabled(date)) return date
+  const time = startOfDay(date).getTime()
+  const min = minDate.value
+  if (min && time < startOfDay(min).getTime() && !isDateDisabled(min)) return min
+  const max = maxDate.value
+  if (max && time > startOfDay(max).getTime() && !isDateDisabled(max)) return max
+  return date
+}
+
+function monthHasEnabledDay(year: number, month: number): boolean {
+  const daysInMonth = new Date(year, month + 1, 0).getDate()
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    if (!isDateDisabled(new Date(year, month, day))) return true
+  }
+  return false
+}
+
+// Keep the day-of-month when possible, then settle on the nearest enabled day in that month.
+// 尽量保留当月日期，若被禁用则落在该月最近的可用日期上。
+function nearestEnabledDay(year: number, month: number, desiredDay: number): number | null {
+  const daysInMonth = new Date(year, month + 1, 0).getDate()
+  const target = Math.min(Math.max(desiredDay, 1), daysInMonth)
+  for (let distance = 0; distance < daysInMonth; distance += 1) {
+    const after = target + distance
+    if (after <= daysInMonth && !isDateDisabled(new Date(year, month, after))) return after
+    const before = target - distance
+    if (before >= 1 && !isDateDisabled(new Date(year, month, before))) return before
+  }
+  return null
+}
+
+function changeMonth(delta: number): void {
+  const focused = parseDate(focusedIso.value) ?? selectedDate.value ?? today
+  let next = new Date(viewYear.value, viewMonth.value + delta, 1)
+  // Skip fully disabled months in the requested direction; refuse to move when none exists.
+  // 跳过目标方向上整月禁用的月份；不存在可用月份时保持当前视图与焦点。
+  for (
+    let step = 0;
+    step < 120 && !monthHasEnabledDay(next.getFullYear(), next.getMonth());
+    step += 1
+  ) {
+    next = new Date(next.getFullYear(), next.getMonth() + delta, 1)
+  }
+  if (!monthHasEnabledDay(next.getFullYear(), next.getMonth())) return
+  const day = nearestEnabledDay(next.getFullYear(), next.getMonth(), focused.getDate())
+  if (day === null) return
+  viewYear.value = next.getFullYear()
+  viewMonth.value = next.getMonth()
+  focusedIso.value = formatISO(new Date(viewYear.value, viewMonth.value, day))
+  void nextTick(() => focusCell(focusedIso.value))
+}
+
 function moveFocus(days: number): void {
   const base = parseDate(focusedIso.value) ?? selectedDate.value ?? today
+  if (days === 0) {
+    focusCell(focusedIso.value)
+    return
+  }
+  const limit = days > 0 ? maxDate.value : minDate.value
+  const limitTime = limit ? startOfDay(limit).getTime() : null
   let next = new Date(base.getFullYear(), base.getMonth(), base.getDate() + days)
+  // Disabled dates are skipped in the requested direction; if the bound blocks every candidate,
+  // focus stays on the current date instead of falling outside the grid.
+  // 按方向跳过禁用日期；若边界阻断所有候选，焦点停留在当前日期，避免落到网格之外。
   for (let step = 0; step < 42 && isDateDisabled(next); step += 1) {
+    if (
+      limitTime !== null &&
+      (days > 0 ? startOfDay(next).getTime() > limitTime : startOfDay(next).getTime() < limitTime)
+    ) {
+      return
+    }
     next = new Date(next.getFullYear(), next.getMonth(), next.getDate() + days)
   }
+  if (isDateDisabled(next)) return
   focusedIso.value = formatISO(next)
   if (next.getMonth() !== viewMonth.value || next.getFullYear() !== viewYear.value) {
     viewYear.value = next.getFullYear()
@@ -372,26 +461,28 @@ defineExpose({ focus: () => triggerRef.value?.focus(), open: openPanel, close: c
           :aria-label="monthLabel"
           @keydown="onGridKeydown"
         >
-          <button
-            v-for="cell in cells"
-            :key="cell.iso"
-            type="button"
-            class="yd-calendar-day"
-            role="gridcell"
-            :data-date="cell.iso"
-            :data-outside="cell.inMonth ? undefined : 'true'"
-            :data-selected="cell.selected ? 'true' : undefined"
-            :data-today="cell.today ? 'true' : undefined"
-            :aria-selected="cell.selected ? 'true' : 'false'"
-            :aria-current="cell.today ? 'date' : undefined"
-            :aria-label="cell.label"
-            :disabled="cell.disabled"
-            :tabindex="focusedIso === cell.iso ? 0 : -1"
-            @click="selectDate(cell.date)"
-            @focus="onFocusCell(cell.iso)"
-          >
-            {{ cell.date.getDate() }}
-          </button>
+          <div v-for="(week, weekIndex) in weeks" :key="weekIndex" role="row" class="contents">
+            <button
+              v-for="cell in week"
+              :key="cell.iso"
+              type="button"
+              class="yd-calendar-day"
+              role="gridcell"
+              :data-date="cell.iso"
+              :data-outside="cell.inMonth ? undefined : 'true'"
+              :data-selected="cell.selected ? 'true' : undefined"
+              :data-today="cell.today ? 'true' : undefined"
+              :aria-selected="cell.selected ? 'true' : 'false'"
+              :aria-current="cell.today ? 'date' : undefined"
+              :aria-label="cell.label"
+              :disabled="cell.disabled"
+              :tabindex="tabbableIso === cell.iso ? 0 : -1"
+              @click="selectDate(cell.date)"
+              @focus="onFocusCell(cell.iso)"
+            >
+              {{ cell.date.getDate() }}
+            </button>
+          </div>
         </div>
         <div class="flex items-center justify-between border-t border-border px-2 py-1.5">
           <button type="button" class="yd-menu-item min-h-7 w-auto px-2" @click="selectToday">

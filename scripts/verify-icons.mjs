@@ -1,11 +1,11 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { extname, join, relative, resolve } from 'node:path'
 import { ICON_MANIFEST } from '../packages/icons/scripts/icon-manifest.mjs'
 
 /*
- * Icon gate: curated manifest entries must exist in the generated offline subset, and no
- * remote Iconify endpoint may appear in source or build output.
- * 图标门禁：精选清单必须存在于生成的离线子集中，源码与构建产物不得出现远程 Iconify 端点。
+ * Icon gate: the generated subset and manifest must match in both directions (alias parents
+ * are allowed), and every shipped entry may only use the local renderer.
+ * 图标门禁：生成子集与清单必须双向一致（允许别名父图标），且所有发布入口只能使用本地渲染器。
  */
 const subsetPath = resolve('packages/icons/src/collections/lucide-subset.json')
 if (!existsSync(subsetPath)) {
@@ -14,29 +14,68 @@ if (!existsSync(subsetPath)) {
 }
 const subset = JSON.parse(readFileSync(subsetPath, 'utf8'))
 const icons = new Set(Object.keys(subset.icons ?? {}))
-const aliases = new Set(Object.keys(subset.aliases ?? {}))
-const missing = []
-for (const name of new Set(ICON_MANIFEST)) {
-  if (icons.has(name) || aliases.has(name)) continue
-  const alias = subset.aliases?.[name]
-  if (alias && icons.has(alias.parent)) continue
-  missing.push(name)
-}
-if (missing.length > 0) {
-  console.error(`icons: ${missing.length} manifest entries are not in the subset: ${missing.join(', ')}`)
-  process.exit(1)
-}
+const aliases = new Map(Object.entries(subset.aliases ?? {}))
+const manifest = new Set(ICON_MANIFEST)
+const failures = []
 
-const remotePattern = /api\.iconify\.design|cdn\.jsdelivr\.net\/npm\/@iconify-json|unpkg\.com\/@iconify-json/i
-for (const path of [
-  'packages/icons/src/index.ts',
-  'packages/vue/dist/index.js',
-  'packages/react/dist/index.js',
-]) {
-  if (!existsSync(path)) continue
-  if (remotePattern.test(readFileSync(path, 'utf8'))) {
-    console.error(`icons: remote Iconify endpoint found in ${path}`)
-    process.exit(1)
+for (const name of manifest) {
+  if (icons.has(name) || aliases.has(name)) continue
+  failures.push(`manifest entry is not in the subset: ${name}`)
+}
+for (const [name, alias] of aliases) {
+  if (!alias || typeof alias.parent !== 'string' || !icons.has(alias.parent)) {
+    failures.push(`alias ${name} points at a missing parent`)
+  }
+  if (manifest.has(name) && icons.has(name)) {
+    failures.push(`alias ${name} is also exported as an icon`)
   }
 }
-console.log(`icons: ${icons.size} icons and ${aliases.size} aliases verified offline`)
+const allowedExtra = new Set([...aliases.values()].map((alias) => alias?.parent).filter(Boolean))
+for (const name of icons) {
+  if (!manifest.has(name) && !allowedExtra.has(name)) {
+    failures.push(`subset contains an icon outside the manifest: ${name}`)
+  }
+}
+
+const remotePattern =
+  /api\.iconify\.design|cdn\.jsdelivr\.net\/npm\/@iconify-json|unpkg\.com\/@iconify-json|iconify\.design\/[^"']+/i
+const scanned = []
+function walk(directory) {
+  for (const entry of readdirSync(directory)) {
+    const path = join(directory, entry)
+    const stat = statSync(path)
+    if (stat.isDirectory()) {
+      walk(path)
+      continue
+    }
+    if (!['.js', '.mjs', '.cjs', '.css', '.html', '.svg'].includes(extname(path).toLowerCase())) {
+      continue
+    }
+    scanned.push(path)
+    if (remotePattern.test(readFileSync(path, 'utf8'))) {
+      failures.push(`remote Iconify endpoint found in ${relative(resolve('.'), path)}`)
+    }
+  }
+}
+
+for (const path of [
+  'packages/icons/dist',
+  'packages/vue/dist',
+  'packages/react/dist',
+]) {
+  if (!existsSync(path)) {
+    failures.push(`missing build directory: ${path}`)
+    continue
+  }
+  walk(path)
+}
+
+if (scanned.length === 0) failures.push('no build assets were scanned')
+if (failures.length > 0) {
+  console.error('icons: verification failed')
+  for (const failure of failures) console.error(`  - ${failure}`)
+  process.exit(1)
+}
+console.log(
+  `icons: ${icons.size} icons and ${aliases.size} aliases verified offline (${scanned.length} assets)`,
+)

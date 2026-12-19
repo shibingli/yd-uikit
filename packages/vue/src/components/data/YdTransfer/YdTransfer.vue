@@ -4,7 +4,7 @@ import { vYdStyle } from '@/directives/ydStyle'
  * Two-pane transfer control with search, select-all and disabled items.
  * 带检索、全选与禁用项的双栏穿梭框。
  */
-import { computed, ref, useId } from 'vue'
+import { computed, ref, useId, watch } from 'vue'
 import { filterFuzzy } from '@yd-uikit/headless'
 import { useYdI18n } from '../../../config'
 import type { YdTransferItem } from '../../../types'
@@ -88,9 +88,24 @@ const canMoveRight = computed(
 )
 const canMoveLeft = computed(() => !disabledState.value && targetSelected.value.length > 0)
 const canMoveAllRight = computed(
-  () => !disabledState.value && sourceItems.value.some((item) => !item.disabled),
+  () => !disabledState.value && filteredSource.value.some((item) => !item.disabled),
 )
-const canMoveAllLeft = computed(() => !disabledState.value && targetItems.value.length > 0)
+const canMoveAllLeft = computed(() => !disabledState.value && filteredTarget.value.length > 0)
+
+// Selections are scoped to the visible list; filtered-out items must not be moved silently.
+// 选中范围限定为可见列表；被过滤的项不得被静默移动。
+watch(filteredSource, (list) => {
+  const visible = new Set(list.map((item) => item.value))
+  if (sourceSelected.value.some((value) => !visible.has(value))) {
+    sourceSelected.value = sourceSelected.value.filter((value) => visible.has(value))
+  }
+})
+watch(filteredTarget, (list) => {
+  const visible = new Set(list.map((item) => item.value))
+  if (targetSelected.value.some((value) => !visible.has(value))) {
+    targetSelected.value = targetSelected.value.filter((value) => visible.has(value))
+  }
+})
 
 function toggle(side: 'source' | 'target', value: string, checked: boolean): void {
   if (disabledState.value) return
@@ -109,7 +124,7 @@ function emitValue(values: string[]): void {
 function moveRight(all = false): void {
   if (!canMoveRight.value && !all) return
   const selected = new Set(sourceSelected.value)
-  const moving = (all ? sourceItems.value : sourceItems.value.filter((item) => selected.has(item.value)))
+  const moving = (all ? filteredSource.value : filteredSource.value.filter((item) => selected.has(item.value)))
     .filter((item) => !item.disabled)
     .map((item) => item.value)
   const next = [...model.value]
@@ -125,7 +140,9 @@ function moveRight(all = false): void {
 
 function moveLeft(all = false): void {
   if (!canMoveLeft.value && !all) return
-  const moving = new Set(all ? targetItems.value.map((item) => item.value) : targetSelected.value)
+  const moving = new Set(
+    all ? filteredTarget.value.map((item) => item.value) : targetSelected.value,
+  )
   emitValue(model.value.filter((value) => !moving.has(value)))
   targetSelected.value = []
 }

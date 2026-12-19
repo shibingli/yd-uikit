@@ -65,8 +65,11 @@ export interface YdChatMessage {
   error?: string
   attachments?: YdChatAttachment[]
   reasoning?: string
+  citations?: Array<{ title: string; url?: string; snippet?: string }>
   /** A2UI messages embedded in this chat message. | 此聊天消息内嵌的 A2UI 消息。 */
   a2ui?: unknown[]
+  /** Tool call or model metadata rendered by a consumer. | 由调用方渲染的工具或模型元数据。 */
+  meta?: Record<string, unknown>
   feedback?: 'up' | 'down' | null
 }
 

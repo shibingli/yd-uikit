@@ -7,6 +7,7 @@ import {
   createChatStream,
   cx,
   formatTime,
+  isSafeLinkUrl,
   type ChatStreamController,
   type ChatStreamEvent,
   type ChatStreamOptions,
@@ -22,6 +23,7 @@ import {
 import { YdAvatar, YdButton, YdSpinner, YdTag } from './primitives'
 import { YdIcon } from './icon'
 import { useYdI18n } from './provider'
+import { useYdDomStyle } from './style'
 import type { YdChatAttachment, YdChatMessage } from './types'
 
 export interface YdChatPanelProps {
@@ -100,6 +102,8 @@ export function YdChatPanel({
   const [internalThinking, setInternalThinking] = useState(false)
   const [managedStreaming, setManagedStreaming] = useState(false)
   const thinking = controlledThinking ?? internalThinking
+  const chatRef = useRef<HTMLElement | null>(null)
+  useYdDomStyle(chatRef, { height })
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const composing = useRef(false)
@@ -110,7 +114,11 @@ export function YdChatPanel({
   const streamBuffers = useRef(new Map<string, { content: string; reasoning: string }>())
   const streamFrame = useRef<number | null>(null)
   const onMessagesChangeRef = useRef(onMessagesChange)
-  onMessagesChangeRef.current = onMessagesChange
+  // Sync the callback in an effect instead of during render to stay safe under concurrent rendering.
+  // 在副作用中同步回调，而不是在渲染期写入，从而在并发渲染下保持安全。
+  useEffect(() => {
+    onMessagesChangeRef.current = onMessagesChange
+  }, [onMessagesChange])
   const isStreaming = streaming || managedStreaming
   useEffect(() => {
     messagesRef.current = messages
@@ -157,6 +165,8 @@ export function YdChatPanel({
     return `${messages.length}:${last?.content.length ?? 0}:${last?.reasoning?.length ?? 0}:${last?.status ?? ''}`
   })()
 
+  const streamHeadersKey = JSON.stringify(stream?.headers ?? {})
+  const streamProtocolsKey = JSON.stringify(stream?.protocols ?? '')
   useEffect(() => {
     if (!stream?.url) return
     const controller = createChatStream(stream)
@@ -203,8 +213,22 @@ export function YdChatPanel({
       disposeStatus()
       controller.destroy()
       if (streamRef.current === controller) streamRef.current = null
+      if (streamFrame.current !== null) {
+        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(streamFrame.current)
+        else clearTimeout(streamFrame.current)
+        streamFrame.current = null
+      }
+      // A changed or removed stream must not leave the old assistant message streaming.
+      // 流地址变化或移除后，旧助手消息不得停留在 streaming 状态。
+      streamBuffers.current.clear()
+      const activeId = activeAssistant.current
+      if (activeId) {
+        patchStreamedMessage(activeId, { status: 'complete' })
+        activeAssistant.current = null
+      }
+      setManagedStreaming(false)
     }
-  }, [stream?.url, stream?.transport])
+  }, [stream?.url, stream?.transport, stream?.withCredentials, streamHeadersKey, streamProtocolsKey])
 
   const scrollToBottom = () => {
     const element = scrollRef.current
@@ -346,7 +370,7 @@ export function YdChatPanel({
     message.role === 'assistant' ? 'bot' : message.role === 'tool' ? 'wrench' : message.role === 'system' ? 'settings' : 'user'
 
   return (
-    <section className={cx('yd-chat', className)} style={{ height }} aria-label={title || t('chat.label')}>
+    <section ref={chatRef} className={cx('yd-chat', className)} aria-label={title || t('chat.label')}>
       <header className="yd-chat-header">
         <div className="min-w-0">
           <h2 className="truncate text-sm font-semibold text-foreground">{title || t('chat.label')}</h2>
@@ -449,13 +473,36 @@ export function YdChatPanel({
                     <div className="mt-2 flex flex-wrap gap-1.5">
                       {message.attachments.map((attachment) => (
                         <YdTag key={attachment.id} icon={attachment.type?.startsWith('image/') ? 'image' : 'file-text'}>
-                          {attachment.url ? (
+                          {attachment.url && isSafeLinkUrl(attachment.url) ? (
                             <a href={attachment.url} target="_blank" rel="noopener noreferrer">{attachment.name}</a>
                           ) : (
                             attachment.name
                           )}
                         </YdTag>
                       ))}
+                    </div>
+                  )}
+                  {message.citations && message.citations.length > 0 && (
+                    <div className="mt-2 border-t border-border pt-1.5">
+                      <p className="mb-1 text-[11px] font-medium text-subtle">{t('chat.citations')}</p>
+                      <ol className="flex flex-col gap-0.5 text-xs">
+                        {message.citations.map((citation, citationIndex) => (
+                          <li key={`${message.id}-citation-${citationIndex}`}>
+                            {citation.url && isSafeLinkUrl(citation.url) ? (
+                              <a
+                                href={citation.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="text-primary underline"
+                              >
+                                [{citationIndex + 1}] {citation.title}
+                              </a>
+                            ) : (
+                              <span>[{citationIndex + 1}] {citation.title}</span>
+                            )}
+                          </li>
+                        ))}
+                      </ol>
                     </div>
                   )}
                 </div>
