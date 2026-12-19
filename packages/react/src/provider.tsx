@@ -57,6 +57,7 @@ export interface YdProviderProps {
   locale?: string
   fallbackLocale?: string
   messages?: YdLocaleMessages
+  detect?: boolean
   themeMode?: YdThemeMode
   density?: YdDensity
   size?: YdControlSize
@@ -73,6 +74,7 @@ export function YdProvider({
   locale,
   fallbackLocale,
   messages,
+  detect = false,
   themeMode,
   density,
   size = 'md',
@@ -89,19 +91,34 @@ export function YdProvider({
         fallbackLocale,
         messages,
         persist,
-        detect: true,
+        // Detection is opt-in so SSR and hydration both start from the documented zh-CN default.
+        // 语言检测需显式开启，确保 SSR 与客户端水合都从文档约定的默认 zh-CN 开始。
+        detect,
       }),
   )
   const [theme] = useState(
     () =>
       externalTheme ??
       createThemeController({
-        mode: themeMode ?? 'system',
-        density: density ?? 'comfortable',
+        // Only pass explicit overrides so persisted mode/density remain authoritative.
+        // 仅传递显式覆盖值，使持久化的主题/密度保持最高优先级。
+        ...(themeMode !== undefined ? { mode: themeMode } : {}),
+        ...(density !== undefined ? { density } : {}),
         persist,
       }),
   )
   const ownsTheme = useRef(!externalTheme)
+  const ownsI18n = useRef(!externalI18n)
+
+  useEffect(() => {
+    // StrictMode remounts effects; revive restores cross-tab storage listening.
+    // StrictMode 会重跑副作用；revive 恢复跨标签页存储监听。
+    i18n.revive()
+    i18n.syncDocumentLang()
+    return () => {
+      if (ownsI18n.current) i18n.destroy()
+    }
+  }, [i18n])
 
   useEffect(() => {
     // StrictMode runs cleanup then re-runs this effect; revive restores media/storage listeners.
@@ -115,6 +132,15 @@ export function YdProvider({
   useEffect(() => {
     if (locale) i18n.setLocale(locale)
   }, [i18n, locale])
+  useEffect(() => {
+    if (!messages) return
+    for (const [dictionaryLocale, dictionary] of Object.entries(messages)) {
+      i18n.addMessages(dictionaryLocale, dictionary)
+    }
+  }, [i18n, messages])
+  useEffect(() => {
+    if (fallbackLocale) i18n.setFallbackLocale(fallbackLocale)
+  }, [i18n, fallbackLocale])
   useEffect(() => {
     if (themeMode) theme.setMode(themeMode)
   }, [theme, themeMode])
@@ -160,10 +186,15 @@ export function useYdI18n(): {
     () => i18n.locale,
     () => i18n.locale,
   )
+  const revision = useSyncExternalStore(
+    subscribe,
+    () => i18n.revision,
+    () => i18n.revision,
+  )
   const t = useCallback(
     (key: string, params?: Record<string, string | number | boolean | null | undefined>) =>
       i18n.t(key, params),
-    [i18n, locale],
+    [i18n, locale, revision],
   )
   return {
     t,

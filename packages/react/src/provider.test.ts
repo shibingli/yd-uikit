@@ -27,9 +27,17 @@ async function unmountLast(): Promise<void> {
   entry.container.remove()
 }
 
+async function rerender(element: ReactElement): Promise<void> {
+  const entry = mounted[mounted.length - 1]
+  if (!entry) throw new Error('no mounted tree | 没有已挂载的组件树')
+  await act(async () => entry.root.render(element))
+}
+
 afterEach(async () => {
   while (mounted.length > 0) await unmountLast()
   document.body.innerHTML = ''
+  document.documentElement.lang = ''
+  localStorage.clear()
   vi.useRealTimers()
   delete document.documentElement.dataset.theme
   delete document.documentElement.dataset.themeMode
@@ -68,6 +76,87 @@ function toastProvider(apiRef: { current: ToastApi | null }): ReactElement {
 function toastElement(): HTMLElement | null {
   return document.querySelector<HTMLElement>('.yd-toast')
 }
+
+function I18nProbe() {
+  const { locale, setLocale, t } = useYdI18n()
+  return createElement(
+    'div',
+    null,
+    createElement('span', { id: 'save' }, t('common.save')),
+    createElement('span', { id: 'custom' }, t('app.title')),
+    createElement('span', { id: 'fallback' }, t('app.only')),
+    createElement('span', { id: 'locale' }, locale),
+    createElement(
+      'button',
+      { id: 'switch-locale', type: 'button', onClick: () => setLocale('en-US') },
+      'switch',
+    ),
+  )
+}
+
+function i18nProvider(
+  messages?: Record<string, Record<string, string>>,
+  fallbackLocale?: string,
+): ReactElement {
+  return createElement(YdProvider, {
+    persist: false,
+    withToasts: false,
+    locale: 'zh-CN',
+    messages,
+    fallbackLocale,
+    children: createElement(I18nProbe),
+  })
+}
+
+describe('YdProvider i18n defaults', () => {
+  it('defaults to zh-CN without browser detection and syncs <html lang> on mount', async () => {
+    await mount(
+      createElement(YdProvider, {
+        persist: false,
+        withToasts: false,
+        children: createElement(I18nProbe),
+      }),
+    )
+
+    expect(document.querySelector('#save')?.textContent).toBe('保存')
+    expect(document.querySelector('#locale')?.textContent).toBe('zh-CN')
+    expect(document.documentElement.lang).toBe('zh-CN')
+
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('#switch-locale')?.click()
+    })
+    expect(document.querySelector('#save')?.textContent).toBe('Save')
+    expect(document.querySelector('#locale')?.textContent).toBe('en-US')
+    expect(document.documentElement.lang).toBe('en-US')
+  })
+
+  it('applies messages and fallbackLocale prop updates without remounting', async () => {
+    await mount(
+      i18nProvider(
+        {
+          'zh-CN': { 'app.title': '标题 A' },
+          'ja-JP': { 'app.only': 'フォールバック' },
+        },
+        'en-US',
+      ),
+    )
+
+    expect(document.querySelector('#custom')?.textContent).toBe('标题 A')
+    expect(document.querySelector('#fallback')?.textContent).toBe('app.only')
+
+    await rerender(
+      i18nProvider(
+        {
+          'zh-CN': { 'app.title': '标题 B' },
+          'ja-JP': { 'app.only': 'フォールバック' },
+        },
+        'ja-JP',
+      ),
+    )
+    expect(document.querySelector('#custom')?.textContent).toBe('标题 B')
+    expect(document.querySelector('#fallback')?.textContent).toBe('フォールバック')
+  })
+})
 
 describe('YdProvider in StrictMode', () => {
   it('keeps theme and locale switching working after the simulated remount', async () => {

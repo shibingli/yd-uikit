@@ -73,10 +73,14 @@ export function interpolateMessage(template: string, params?: YdMessageParams): 
 
 export class I18nController {
   private currentLocale: string
-  private readonly fallbackLocale: string
+  private fallbackLocale: string
   private readonly messages: YdLocaleMessages
   private readonly listeners = new Set<Listener>()
   private readonly options: I18nControllerOptions
+  private readonly storageKey: string
+  private storageListener: ((event: StorageEvent) => void) | null = null
+  private storageAttached = false
+  private revisionValue = 0
 
   constructor(options: I18nControllerOptions = {}) {
     this.options = options
@@ -84,14 +88,18 @@ export class I18nController {
     for (const [locale, dictionary] of Object.entries(options.messages ?? {})) {
       this.messages[locale] = { ...(this.messages[locale] ?? {}), ...dictionary }
     }
+    this.storageKey = options.storageKey ?? 'yd-uikit:locale'
     const available = Object.keys(this.messages)
-    const storageKey = options.storageKey ?? 'yd-uikit:locale'
-    const stored = options.persist === false ? null : safeStorageGet(storageKey)
+    const stored = options.persist === false ? null : safeStorageGet(this.storageKey)
+    // Detection is opt-in so the documented zh-CN default also holds during SSR.
+    // 仅在显式开启时检测浏览器语言，使文档约定的默认 zh-CN 在 SSR 下同样成立。
     const initial =
       options.locale ??
-      (stored && this.messages[stored] ? stored : options.detect === false
-        ? available[0]
-        : detectLocale(available))
+      (stored && this.messages[stored]
+        ? stored
+        : options.detect === true
+          ? detectLocale(available)
+          : available[0])
     this.currentLocale = initial && this.messages[initial] ? initial : available[0] ?? 'zh-CN'
     this.fallbackLocale =
       options.fallbackLocale && this.messages[options.fallbackLocale]
@@ -99,7 +107,8 @@ export class I18nController {
         : this.currentLocale.startsWith('zh')
           ? 'zh-CN'
           : 'en-US'
-    if (options.applyDocumentLang !== false) this.applyDocumentLang()
+    // Never rewrite the host document during module evaluation. | 模块求值阶段绝不改写宿主文档。
+    this.attachStorage()
   }
 
   get locale(): string {
@@ -114,27 +123,53 @@ export class I18nController {
     return this.fallbackLocale
   }
 
+  /**
+   * Monotonic counter incremented on locale or dictionary changes.
+   * Providers use it to re-render when values change without a locale switch.
+   * 语言或词表变化时递增的单调计数，供 Provider 在语言未变时也能重新渲染。
+   */
+  get revision(): number {
+    return this.revisionValue
+  }
+
   has(key: string, locale = this.currentLocale): boolean {
-    return Boolean(this.messages[locale]?.[key] ?? this.messages[this.fallbackLocale]?.[key])
+    return this.lookup(key, locale) !== undefined
   }
 
   t(key: string, params?: YdMessageParams): string {
-    const template =
-      this.messages[this.currentLocale]?.[key] ??
-      this.messages[this.fallbackLocale]?.[key] ??
-      this.messages['en-US']?.[key] ??
-      key
-    return interpolateMessage(template, params)
+    return interpolateMessage(this.lookup(key, this.currentLocale) ?? key, params)
   }
 
   setLocale(locale: string): void {
     if (!this.messages[locale] || locale === this.currentLocale) return
     this.currentLocale = locale
     if (this.options.persist !== false) {
-      safeStorageSet(this.options.storageKey ?? 'yd-uikit:locale', locale)
+      safeStorageSet(this.storageKey, locale)
     }
-    if (this.options.applyDocumentLang !== false) this.applyDocumentLang()
-    for (const listener of this.listeners) listener(locale)
+    this.syncDocumentLang()
+    this.emit(locale)
+  }
+
+  /**
+   * Updates the fallback dictionary used when the active locale lacks a key.
+   * 更新当前语言缺少键时使用的回退词表。
+   */
+  setFallbackLocale(locale: string): void {
+    if (!this.messages[locale] || locale === this.fallbackLocale) return
+    this.fallbackLocale = locale
+    this.emit(this.currentLocale)
+  }
+
+  /**
+   * Applies the active locale to `<html lang>` unless the controller disabled it.
+   * Providers call this on mount; explicit setLocale calls also sync automatically.
+   * 将当前语言写入 `<html lang>`，除非控制器已禁用；Provider 挂载与显式 setLocale 都会同步。
+   */
+  syncDocumentLang(): void {
+    if (this.options.applyDocumentLang === false) return
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = this.currentLocale
+    }
   }
 
   toggleLocale(order: readonly string[] = this.availableLocales): string {
@@ -146,14 +181,31 @@ export class I18nController {
 
   addMessages(locale: string, messages: YdMessages): void {
     this.messages[locale] = { ...(this.messages[locale] ?? {}), ...messages }
-    if (locale === this.currentLocale) {
-      for (const listener of this.listeners) listener(locale)
-    }
+    // Dictionary edits can change the active, fallback or en-US resolution chain.
+    // 词表变更可能影响当前语言、回退语言或 en-US 的解析链，因此统一通知。
+    this.emit(this.currentLocale)
   }
 
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+
+  /**
+   * Re-attaches storage listeners after destroy (React StrictMode remounts effects).
+   * destroy 后重新挂载存储监听（React StrictMode 会重跑副作用）。
+   */
+  revive(): void {
+    this.attachStorage()
+  }
+
+  destroy(): void {
+    if (this.storageListener && typeof window !== 'undefined') {
+      window.removeEventListener('storage', this.storageListener)
+    }
+    this.storageListener = null
+    this.storageAttached = false
+    this.listeners.clear()
   }
 
   formatNumber(value: number, options?: Intl.NumberFormatOptions): string {
@@ -167,15 +219,39 @@ export class I18nController {
     return new Intl.DateTimeFormat(this.currentLocale, options).format(date)
   }
 
-  private applyDocumentLang(): void {
-    if (typeof document !== 'undefined') {
-      document.documentElement.lang = this.currentLocale
+  private lookup(key: string, locale: string): string | undefined {
+    return (
+      this.messages[locale]?.[key] ??
+      this.messages[this.fallbackLocale]?.[key] ??
+      this.messages['en-US']?.[key]
+    )
+  }
+
+  private emit(locale: string): void {
+    this.revisionValue += 1
+    for (const listener of this.listeners) listener(locale)
+  }
+
+  private attachStorage(): void {
+    if (this.storageAttached || this.options.persist === false || typeof window === 'undefined') {
+      return
     }
+    this.storageListener = (event) => {
+      if (event.key !== this.storageKey || !event.newValue) return
+      const next = event.newValue
+      if (!this.messages[next] || next === this.currentLocale) return
+      // Another tab owns the write; only mirror its choice. | 写入由其他标签页发起，此处只同步选择。
+      this.currentLocale = next
+      this.syncDocumentLang()
+      this.emit(next)
+    }
+    window.addEventListener('storage', this.storageListener)
+    this.storageAttached = true
   }
 }
 
 /** Shared controller used by standalone components. Apps can replace it via a provider. */
-export const ydI18n = new I18nController({ detect: true })
+export const ydI18n = new I18nController({ detect: false })
 
 export function createI18nController(options: I18nControllerOptions = {}): I18nController {
   return new I18nController(options)

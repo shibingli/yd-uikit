@@ -302,7 +302,9 @@
       background-color var(--yd-duration-fast) var(--ease-standard);
   }
 
-  .yd-input-shell:focus-within {
+  /* Keyboard-only focus ring; pointer clicks must not leave a decorative halo. */
+  /* 仅键盘聚焦显示焦点环；指针点击不留下装饰性光晕。 */
+  .yd-input-shell:has(:focus-visible) {
     border-color: var(--color-primary);
     box-shadow: 0 0 0 3px var(--color-focus);
   }
@@ -311,7 +313,7 @@
     border-color: var(--color-danger);
   }
 
-  .yd-input-shell[data-invalid='true']:focus-within {
+  .yd-input-shell[data-invalid='true']:has(:focus-visible) {
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-danger) 28%, transparent);
   }
 
@@ -382,7 +384,7 @@
       box-shadow var(--yd-duration-fast) var(--ease-standard);
   }
 
-  .yd-textarea:focus {
+  .yd-textarea:focus-visible {
     border-color: var(--color-primary);
     box-shadow: 0 0 0 3px var(--color-focus);
   }
@@ -391,8 +393,21 @@
     border-color: var(--color-danger);
   }
 
-  .yd-textarea[data-invalid='true']:focus {
+  .yd-textarea[data-invalid='true']:focus-visible {
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-danger) 28%, transparent);
+  }
+
+  .yd-textarea:disabled {
+    background: var(--color-surface-2);
+    color: var(--color-muted);
+    opacity: 0.7;
+    cursor: not-allowed;
+  }
+
+  .yd-textarea[readonly] {
+    background: var(--color-surface-2);
+    color: var(--color-muted);
+    cursor: default;
   }
 
   /* Provider sizes scale typography and padding; the md default stays unchanged. */
@@ -431,6 +446,17 @@
   .yd-slider:disabled {
     opacity: 0.55;
     cursor: not-allowed;
+  }
+
+  .yd-slider[aria-invalid='true'] {
+    accent-color: var(--color-danger);
+    outline: 2px solid color-mix(in srgb, var(--color-danger) 38%, transparent);
+    outline-offset: 2px;
+  }
+
+  .yd-slider[aria-readonly='true'] {
+    opacity: 0.8;
+    cursor: default;
   }
 
   .yd-slider:focus-visible {
@@ -518,6 +544,30 @@
     color: var(--color-muted);
   }
 
+  /* Invalid and read-only states stay visible without relying on focus. */
+  /* 无效与只读状态不依赖焦点也保持可见。 */
+  .yd-check:has(input[aria-invalid='true']) .yd-check-box {
+    border-color: var(--color-danger);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-danger) 24%, transparent);
+  }
+
+  .yd-check:has(input[aria-invalid='true']) input:focus-visible + .yd-check-box {
+    outline-color: var(--color-danger);
+  }
+
+  .yd-check:has(input[aria-readonly='true']) {
+    cursor: default;
+  }
+
+  .yd-check:has(input[aria-readonly='true']) .yd-check-box {
+    border-style: dashed;
+    background: var(--color-surface-2);
+  }
+
+  .yd-check:has(input[aria-readonly='true']) input:not(:checked) + .yd-check-box {
+    color: var(--color-subtle);
+  }
+
   .yd-radio-box {
     border-radius: 50%;
   }
@@ -596,6 +646,34 @@
   .yd-switch-label[data-disabled='true'] {
     opacity: 0.6;
     cursor: not-allowed;
+  }
+
+  .yd-switch-label[data-disabled='true'] .yd-switch {
+    border-color: var(--color-border);
+    background: var(--color-surface-2);
+  }
+
+  .yd-switch-label[data-disabled='true'] .yd-switch-knob {
+    border-color: var(--color-border);
+    background: var(--color-surface-3);
+  }
+
+  .yd-switch-label:has(input[aria-invalid='true']) .yd-switch {
+    border-color: var(--color-danger);
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-danger) 24%, transparent);
+  }
+
+  .yd-switch-label:has(input[aria-readonly='true']) {
+    cursor: default;
+  }
+
+  .yd-switch-label:has(input[aria-readonly='true']) .yd-switch {
+    background: var(--color-surface-2);
+    opacity: 0.85;
+  }
+
+  .yd-switch-label:has(input[aria-readonly='true']) .yd-switch-knob {
+    background: var(--color-surface-3);
   }
 
   .yd-switch-label input {
@@ -739,7 +817,7 @@
   .yd-menu-label {
     padding: 0.375rem 0.625rem;
     color: var(--color-subtle);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-weight: 600;
     letter-spacing: 0.02em;
   }
@@ -789,6 +867,13 @@
 
   .yd-select-options .yd-menu-label:first-child {
     margin-top: 0;
+  }
+
+  /* Group wrappers preserve the flat list layout while exposing listbox groups. */
+  /* 分组容器保持扁平列表布局，同时暴露 listbox 分组语义。 */
+  .yd-select-group,
+  .yd-command-group {
+    display: contents;
   }
 
   .yd-select-tag {
@@ -892,7 +977,7 @@
     gap: 1px;
     padding: 0.25rem 0.375rem;
     color: var(--color-subtle);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-weight: 600;
     text-align: center;
   }
@@ -923,9 +1008,11 @@
     background: var(--color-surface-2);
   }
 
+  /* Outside days stay subdued but keep AA contrast on surface colours. */
+  /* 非本月日期保持弱化，同时在表面色上维持 AA 对比度。 */
   .yd-calendar-day[data-outside='true'] {
-    color: var(--color-subtle);
-    opacity: 0.65;
+    color: var(--color-muted);
+    opacity: 0.9;
   }
 
   .yd-calendar-day[data-today='true'] {
@@ -983,7 +1070,7 @@
     border-radius: 999px;
     background: var(--color-surface-3);
     color: var(--color-foreground);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-weight: 600;
     font-variant-numeric: tabular-nums;
     line-height: 1;
@@ -1106,7 +1193,7 @@
   .yd-avatar[data-size='sm'] {
     width: 1.5rem;
     height: 1.5rem;
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
   }
 
   .yd-avatar[data-size='lg'] {
@@ -1277,7 +1364,8 @@
     border-radius: var(--radius-control);
   }
 
-  .yd-tab[data-variant='segment'][aria-selected='true'] {
+  .yd-tab[data-variant='segment'][aria-selected='true'],
+  .yd-tab[data-variant='segment'][aria-pressed='true'] {
     background: var(--color-surface);
     color: var(--color-foreground);
     box-shadow: var(--shadow-card);
@@ -1454,7 +1542,7 @@
   .yd-nav-group {
     padding: 0.5rem 0.75rem 0.25rem;
     color: var(--color-subtle);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-weight: 600;
     letter-spacing: 0.02em;
   }
@@ -1802,6 +1890,14 @@
     top: 0;
   }
 
+  /* Virtual wrapped rows must report their real height to the measuring pass. */
+  /* 虚拟换行行必须向测量通道报告真实高度。 */
+  .yd-log-row[data-virtual='true'][data-wrap='true'] {
+    content-visibility: visible;
+    contain-intrinsic-size: none;
+    overflow: visible;
+  }
+
   .yd-log-row.whitespace-pre-wrap {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -1831,7 +1927,7 @@
     width: 3.25rem;
     color: var(--color-muted);
     text-transform: uppercase;
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-weight: 600;
   }
 
@@ -1886,6 +1982,15 @@
     flex-direction: row-reverse;
   }
 
+  /* Long conversations skip layout/paint for off-screen rows and keep a stable
+     intrinsic height until each row has been measured.
+     长会话跳过离屏消息行的布局与绘制，并在测量前保持稳定的固有高度。 */
+  .yd-chat-messages[data-long-list='true'] .yd-chat-row {
+    content-visibility: auto;
+    contain-intrinsic-size: 7rem;
+    contain-intrinsic-size: auto 7rem;
+  }
+
   .yd-chat-content {
     display: flex;
     flex-direction: column;
@@ -1927,7 +2032,7 @@
     align-items: center;
     gap: 0.375rem;
     color: var(--color-subtle);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
   }
 
   .yd-chat-actions {
@@ -1965,7 +2070,7 @@
     transition: border-color var(--yd-duration-fast) var(--ease-standard);
   }
 
-  .yd-chat-input-wrap:focus-within {
+  .yd-chat-input-wrap:has(:focus-visible) {
     border-color: var(--color-primary);
     box-shadow: 0 0 0 3px var(--color-focus);
   }
@@ -2421,7 +2526,7 @@
     padding: 0.375rem 0.75rem;
     border-top: 1px solid var(--color-border);
     color: var(--color-subtle);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
   }
 
   .yd-md-editor .yd-markdown {
@@ -2521,7 +2626,7 @@
     position: relative;
     width: 100%;
     color: var(--color-muted);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
   }
 
   .yd-chart svg {
@@ -2543,7 +2648,7 @@
 
   .yd-chart-label {
     fill: var(--color-subtle);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
   }
 
   .yd-chart-tooltip {
@@ -2558,6 +2663,19 @@
     pointer-events: none;
     font-size: 0.75rem;
     white-space: nowrap;
+  }
+
+  /* Narrow screens scroll the chart instead of shrinking axis labels below 12px. */
+  /* 窄屏允许横向滚动，避免坐标轴标签缩小到 12px 以下。 */
+  @media (max-width: 640px) {
+    .yd-chart {
+      overflow-x: auto;
+      overscroll-behavior-x: contain;
+    }
+
+    .yd-chart svg {
+      min-width: 30rem;
+    }
   }
 
   /* Application layout | 应用布局 */
@@ -3037,7 +3155,8 @@
   color: var(--color-muted);
 }
 
-.yd-tab[aria-selected='true']:hover {
+.yd-tab[aria-selected='true']:hover,
+.yd-tab[aria-pressed='true']:hover {
   color: var(--color-foreground);
 }
 
@@ -3177,14 +3296,52 @@
 @media (pointer: coarse) {
   .yd-page-btn,
   .yd-tree-toggle,
+  .yd-tree-row,
   .yd-select-tag-close,
   .yd-tag button,
   button.yd-affix,
   .yd-chat-actions .yd-btn,
   .yd-menu-item,
+  .yd-time-option,
   .yd-tab,
-  .yd-check {
+  .yd-check,
+  .yd-table-sort,
+  .yd-md-toolbar .yd-btn,
+  .yd-md-copy,
+  .yd-mermaid-action,
+  .yd-dialog-header button,
+  .yd-drawer > header button,
+  .yd-toast > button {
     min-width: var(--yd-touch-target);
     min-height: var(--yd-touch-target);
+  }
+
+  .yd-btn[data-size='xs'],
+  .yd-btn[data-size='sm'] {
+    min-height: var(--yd-touch-target);
+  }
+
+  .yd-btn[data-size='xs'][data-icon-only='true'],
+  .yd-btn[data-size='sm'][data-icon-only='true'] {
+    min-width: var(--yd-touch-target);
+  }
+
+  .yd-calendar-day {
+    min-height: var(--yd-touch-target);
+  }
+
+  /* Wider calendar keeps seven 44px columns readable on touch screens. */
+  /* 触屏下加宽日历，保证七列都可读且达到 44px。 */
+  .yd-date-popover {
+    width: min(22rem, calc(100vw - 1rem));
+  }
+
+  .yd-select-trigger,
+  .yd-switch-label {
+    min-height: var(--yd-touch-target);
+  }
+
+  .yd-table-sort {
+    padding-block: 0.5rem;
   }
 }

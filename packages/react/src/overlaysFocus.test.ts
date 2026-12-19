@@ -163,6 +163,44 @@ describe('YdDialog focus management', () => {
   })
 })
 
+describe('stacked overlays', () => {
+  it('closes only the topmost dialog or drawer on Escape', async () => {
+    const onDialogChange = vi.fn()
+    const onDrawerChange = vi.fn()
+    const element = (dialogOpen: boolean, drawerOpen: boolean) =>
+      createElement(
+        'div',
+        null,
+        createElement(YdDialog, {
+          open: dialogOpen,
+          onOpenChange: onDialogChange,
+          title: 'Settings',
+          children: createElement('button', { type: 'button' }, 'Inside'),
+        }),
+        createElement(YdDrawer, {
+          open: drawerOpen,
+          onOpenChange: onDrawerChange,
+          title: 'Filters',
+          children: createElement('button', { type: 'button' }, 'Apply'),
+        }),
+      )
+
+    const { root } = await mount(element(true, true))
+    await flushFrame()
+
+    await pressEscape()
+    expect(onDrawerChange).toHaveBeenCalledWith(false)
+    expect(onDialogChange).not.toHaveBeenCalled()
+
+    // Closing the drawer hands Escape back to the dialog below it.
+    // 关闭抽屉后，Escape 归还给下层对话框。
+    await act(async () => root.render(element(true, false)))
+    await flushFrame()
+    await pressEscape()
+    expect(onDialogChange).toHaveBeenCalledWith(false)
+  })
+})
+
 describe('YdDrawer focus management', () => {
   it('traps focus and uses the latest Escape callback', async () => {
     const initial = vi.fn()

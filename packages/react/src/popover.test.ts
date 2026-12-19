@@ -2,10 +2,16 @@
  * React popover keyboard accessibility and controlled state regression tests.
  * React 浮层键盘可达性与受控状态回归测试。
  */
-import { act, createElement, type ButtonHTMLAttributes, type ReactElement } from 'react'
+import {
+  act,
+  createElement,
+  useState,
+  type ButtonHTMLAttributes,
+  type ReactElement,
+} from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { YdPopover } from './overlays'
+import { YdDialog, YdPopover } from './overlays'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -123,6 +129,77 @@ describe('YdPopover keyboard accessibility', () => {
     await act(async () => triggerEl.click())
     expect(onOpenChange).not.toHaveBeenCalled()
     expect(document.querySelector('.yd-popover')).toBeNull()
+  })
+
+  it('closes before a dialog that contains it', async () => {
+    const onDialogOpenChange = vi.fn()
+    const onPopoverOpenChange = vi.fn()
+    function NestedHarness() {
+      const [open, setOpen] = useState(false)
+      return createElement(
+        YdDialog,
+        {
+          open: true,
+          title: 'Settings',
+          onOpenChange: onDialogOpenChange,
+          children: createElement(YdPopover, {
+            open,
+            onOpenChange: (next: boolean) => {
+              setOpen(next)
+              onPopoverOpenChange(next)
+            },
+            trigger,
+            children: menuItems(),
+          }),
+        },
+      )
+    }
+    await mount(createElement(NestedHarness))
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40))
+    })
+
+    const triggerEl = Array.from(document.querySelectorAll('button')).find(
+      (button) => button.textContent === 'Actions',
+    )
+    await act(async () => triggerEl?.click())
+    expect(onPopoverOpenChange).toHaveBeenCalledWith(true)
+
+    await pressKey(document, 'Escape')
+    expect(onPopoverOpenChange).toHaveBeenLastCalledWith(false)
+    expect(onDialogOpenChange).not.toHaveBeenCalled()
+    expect(document.querySelector('.yd-popover')).toBeNull()
+  })
+
+  it('stays open when a dialog above it owns Escape', async () => {
+    const onOpenChange = vi.fn()
+    const onDialogOpenChange = vi.fn()
+    await mount(
+      createElement(
+        'div',
+        null,
+        createElement(YdPopover, {
+          defaultOpen: true,
+          trigger,
+          children: menuItems(),
+          onOpenChange,
+        }),
+        createElement(YdDialog, {
+          open: true,
+          title: 'Settings',
+          onOpenChange: onDialogOpenChange,
+          children: createElement('button', { type: 'button' }, 'Save'),
+        }),
+      ),
+    )
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 40))
+    })
+
+    await pressKey(document, 'Escape')
+    expect(onDialogOpenChange).toHaveBeenCalledWith(false)
+    expect(onOpenChange).not.toHaveBeenCalled()
+    expect(document.querySelector('.yd-popover')).not.toBeNull()
   })
 
   it('renders a labelled close control when closable', async () => {

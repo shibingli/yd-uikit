@@ -26,6 +26,17 @@ import { useYdI18n } from './provider'
 import { useYdDomStyle } from './style'
 import type { YdChatAttachment, YdChatMessage } from './types'
 
+/** Conversations at or above this size render message rows off-screen. | 达到该消息数后，消息行改为离屏渲染。 */
+const CHAT_LONG_LIST_THRESHOLD = 50
+
+function formatFileSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MB`
+  }
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${bytes} B`
+}
+
 export interface YdChatPanelProps {
   messages: YdChatMessage[]
   streaming?: boolean
@@ -38,6 +49,7 @@ export interface YdChatPanelProps {
   /** Multi-line composer (default) or single-line composer. | 多行（默认）或单行输入框。 */
   multiline?: boolean
   thinking?: boolean
+  /** Mirrors the Vue `thinking-change` event. | 与 Vue 的 `thinking-change` 事件对齐。 */
   onThinkingChange?: (enabled: boolean) => void
   /** Required for the native stream mode to append and patch messages. */
   /** 原生流模式下追加与更新消息所必需。 */
@@ -47,17 +59,35 @@ export interface YdChatPanelProps {
   showAvatar?: boolean
   allowAttachments?: boolean
   allowRegenerate?: boolean
+  /** Show the inline editor for user messages. | 是否显示用户消息的内联编辑器。 */
+  allowEdit?: boolean
   allowClear?: boolean
+  /** Maximum attachment size in bytes. | 附件大小上限（字节）。 */
+  maxAttachmentSize?: number
   disabled?: boolean
   renderMessage?: (message: YdChatMessage, index: number) => ReactNode
   renderReasoning?: (message: YdChatMessage) => ReactNode
   renderA2ui?: (messages: unknown[], message: YdChatMessage) => ReactNode
   onSend?: (payload: { text: string; attachments: YdChatAttachment[]; thinking: boolean }) => void
   onStop?: () => void
+  /** Regenerate an assistant answer. | 重新生成助手回答。 */
   onRegenerate?: (message: YdChatMessage) => void
+  /**
+   * Save an edited user message; mirrors the Vue `edit` event.
+   * The inline editor closes even when omitted.
+   * 保存编辑后的用户消息，与 Vue 的 `edit` 事件对齐；省略时编辑器仍会关闭。
+   */
+  onEdit?: (message: YdChatMessage, content: string) => void
+  /**
+   * Retry a failed message; mirrors the Vue `retry` event.
+   * Falls back to `onRegenerate` when omitted for backward compatibility.
+   * 重试失败的消息，与 Vue 的 `retry` 事件对齐；省略时回退到 `onRegenerate` 以保持兼容。
+   */
+  onRetry?: (message: YdChatMessage) => void
   onFeedback?: (message: YdChatMessage, value: 'up' | 'down' | null) => void
   onClear?: () => void
   onCopy?: (message: YdChatMessage) => void
+  /** Mirrors the Vue `attachment-error` event. | 与 Vue 的 `attachment-error` 事件对齐。 */
   onAttachmentError?: (message: string) => void
   className?: string
 }
@@ -80,7 +110,9 @@ export function YdChatPanel({
   showAvatar = true,
   allowAttachments = true,
   allowRegenerate = true,
+  allowEdit = true,
   allowClear = true,
+  maxAttachmentSize = 20 * 1024 * 1024,
   disabled = false,
   renderMessage,
   renderReasoning,
@@ -88,6 +120,8 @@ export function YdChatPanel({
   onSend,
   onStop,
   onRegenerate,
+  onEdit,
+  onRetry,
   onFeedback,
   onClear,
   onCopy,
@@ -101,10 +135,15 @@ export function YdChatPanel({
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [internalThinking, setInternalThinking] = useState(false)
   const [managedStreaming, setManagedStreaming] = useState(false)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editDraft, setEditDraft] = useState('')
+  const [emptyPrompt, setEmptyPrompt] = useState(false)
   const thinking = controlledThinking ?? internalThinking
   const chatRef = useRef<HTMLElement | null>(null)
   useYdDomStyle(chatRef, { height })
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  const inputRef = useRef<HTMLTextAreaElement | HTMLInputElement | null>(null)
+  const editRef = useRef<HTMLTextAreaElement | null>(null)
   const fileRef = useRef<HTMLInputElement | null>(null)
   const composing = useRef(false)
   const objectUrls = useRef(new Set<string>())
@@ -120,6 +159,9 @@ export function YdChatPanel({
     onMessagesChangeRef.current = onMessagesChange
   }, [onMessagesChange])
   const isStreaming = streaming || managedStreaming
+  useEffect(() => {
+    if (editingId) editRef.current?.focus()
+  }, [editingId])
   useEffect(() => {
     messagesRef.current = messages
   }, [messages])
@@ -167,6 +209,10 @@ export function YdChatPanel({
 
   const streamHeadersKey = JSON.stringify(stream?.headers ?? {})
   const streamProtocolsKey = JSON.stringify(stream?.protocols ?? '')
+  // Rebuild for every transport-affecting option. `parse` is compared by reference:
+  // pass a stable callback, otherwise each parent render reconnects the stream.
+  // 所有影响传输的配置都会触发重建。`parse` 按引用比较：请传入稳定回调，
+  // 否则父组件每次渲染都会重连数据流。
   useEffect(() => {
     if (!stream?.url) return
     const controller = createChatStream(stream)
@@ -219,7 +265,10 @@ export function YdChatPanel({
         streamFrame.current = null
       }
       // A changed or removed stream must not leave the old assistant message streaming.
-      // 流地址变化或移除后，旧助手消息不得停留在 streaming 状态。
+      // Flush the final buffered tokens before tearing the buffers down.
+      // 流地址变化或移除后，旧助手消息不得停留在 streaming 状态；
+      // 拆除缓冲前先提交最后一批 token。
+      flushStreamBuffers()
       streamBuffers.current.clear()
       const activeId = activeAssistant.current
       if (activeId) {
@@ -228,12 +277,32 @@ export function YdChatPanel({
       }
       setManagedStreaming(false)
     }
-  }, [stream?.url, stream?.transport, stream?.withCredentials, streamHeadersKey, streamProtocolsKey])
+  }, [
+    stream?.url,
+    stream?.transport,
+    stream?.withCredentials,
+    stream?.parse,
+    stream?.connectTimeoutMs,
+    stream?.idleTimeoutMs,
+    streamHeadersKey,
+    streamProtocolsKey,
+  ])
+
+  const pinToBottom = (element: HTMLDivElement) => {
+    element.scrollTop = element.scrollHeight
+    // Long lists use content-visibility; re-pin once off-screen rows expand.
+    // 长列表启用 content-visibility，待离屏消息行展开后再贴底一次。
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (scrollRef.current === element) element.scrollTop = element.scrollHeight
+      })
+    }
+  }
 
   const scrollToBottom = () => {
     const element = scrollRef.current
     if (!element) return
-    element.scrollTop = element.scrollHeight
+    pinToBottom(element)
     setFollowing(true)
   }
 
@@ -242,10 +311,13 @@ export function YdChatPanel({
   }, [lastSignature])
 
   useEffect(() => {
-    if (messages.length > 0) {
+    // External appends must not steal the user's reading position.
+    // 外部追加消息不得打断用户当前阅读位置。
+    if (messages.length === 0) {
       setFollowing(true)
-      requestAnimationFrame(scrollToBottom)
+      return
     }
+    if (following) requestAnimationFrame(scrollToBottom)
   }, [messages.length])
 
   useEffect(
@@ -264,6 +336,7 @@ export function YdChatPanel({
   const canSend = !disabled && !isStreaming && (draft.trim().length > 0 || attachments.length > 0)
 
   const dispatchSend = (text: string, files: YdChatAttachment[]) => {
+    setEmptyPrompt(false)
     onSend?.({ text, attachments: files, thinking })
     if (!stream?.url) return
     const assistantId = `assistant-${Date.now().toString(36)}`
@@ -295,8 +368,16 @@ export function YdChatPanel({
   }
 
   const submit = () => {
-    if (!canSend) return
+    if (disabled || isStreaming) return
     const text = draft.trim()
+    if (text.length === 0 && attachments.length === 0) {
+      // Keep empty submissions explicit instead of silently doing nothing.
+      // 空消息提交给出明确提示，而不是静默忽略。
+      setEmptyPrompt(true)
+      inputRef.current?.focus()
+      return
+    }
+    setEmptyPrompt(false)
     dispatchSend(text, [...attachments])
     setDraft('')
     setAttachments([])
@@ -330,10 +411,18 @@ export function YdChatPanel({
   const onFiles = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? [])
     for (const file of files) {
-      if (file.size > 20 * 1024 * 1024) {
-        onAttachmentError?.(t('chat.upload_hint'))
+      if (file.size > maxAttachmentSize) {
+        // Report the concrete limit instead of the type-support hint.
+        // 明确报告超出的大小上限，而不是复用文件类型提示。
+        onAttachmentError?.(
+          t('chat.attachment_too_large', {
+            name: file.name,
+            max: formatFileSize(maxAttachmentSize),
+          }),
+        )
         continue
       }
+      setEmptyPrompt(false)
       const url = URL.createObjectURL(file)
       objectUrls.current.add(url)
       setAttachments((list) => [
@@ -356,6 +445,28 @@ export function YdChatPanel({
     setCopiedId(message.id)
     onCopy?.(message)
     setTimeout(() => setCopiedId(null), 1600)
+  }
+
+  const startEdit = (message: YdChatMessage) => {
+    setEditingId(message.id)
+    setEditDraft(message.content)
+  }
+
+  const cancelEdit = () => {
+    setEditingId(null)
+    setEditDraft('')
+  }
+
+  const saveEdit = (message: YdChatMessage) => {
+    const content = editDraft.trim()
+    if (!content) return
+    onEdit?.(message, content)
+    cancelEdit()
+  }
+
+  const retryMessage = (message: YdChatMessage) => {
+    if (onRetry) onRetry(message)
+    else onRegenerate?.(message)
   }
 
   const roleLabel = (message: YdChatMessage) =>
@@ -384,6 +495,7 @@ export function YdChatPanel({
       <div
         ref={scrollRef}
         className="yd-chat-messages"
+        data-long-list={messages.length >= CHAT_LONG_LIST_THRESHOLD ? 'true' : undefined}
         role="log"
         aria-live="polite"
         aria-relevant="additions text"
@@ -450,21 +562,50 @@ export function YdChatPanel({
                   </details>
                 )}
                 <div className="yd-chat-bubble">
-                  {renderMessage ? (
-                    renderMessage(message, index)
-                  ) : (
-                    <div className="whitespace-pre-wrap">
-                      {message.content}
-                      {message.status === 'streaming' && <span className="yd-chat-cursor" aria-hidden="true" />}
+                  {editingId === message.id ? (
+                    <div className="flex flex-col gap-2">
+                      <textarea
+                        ref={editRef}
+                        className="yd-textarea min-h-24 text-sm"
+                        aria-label={t('chat.edit')}
+                        value={editDraft}
+                        onChange={(event) => setEditDraft(event.target.value)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                            event.preventDefault()
+                            saveEdit(message)
+                          } else if (event.key === 'Escape') {
+                            event.preventDefault()
+                            cancelEdit()
+                          }
+                        }}
+                      />
+                      <div className="flex justify-end gap-1.5">
+                        <YdButton size="xs" variant="ghost" tone="neutral" onClick={cancelEdit}>
+                          {t('chat.cancel_edit')}
+                        </YdButton>
+                        <YdButton size="xs" disabled={!editDraft.trim()} onClick={() => saveEdit(message)}>
+                          {t('chat.save_edit')}
+                        </YdButton>
+                      </div>
                     </div>
-                  )}
+                  ) : (
+                    <>
+                      {renderMessage ? (
+                        renderMessage(message, index)
+                      ) : (
+                        <div className="whitespace-pre-wrap">
+                          {message.content}
+                          {message.status === 'streaming' && <span className="yd-chat-cursor" aria-hidden="true" />}
+                        </div>
+                      )}
                   {message.a2ui && message.a2ui.length > 0 && renderA2ui && (
                     <div className="mt-2">{renderA2ui(message.a2ui, message)}</div>
                   )}
                   {message.error && (
                     <div className="mt-2 flex items-center gap-2 rounded-control bg-danger-soft px-2 py-1.5 text-xs text-danger">
                       <span>{message.error}</span>
-                      <button type="button" className="underline" onClick={() => onRegenerate?.(message)}>
+                      <button type="button" className="underline" onClick={() => retryMessage(message)}>
                         {t('chat.retry')}
                       </button>
                     </div>
@@ -505,14 +646,17 @@ export function YdChatPanel({
                       </ol>
                     </div>
                   )}
+                    </>
+                  )}
                 </div>
-                <div className="yd-chat-actions">
-                  <YdButton
-                    variant="ghost"
-                    tone="neutral"
-                    size="xs"
-                    iconOnly
-                    icon={copiedId === message.id ? 'check' : 'copy'}
+                {editingId !== message.id && (
+                  <div className="yd-chat-actions">
+                    <YdButton
+                      variant="ghost"
+                      tone="neutral"
+                      size="xs"
+                      iconOnly
+                      icon={copiedId === message.id ? 'check' : 'copy'}
                     aria-label={t('chat.copy')}
                     onClick={() => copy(message)}
                   />
@@ -553,7 +697,20 @@ export function YdChatPanel({
                       onClick={() => onRegenerate?.(message)}
                     />
                   )}
-                </div>
+                  {allowEdit && message.role === 'user' && (
+                    <YdButton
+                      variant="ghost"
+                      tone="neutral"
+                      size="xs"
+                      iconOnly
+                      icon="pencil"
+                      aria-label={t('chat.edit')}
+                      title={t('chat.edit')}
+                      onClick={() => startEdit(message)}
+                    />
+                  )}
+                  </div>
+                )}
               </div>
             </div>
           ))
@@ -623,13 +780,19 @@ export function YdChatPanel({
           </button>
           {multiline ? (
             <textarea
+              ref={(element) => {
+                inputRef.current = element
+              }}
               className="yd-chat-input"
               rows={1}
               value={draft}
               placeholder={placeholder || t('chat.placeholder')}
               aria-label={placeholder || t('chat.placeholder')}
               disabled={disabled}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => {
+                setDraft(event.target.value)
+                setEmptyPrompt(false)
+              }}
               onKeyDown={onKeyDown}
               onCompositionStart={() => {
                 composing.current = true
@@ -640,13 +803,19 @@ export function YdChatPanel({
             />
           ) : (
             <input
+              ref={(element) => {
+                inputRef.current = element
+              }}
               className="yd-chat-input"
               type="text"
               value={draft}
               placeholder={placeholder || t('chat.placeholder')}
               aria-label={placeholder || t('chat.placeholder')}
               disabled={disabled}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => {
+                setDraft(event.target.value)
+                setEmptyPrompt(false)
+              }}
               onKeyDown={onKeyDown}
               onCompositionStart={() => {
                 composing.current = true
@@ -666,6 +835,11 @@ export function YdChatPanel({
             </YdButton>
           )}
         </div>
+        {emptyPrompt && (
+          <p className="text-[11px] text-danger" role="alert">
+            {t('chat.empty_prompt')}
+          </p>
+        )}
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-subtle">
           <span className="min-w-0 break-words">{t('chat.input_hint')} · {multiline ? t('chat.send_hint') : t('chat.send_hint_single')}</span>
         </div>

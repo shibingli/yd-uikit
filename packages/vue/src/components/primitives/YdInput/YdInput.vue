@@ -3,13 +3,21 @@
  * Single-line input with prefix/suffix slots, clear action, password toggle and counter.
  * 单行输入框，支持前后缀插槽、清除、密码显隐与字数计数。
  */
-import { computed, ref, useId, watch } from 'vue'
+import { computed, ref, useAttrs, useId, watch } from 'vue'
 import type { YdSize } from '../../../types'
 import { useYdI18n } from '../../../config'
 import YdIcon from '../YdIcon/YdIcon.vue'
 import YdSpinner from '../YdSpinner/YdSpinner.vue'
 
 type InputType = 'text' | 'password' | 'email' | 'search' | 'url' | 'tel' | 'number'
+
+/*
+ * Accessibility attributes such as aria-labelledby must reach the native control, not the shell.
+ * class/style keep decorating the shell; every other fallthrough attribute lands on the input.
+ * aria-labelledby 等可访问属性必须落到原生控件而非外壳；class/style 仍装饰外壳，
+ * 其余透传属性全部绑定到 input。
+ */
+defineOptions({ inheritAttrs: false })
 
 const props = withDefaults(
   defineProps<{
@@ -84,6 +92,19 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useYdI18n()
+const attrs = useAttrs()
+const shellAttrs = computed<Record<string, unknown>>(() => {
+  const result: Record<string, unknown> = {}
+  if ('class' in attrs) result.class = attrs.class
+  if ('style' in attrs) result.style = attrs.style
+  return result
+})
+const controlAttrs = computed<Record<string, unknown>>(() => {
+  const result: Record<string, unknown> = { ...attrs }
+  delete result.class
+  delete result.style
+  return result
+})
 const autoId = useId()
 const inputId = computed(() => props.id ?? `yd-input-${autoId}`)
 const inputRef = ref<HTMLInputElement | null>(null)
@@ -161,6 +182,7 @@ defineExpose({ focus, select, blur: () => inputRef.value?.blur(), inputRef })
 <template>
   <div
     class="yd-input-shell"
+    v-bind="shellAttrs"
     :data-size="size === 'md' ? undefined : size"
     :data-invalid="invalid ? 'true' : undefined"
     :data-disabled="disabled ? 'true' : undefined"
@@ -193,6 +215,7 @@ defineExpose({ focus, select, blur: () => inputRef.value?.blur(), inputRef })
       :aria-required="required ? 'true' : undefined"
       :aria-describedby="ariaDescribedby"
       :autofocus="autofocus"
+      v-bind="controlAttrs"
       @input="onInput"
       @keydown="onKeydown"
       @focus="emit('focus', $event)"
@@ -208,7 +231,7 @@ defineExpose({ focus, select, blur: () => inputRef.value?.blur(), inputRef })
       class="yd-affix rounded-sm p-0.5"
       :aria-label="t('input.clear')"
       :title="t('input.clear')"
-      tabindex="-1"
+      aria-keyshortcuts="Escape"
       @click.stop="clear"
     >
       <YdIcon name="circle-x" :size="14" decorative />
@@ -219,7 +242,7 @@ defineExpose({ focus, select, blur: () => inputRef.value?.blur(), inputRef })
       class="yd-affix rounded-sm p-0.5"
       :aria-label="passwordVisible ? t('input.hide_password') : t('input.show_password')"
       :title="passwordVisible ? t('input.hide_password') : t('input.show_password')"
-      tabindex="-1"
+      :aria-pressed="passwordVisible ? 'true' : 'false'"
       @click.stop="passwordVisible = !passwordVisible"
     >
       <YdIcon :name="passwordVisible ? 'eye-off' : 'eye'" :size="15" decorative />

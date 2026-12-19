@@ -3,6 +3,8 @@
  * React A2UI 基础目录渲染器。协议状态与 Vue 渲染器共享。
  */
 import {
+  A2UI_WARNING_CODES,
+  collectA2uiValueWarnings,
   createA2uiStore,
   joinA2uiPath,
   mapA2uiIcon,
@@ -62,6 +64,65 @@ function normalizeMessages(input: unknown): unknown[] {
     return (input as { messages: unknown[] }).messages
   }
   return [input]
+}
+
+type RgbColor = readonly [number, number, number]
+
+function parseHexColor(value: unknown): { css: string; rgb: RgbColor } | null {
+  if (typeof value !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(value)) return null
+  return {
+    css: value.toLowerCase(),
+    rgb: [
+      Number.parseInt(value.slice(1, 3), 16),
+      Number.parseInt(value.slice(3, 5), 16),
+      Number.parseInt(value.slice(5, 7), 16),
+    ],
+  }
+}
+
+function channelLuminance(channel: number): number {
+  const value = channel / 255
+  return value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+}
+
+function relativeLuminance([red, green, blue]: RgbColor): number {
+  return (
+    0.2126 * channelLuminance(red) +
+    0.7152 * channelLuminance(green) +
+    0.0722 * channelLuminance(blue)
+  )
+}
+
+function contrastRatio(left: RgbColor, right: RgbColor): number {
+  const high = Math.max(relativeLuminance(left), relativeLuminance(right))
+  const low = Math.min(relativeLuminance(left), relativeLuminance(right))
+  return (high + 0.05) / (low + 0.05)
+}
+
+/**
+ * Applies a background/foreground pair only when it reaches WCAG AA together.
+ * 仅当背景/前景组合共同达到 WCAG AA 时才应用。
+ */
+function accessiblePair(
+  background: { css: string; rgb: RgbColor } | null,
+  foreground: { css: string; rgb: RgbColor } | null,
+): { background: string; foreground: string } | null {
+  if (!background || !foreground) return null
+  if (contrastRatio(background.rgb, foreground.rgb) < 4.5) return null
+  return { background: background.css, foreground: foreground.css }
+}
+
+/**
+ * Returns the stronger neutral text colour, or null when neither reaches AA.
+ * 返回对比度更高的中性文字色；两者都达不到 AA 时返回 null。
+ */
+function readableOnPrimary(primary: RgbColor): string | null {
+  const black: RgbColor = [0, 0, 0]
+  const white: RgbColor = [255, 255, 255]
+  const blackRatio = contrastRatio(primary, black)
+  const whiteRatio = contrastRatio(primary, white)
+  if (Math.max(blackRatio, whiteRatio) < 4.5) return null
+  return whiteRatio >= blackRatio ? 'white' : 'black'
 }
 
 export interface YdA2uiRendererProps {
@@ -128,7 +189,9 @@ export function YdA2uiRenderer({
   // Reading version keeps surfaces in sync with protocol updates. | 读取 version 以同步协议更新。
   void version
   const surfaces = store.surfaces
-  const resolvedError = error || errors.join('; ')
+  // Protocol errors stay raw in onError and logs; the surface shows one localized message.
+  // 协议错误仍以原文通过 onError 与日志暴露；界面只显示一条本地化提示。
+  const resolvedError = error || (errors.length > 0 ? t('a2ui.invalid_message') : '')
 
   return (
     <div className="yd-a2ui flex min-w-0 flex-col gap-3" aria-label={t('a2ui.surface')}>
@@ -182,6 +245,9 @@ const A2uiSurface = memo(function A2uiSurface({
   const [localValues, setLocalValues] = useState<Record<string, unknown>>({})
   const [activeTabs, setActiveTabs] = useState<Record<string, string>>({})
   const [modals, setModals] = useState<Record<string, boolean>>({})
+  // Action failures are visible in place; protocol details stay in the store warning log.
+  // 动作失败在界面上就地可见；协议细节保留在 store 警告日志中。
+  const [actionWarning, setActionWarning] = useState(false)
   const subscribeSurface = useCallback((listener: () => void) => store.subscribe(listener), [store])
   const surfaceVersion = useSyncExternalStore(
     subscribeSurface,
@@ -206,8 +272,13 @@ const A2uiSurface = memo(function A2uiSurface({
         if (readonly) return
         const payload = store.buildAction(surfaceId, sourceId, action, scope)
         if (payload) {
+          setActionWarning(false)
           onAction?.(payload)
           if ('functionCall' in payload) onFunctionCall?.(payload)
+        } else if (action !== undefined && action !== null) {
+          // An action was supplied but could not be normalized or dispatched.
+          // 已提供动作但无法归一化或派发时显式提示。
+          setActionWarning(true)
         }
       },
       setData: (path, value) => {
@@ -224,21 +295,20 @@ const A2uiSurface = memo(function A2uiSurface({
       ? `${t('a2ui.surface')} · ${surface.theme.agentDisplayName}`
       : t('a2ui.surface')
   const surfaceStyle: Record<string, string> = {}
-  const themeString = (value: unknown) =>
-    typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value) ? value : ''
-  const primary = themeString(surface.theme.primaryColor)
-  if (primary) {
-    surfaceStyle['--color-primary'] = primary
-    const red = Number.parseInt(primary.slice(1, 3), 16)
-    const green = Number.parseInt(primary.slice(3, 5), 16)
-    const blue = Number.parseInt(primary.slice(5, 7), 16)
-    const luminance = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255
-    surfaceStyle['--color-on-primary'] = luminance > 0.6 ? '#111827' : '#ffffff'
+  const primary = parseHexColor(surface.theme.primaryColor)
+  const onPrimary = primary ? readableOnPrimary(primary.rgb) : null
+  if (primary && onPrimary) {
+    surfaceStyle['--color-primary'] = primary.css
+    surfaceStyle['--color-on-primary'] = onPrimary
   }
-  const background = themeString(surface.theme.backgroundColor)
-  if (background) surfaceStyle['--color-background'] = background
-  const foreground = themeString(surface.theme.foregroundColor)
-  if (foreground) surfaceStyle['--color-foreground'] = foreground
+  const pair = accessiblePair(
+    parseHexColor(surface.theme.backgroundColor),
+    parseHexColor(surface.theme.foregroundColor),
+  )
+  if (pair) {
+    surfaceStyle['--color-background'] = pair.background
+    surfaceStyle['--color-foreground'] = pair.foreground
+  }
   return (
     <RuntimeContext.Provider value={runtime}>
       <div
@@ -247,6 +317,7 @@ const A2uiSurface = memo(function A2uiSurface({
         aria-label={label}
         ref={(node) => applyYdStyle(node, surfaceStyle)}
       >
+        {actionWarning ? <YdAlert tone="warning" title={t('a2ui.action_failed')} /> : null}
         {surface.components.has(surface.rootId) ? (
           <A2uiNode nodeId={surface.rootId} scope="" />
         ) : (
@@ -276,6 +347,7 @@ function A2uiNode({
 }) {
   const runtime = useContext(RuntimeContext)
   const { t } = useYdI18n()
+  const [choiceQuery, setChoiceQuery] = useState('')
   if (!runtime) throw new Error('A2uiNode must be rendered inside YdA2uiRenderer. | A2uiNode 必须在 YdA2uiRenderer 内渲染。')
   // Cyclic or excessively deep component graphs degrade to a visible warning instead of recursing.
   // 循环或过深的组件图降级为可见警告，而不是继续递归。
@@ -321,6 +393,12 @@ function A2uiNode({
   const weightStyle: YdStyleMap | null = weight > 0 ? { flexGrow: weight, flexBasis: '0%' } : null
   const dispatch = () => runtime.dispatch(nodeId, props.action, scope)
   const renderText = runtime.renderText
+  // Unsupported @call values never execute; surface one visible degradation notice instead
+  // of silently rendering an empty value.
+  // 不支持的 @call 值永不执行；渲染一条可见降级提示，而不是静默渲染空值。
+  const unresolvedCall = collectA2uiValueWarnings(props).includes(
+    A2UI_WARNING_CODES.unresolvedCall,
+  )
 
   const wrap = (content: ReactNode) => (
     <div
@@ -329,6 +407,11 @@ function A2uiNode({
       data-a2ui-type={nodeType}
       data-a2ui-id={nodeId}
     >
+      {unresolvedCall ? (
+        <div data-a2ui-warning="unresolved_call" className="mb-2">
+          <YdAlert tone="warning" title={t('a2ui.unresolved_call')} />
+        </div>
+      ) : null}
       {content}
     </div>
   )
@@ -509,12 +592,30 @@ function A2uiNode({
     }))
     const values = list(bound(props.value, 'value'))
     const multiple = props.variant === 'multipleSelection'
+    const filterable = bool(props.filterable)
+    const query = choiceQuery.trim().toLowerCase()
+    const visibleOptions = query
+      ? options.filter(
+          (option) =>
+            option.label.toLowerCase().includes(query) || option.value.toLowerCase().includes(query),
+        )
+      : options
+    const filterInput = filterable ? (
+      <YdInput
+        value={choiceQuery}
+        onChange={setChoiceQuery}
+        placeholder={t('a2ui.search')}
+        ariaLabel={t('a2ui.search')}
+        disabled={runtime.readonly}
+      />
+    ) : null
     if (!multiple && props.displayStyle !== 'chips') {
       return wrap(
         <fieldset className="m-0 border-0 p-0">
           <legend className="yd-label mb-2" data-required={required || undefined}>{text(props.label)}</legend>
+          {filterInput}
           <YdRadioGroup
-            options={options}
+            options={visibleOptions}
             value={values[0]}
             disabled={runtime.readonly}
             onChange={(value) => setBound(props.value, 'value', [value])}
@@ -525,8 +626,9 @@ function A2uiNode({
     return wrap(
       <fieldset className="m-0 border-0 p-0">
         <legend className="yd-label mb-2" data-required={required || undefined}>{text(props.label)}</legend>
+        {filterInput}
         <div className={props.displayStyle === 'chips' ? 'flex flex-wrap gap-1.5' : 'flex flex-col gap-2'}>
-          {options.map((option) => {
+          {visibleOptions.map((option) => {
             const selected = values.includes(option.value)
             if (props.displayStyle === 'chips') {
               return (
@@ -592,11 +694,25 @@ function A2uiNode({
     const value = String(bound(props.value, 'value') ?? '')
     const showDate = bool(props.enableDate) || (!bool(props.enableTime) && !bool(props.enableDate))
     const showTime = bool(props.enableTime) || (!bool(props.enableTime) && !bool(props.enableDate))
+    const dateValue = /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : ''
+    const timeValue = value.includes('T')
+      ? value.slice(11, 19)
+      : /^\d{2}:\d{2}/.test(value)
+        ? value.slice(0, 8)
+        : ''
+    // Native date/time inputs accept only their own fragment; keep the bound ISO value.
+    // 原生日期/时间输入只接受对应片段；绑定值仍保持 ISO。
+    const displayValue = showDate && showTime ? value.slice(0, 16) : showDate ? dateValue : timeValue
     const inputType = showDate && showTime ? 'datetime-local' : showDate ? 'date' : 'time'
+    const update = (next: string): void => {
+      if (showDate && showTime) setBound(props.value, 'value', next.length === 16 ? `${next}:00` : next)
+      else if (showDate) setBound(props.value, 'value', `${next}T${timeValue || '00:00:00'}`)
+      else setBound(props.value, 'value', `${dateValue || new Date().toISOString().slice(0, 10)}T${next || '00:00:00'}`)
+    }
     return wrap(
       <label className="yd-field">
         <span className="yd-label">{text(props.label)}</span>
-        <YdInput type={inputType} value={value} disabled={runtime.readonly} onChange={(next) => setBound(props.value, 'value', next)} />
+        <YdInput type={inputType} value={displayValue} disabled={runtime.readonly} onChange={update} />
       </label>,
     )
   }
@@ -629,8 +745,6 @@ function A2uiNode({
     )
   }
   return wrap(
-    <YdAlert tone="warning" title={t('a2ui.unsupported_component', { type: nodeType })}>
-      {nodeType}
-    </YdAlert>,
+    <YdAlert tone="warning" title={t('a2ui.unsupported_component', { type: nodeType })} />,
   )
 }

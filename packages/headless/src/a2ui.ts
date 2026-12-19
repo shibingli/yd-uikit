@@ -24,6 +24,23 @@ export const A2UI_LIMITS = {
   valueNodes: 100_000,
 } as const
 
+/**
+ * Explicit degradation codes. Renderers and hosts can observe these instead of guessing
+ * why an A2UI value or action produced no output.
+ * 显式降级错误码。渲染器与宿主可据此观察 A2UI 值或动作为何没有输出，而无需猜测。
+ */
+export const A2UI_WARNING_CODES = {
+  /** `@call` dynamic values are never executed. | `@call` 动态值永不执行。 */
+  unresolvedCall: 'a2ui_unresolved_call',
+  /** functionCall is present but has no callable name. | functionCall 存在但缺少可调用名称。 */
+  invalidFunctionCall: 'a2ui_invalid_function_call',
+  /** Action data matches no supported shape. | 动作数据不匹配任何受支持结构。 */
+  unknownAction: 'a2ui_unknown_action',
+} as const
+
+export type A2uiWarningCode = (typeof A2UI_WARNING_CODES)[keyof typeof A2UI_WARNING_CODES]
+export type A2uiWarningSink = (code: A2uiWarningCode) => void
+
 export type A2uiJsonValue =
   | string
   | number
@@ -91,6 +108,8 @@ export interface A2uiProcessResult {
   changed: string[]
   deleted: string[]
   errors: string[]
+  /** Explicit non-fatal degradations observed while processing. | 处理期间观察到的显式非致命降级。 */
+  warnings: string[]
   version: number
 }
 
@@ -98,6 +117,13 @@ type UnknownRecord = Record<string, unknown>
 
 function isRecord(value: unknown): value is UnknownRecord {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+/** Accept a surface id only when it is present and within the hard length limit. */
+/** 仅接受存在且未超过硬长度上限的 surface id。 */
+function boundedSurfaceId(value: unknown): string {
+  const id = asString(value)
+  return id.length <= A2UI_LIMITS.idLength ? id : ''
 }
 
 function asString(value: unknown): string {
@@ -207,17 +233,20 @@ export function setA2uiPath(data: unknown, path: string, value: unknown): unknow
 
 /**
  * Resolves literals, `{literalString}` style v0.8 values and `{@path}` / `{path}` bindings.
+ * Unsupported `@call` values degrade to `undefined` and report through the optional sink.
  * 解析字面量、v0.8 风格字面量对象以及 `{@path}` / `{path}` 绑定。
+ * 不支持的 `@call` 值降级为 `undefined`，并通过可选回调显式上报。
  */
 export function resolveA2uiValue(
   value: unknown,
   data: unknown,
   scope = '',
   depth = 0,
+  warn?: A2uiWarningSink,
 ): unknown {
   if (depth > A2UI_LIMITS.valueDepth) return undefined
   if (Array.isArray(value)) {
-    return value.map((item) => resolveA2uiValue(item, data, scope, depth + 1))
+    return value.map((item) => resolveA2uiValue(item, data, scope, depth + 1, warn))
   }
   if (!isRecord(value)) return value
   const atPath = value['@path']
@@ -230,14 +259,53 @@ export function resolveA2uiValue(
   if ('literalNumber' in value) return value.literalNumber
   if ('literalBoolean' in value) return value.literalBoolean
   if ('literal' in value) return value.literal
-  if ('@call' in value || 'call' in value) return undefined
+  if ('@call' in value || 'call' in value) {
+    warn?.(A2UI_WARNING_CODES.unresolvedCall)
+    return undefined
+  }
   const entries = Object.entries(value)
   if (entries.length > A2UI_LIMITS.objectKeys) return undefined
   const out: UnknownRecord = {}
   for (const [key, item] of entries) {
-    out[key] = resolveA2uiValue(item, data, scope, depth + 1)
+    out[key] = resolveA2uiValue(item, data, scope, depth + 1, warn)
   }
   return out
+}
+
+/**
+ * Collects explicit degradation warnings for a component property tree.
+ * Only `@call` is reported so valid `functionCall` actions, which use a plain `call` key,
+ * are not mistaken for unresolved dynamic values.
+ * 收集组件属性树中的显式降级警告。仅报告 `@call`，避免把使用普通 `call` 键的合法
+ * `functionCall` 动作误判为未解析动态值。
+ */
+export function collectA2uiValueWarnings(value: unknown): string[] {
+  const warnings: string[] = []
+  const budget = { nodes: 0 }
+  const walk = (item: unknown, depth: number): void => {
+    if (depth > A2UI_LIMITS.valueDepth) return
+    budget.nodes += 1
+    if (budget.nodes > A2UI_LIMITS.valueNodes) return
+    if (Array.isArray(item)) {
+      for (const child of item.slice(0, A2UI_LIMITS.arrayItems)) walk(child, depth + 1)
+      return
+    }
+    if (!isRecord(item)) return
+    if ('@call' in item) {
+      if (!warnings.includes(A2UI_WARNING_CODES.unresolvedCall)) {
+        warnings.push(A2UI_WARNING_CODES.unresolvedCall)
+      }
+      return
+    }
+    let inspected = 0
+    for (const child of Object.values(item)) {
+      if (inspected >= A2UI_LIMITS.objectKeys) break
+      inspected += 1
+      walk(child, depth + 1)
+    }
+  }
+  walk(value, 0)
+  return warnings
 }
 
 /** Converts a DynamicString to text; arrays and objects are serialised safely. */
@@ -306,28 +374,50 @@ function normalizeComponent(raw: unknown): A2uiComponent | null {
   return { id, type: type.slice(0, A2UI_LIMITS.typeLength), props: raw }
 }
 
-function normalizeAction(raw: unknown): A2uiAction | null {
-  if (!isRecord(raw)) return null
+interface A2uiActionResolution {
+  action: A2uiAction | null
+  warning: A2uiWarningCode | null
+}
+
+/**
+ * Normalizes supported action shapes and reports why an unsupported shape was rejected.
+ * 归一化受支持的动作结构，并报告不支持结构被拒绝的原因。
+ */
+function resolveAction(raw: unknown): A2uiActionResolution {
+  // No action is a valid state for non-interactive components. | 非交互组件没有动作是合法状态。
+  if (raw === undefined || raw === null) return { action: null, warning: null }
+  if (!isRecord(raw)) {
+    return { action: null, warning: A2UI_WARNING_CODES.unknownAction }
+  }
   if (isRecord(raw.event)) {
-    const event = raw.event
+    const name = asString(raw.event.name)
+    if (!name) return { action: null, warning: A2UI_WARNING_CODES.unknownAction }
     return {
-      name: asString(event.name),
-      ...(typeof event.userMessage === 'string' ? { userMessage: event.userMessage } : {}),
-      context: isRecord(event.context) ? event.context : {},
+      action: {
+        name,
+        ...(typeof raw.event.userMessage === 'string' ? { userMessage: raw.event.userMessage } : {}),
+        context: isRecord(raw.event.context) ? raw.event.context : {},
+      },
+      warning: null,
     }
   }
   if (isRecord(raw.functionCall)) {
+    // A function call is only dispatchable when it names a host-resolved function.
+    // 只有声明了宿主解析函数名的 functionCall 才可派发。
+    const call = asString(raw.functionCall.call) || asString(raw.functionCall.name)
+    if (!call) {
+      return { action: null, warning: A2UI_WARNING_CODES.invalidFunctionCall }
+    }
     return {
-      name: 'functionCall',
-      context: {},
-      functionCall: raw.functionCall,
+      action: { name: 'functionCall', context: {}, functionCall: raw.functionCall },
+      warning: null,
     }
   }
   // v0.8 action shape: { name, context: [{ key, value }] }. | v0.8 动作结构。
-  if (typeof raw.name === 'string') {
+  if (typeof raw.name === 'string' && raw.name) {
     const context: UnknownRecord = {}
     if (Array.isArray(raw.context)) {
-      for (const item of raw.context) {
+      for (const item of raw.context.slice(0, A2UI_LIMITS.arrayItems)) {
         if (isRecord(item) && typeof item.key === 'string') {
           context[item.key] = item.value
         }
@@ -336,15 +426,22 @@ function normalizeAction(raw: unknown): A2uiAction | null {
       Object.assign(context, raw.context)
     }
     return {
-      name: raw.name,
-      ...(typeof raw.userMessage === 'string' ? { userMessage: raw.userMessage } : {}),
-      context,
+      action: {
+        name: raw.name,
+        ...(typeof raw.userMessage === 'string' ? { userMessage: raw.userMessage } : {}),
+        context,
+      },
+      warning: null,
     }
   }
-  return null
+  return { action: null, warning: A2UI_WARNING_CODES.unknownAction }
 }
 
-function addA2uiComponents(surface: A2uiSurface, rawComponents: unknown[]): boolean {
+function addA2uiComponents(
+  surface: A2uiSurface,
+  rawComponents: unknown[],
+  warnings?: Set<string>,
+): boolean {
   let rejected = false
   for (const raw of rawComponents) {
     const component = normalizeComponent(raw)
@@ -357,6 +454,9 @@ function addA2uiComponents(surface: A2uiSurface, rawComponents: unknown[]): bool
       continue
     }
     surface.components.set(component.id, component)
+    if (warnings) {
+      for (const code of collectA2uiValueWarnings(component.props)) warnings.add(code)
+    }
   }
   return rejected
 }
@@ -405,6 +505,7 @@ export class A2uiStore {
   private surfacesMap = new Map<string, A2uiSurface>()
   private surfaceVersions = new Map<string, number>()
   private listeners = new Set<() => void>()
+  private warningList: string[] = []
   private currentVersion = 0
 
   get version(): number {
@@ -413,6 +514,23 @@ export class A2uiStore {
 
   get surfaces(): A2uiSurface[] {
     return [...this.surfacesMap.values()]
+  }
+
+  /**
+   * Deduplicated degradation warnings observed so far. Hosts can log these codes and
+   * renderers use them to explain visibly degraded values or actions.
+   * 目前为止去重的降级警告。宿主可记录这些错误码，渲染器据此解释显式降级的值或动作。
+   */
+  get warnings(): readonly string[] {
+    return this.warningList
+  }
+
+  clearWarnings(): void {
+    this.warningList = []
+  }
+
+  private recordWarning(code: string): void {
+    if (!this.warningList.includes(code)) this.warningList.push(code)
   }
 
   getSurface(surfaceId: string): A2uiSurface | undefined {
@@ -466,6 +584,7 @@ export class A2uiStore {
     const changed = new Set<string>()
     const deleted = new Set<string>()
     const errors: string[] = []
+    const warnings = new Set<string>()
     if (messages.length > A2UI_LIMITS.messages) {
       errors.push('too_many_a2ui_messages')
     }
@@ -475,7 +594,7 @@ export class A2uiStore {
         continue
       }
       try {
-        const change = this.applyMessage(message)
+        const change = this.applyMessage(message, warnings)
         if (change.surfaceId && change.changed) changed.add(change.surfaceId)
         if (change.surfaceId && change.deleted) deleted.add(change.surfaceId)
         if (change.error) errors.push(change.error)
@@ -483,13 +602,26 @@ export class A2uiStore {
         errors.push(error instanceof Error ? error.message : String(error))
       }
     }
+    for (const warning of warnings) this.recordWarning(warning)
     if (changed.size > 0 || deleted.size > 0) {
-      this.touch([...changed, ...deleted])
+      // Touch only live surfaces; deleted ids must not be re-inserted into the version map.
+      // 仅更新存活 surface；已删除 id 不得被重新写入版本表。
+      this.touch([...changed])
+      for (const surfaceId of deleted) this.surfaceVersions.delete(surfaceId)
     }
-    return { changed: [...changed], deleted: [...deleted], errors, version: this.currentVersion }
+    return {
+      changed: [...changed],
+      deleted: [...deleted],
+      errors,
+      warnings: [...warnings],
+      version: this.currentVersion,
+    }
   }
 
-  private applyMessage(message: UnknownRecord): {
+  private applyMessage(
+    message: UnknownRecord,
+    warnings: Set<string>,
+  ): {
     surfaceId?: string
     changed?: boolean
     deleted?: boolean
@@ -498,15 +630,21 @@ export class A2uiStore {
     // v1.0 / v0.9
     if (isRecord(message.createSurface)) {
       const payload = message.createSurface
-      const surfaceId = asString(payload.surfaceId)
+      const surfaceId = boundedSurfaceId(payload.surfaceId)
       if (!surfaceId) return { error: 'createSurface requires surfaceId. | createSurface 缺少 surfaceId。' }
-      const surface = this.ensureSurface(
-        surfaceId,
-        asString(payload.catalogId) || 'basic',
-        isRecord(payload.theme) ? payload.theme : {},
-      )
       let error: string | undefined
-      if (Array.isArray(payload.components) && addA2uiComponents(surface, payload.components)) {
+      let catalogId = asString(payload.catalogId) || 'basic'
+      if (catalogId.length > A2UI_LIMITS.idLength) {
+        catalogId = 'basic'
+        error = 'a2ui_id_too_long'
+      }
+      let theme: UnknownRecord = isRecord(payload.theme) ? payload.theme : {}
+      if (!withinA2uiLimits(theme)) {
+        theme = {}
+        error = [error, 'a2ui_theme_too_large'].filter(Boolean).join('; ')
+      }
+      const surface = this.ensureSurface(surfaceId, catalogId, theme)
+      if (Array.isArray(payload.components) && addA2uiComponents(surface, payload.components, warnings)) {
         error = 'too_many_a2ui_components'
       }
       if (payload.dataModel !== undefined) {
@@ -519,13 +657,13 @@ export class A2uiStore {
     }
     if (isRecord(message.updateComponents)) {
       const payload = message.updateComponents
-      const surfaceId = asString(payload.surfaceId)
+      const surfaceId = boundedSurfaceId(payload.surfaceId)
       if (!surfaceId) return { error: 'updateComponents requires surfaceId. | updateComponents 缺少 surfaceId。' }
       const surface = this.ensureSurface(surfaceId)
       if (!Array.isArray(payload.components)) {
         return { error: 'updateComponents requires a components array. | updateComponents 缺少 components 数组。' }
       }
-      const rejected = addA2uiComponents(surface, payload.components)
+      const rejected = addA2uiComponents(surface, payload.components, warnings)
       this.inferRoot(surface)
       return {
         surfaceId,
@@ -535,7 +673,7 @@ export class A2uiStore {
     }
     if (isRecord(message.updateDataModel)) {
       const payload = message.updateDataModel
-      const surfaceId = asString(payload.surfaceId)
+      const surfaceId = boundedSurfaceId(payload.surfaceId)
       if (!surfaceId) return { error: 'updateDataModel requires surfaceId. | updateDataModel 缺少 surfaceId。' }
       const surface = this.ensureSurface(surfaceId)
       if ('value' in payload && payload.value !== undefined) {
@@ -547,16 +685,17 @@ export class A2uiStore {
       return { surfaceId, changed: true }
     }
     if (isRecord(message.deleteSurface)) {
-      const surfaceId = asString(message.deleteSurface.surfaceId)
+      const surfaceId = boundedSurfaceId(message.deleteSurface.surfaceId)
       if (!surfaceId) return { error: 'deleteSurface requires surfaceId. | deleteSurface 缺少 surfaceId。' }
       this.surfacesMap.delete(surfaceId)
+      this.surfaceVersions.delete(surfaceId)
       return { surfaceId, deleted: true }
     }
 
     // v0.8 beginRendering / surfaceUpdate / dataModelUpdate
     if (isRecord(message.beginRendering)) {
       const payload = message.beginRendering
-      const surfaceId = asString(payload.surfaceId)
+      const surfaceId = boundedSurfaceId(payload.surfaceId)
       if (!surfaceId) return { error: 'beginRendering requires surfaceId. | beginRendering 缺少 surfaceId。' }
       const surface = this.ensureSurface(surfaceId)
       if (typeof payload.root === 'string') {
@@ -567,11 +706,11 @@ export class A2uiStore {
     }
     if (isRecord(message.surfaceUpdate)) {
       const payload = message.surfaceUpdate
-      const surfaceId = asString(payload.surfaceId)
+      const surfaceId = boundedSurfaceId(payload.surfaceId)
       if (!surfaceId) return { error: 'surfaceUpdate requires surfaceId. | surfaceUpdate 缺少 surfaceId。' }
       const surface = this.ensureSurface(surfaceId)
       let error: string | undefined
-      if (Array.isArray(payload.components) && addA2uiComponents(surface, payload.components)) {
+      if (Array.isArray(payload.components) && addA2uiComponents(surface, payload.components, warnings)) {
         error = 'too_many_a2ui_components'
       }
       this.inferRoot(surface)
@@ -579,7 +718,7 @@ export class A2uiStore {
     }
     if (isRecord(message.dataModelUpdate)) {
       const payload = message.dataModelUpdate
-      const surfaceId = asString(payload.surfaceId)
+      const surfaceId = boundedSurfaceId(payload.surfaceId)
       if (!surfaceId) return { error: 'dataModelUpdate requires surfaceId. | dataModelUpdate 缺少 surfaceId。' }
       const surface = this.ensureSurface(surfaceId)
       const contents = Array.isArray(payload.contents)
@@ -590,8 +729,8 @@ export class A2uiStore {
     }
 
     // Some transports wrap a message in { message: {...} } or { data: {...} }. | 某些传输会包裹消息。
-    if (isRecord(message.message)) return this.applyMessage(message.message)
-    if (isRecord(message.data) && 'version' in message.data) return this.applyMessage(message.data)
+    if (isRecord(message.message)) return this.applyMessage(message.message, warnings)
+    if (isRecord(message.data) && 'version' in message.data) return this.applyMessage(message.data, warnings)
     return { error: 'Unsupported A2UI message. | 不支持的 A2UI 消息。' }
   }
 
@@ -715,12 +854,14 @@ export class A2uiStore {
     rawAction: unknown,
     scope = '',
   ): A2uiActionMessage | A2uiFunctionCallMessage | null {
+    const { action, warning } = resolveAction(rawAction)
+    if (warning) this.recordWarning(warning)
     const surface = this.surfacesMap.get(surfaceId)
-    const action = normalizeAction(rawAction)
-    if (!surface || !action || !action.name) return null
+    if (!surface || !action) return null
+    const warn: A2uiWarningSink = (code) => this.recordWarning(code)
     const context: UnknownRecord = {}
     for (const [key, value] of Object.entries(action.context)) {
-      context[key] = resolveA2uiValue(value, surface.data, scope)
+      context[key] = resolveA2uiValue(value, surface.data, scope, 0, warn)
     }
     const base = {
       version: '1.0' as const,
@@ -734,7 +875,14 @@ export class A2uiStore {
       },
     }
     if (action.functionCall) {
-      return { ...base, functionCall: action.functionCall }
+      // Arguments are DynamicValues; resolve them against the current model without
+      // executing any function. The host receives the resolved args and decides what runs.
+      // 参数是动态值；按当前数据模型解析，但不执行任何函数。宿主收到解析后的参数后自行决定。
+      const functionCall: UnknownRecord = { ...action.functionCall }
+      if ('args' in functionCall) {
+        functionCall.args = resolveA2uiValue(functionCall.args, surface.data, scope, 0, warn)
+      }
+      return { ...base, functionCall }
     }
     return base
   }
@@ -742,6 +890,7 @@ export class A2uiStore {
   clear(): void {
     this.surfacesMap.clear()
     this.surfaceVersions.clear()
+    this.warningList = []
     this.touch()
   }
 }

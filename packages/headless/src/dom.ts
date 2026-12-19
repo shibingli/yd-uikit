@@ -46,6 +46,40 @@ export interface FocusTrapOptions {
   onEscape?: () => void
 }
 
+const focusTrapStack: HTMLElement[] = []
+
+/**
+ * Lightweight Escape ownership layer shared by traps and floating panels.
+ * 焦点陷阱与浮动面板共享的轻量 Escape 归属层。
+ */
+const escapeLayerStack: symbol[] = []
+
+export interface OverlayEscapeGuard {
+  /** True while no overlay opened after this layer is still active. | 仅当此后没有更新的浮层时返回 true。 */
+  isTopmost: () => boolean
+  release: () => void
+}
+
+/**
+ * Registers one overlay layer so only the newest surface reacts to Escape.
+ * 注册一个浮层，确保只有最新的界面响应 Escape。
+ */
+export function createOverlayEscapeGuard(): OverlayEscapeGuard {
+  const token = Symbol('yd-overlay-escape-layer')
+  escapeLayerStack.push(token)
+  let released = false
+  const release = (): void => {
+    if (released) return
+    released = true
+    const index = escapeLayerStack.lastIndexOf(token)
+    if (index >= 0) escapeLayerStack.splice(index, 1)
+  }
+  return {
+    isTopmost: () => !released && escapeLayerStack.at(-1) === token,
+    release,
+  }
+}
+
 /**
  * Traps Tab focus inside a container and restores the previous target on release.
  * 将 Tab 焦点限制在容器内，并在释放时恢复之前的焦点目标。
@@ -53,16 +87,25 @@ export interface FocusTrapOptions {
 export function createFocusTrap(container: HTMLElement, options: FocusTrapOptions = {}): () => void {
   const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
   const initial = options.initialFocus ?? getFocusableElements(container)[0] ?? container
+  const escapeGuard = createOverlayEscapeGuard()
   const onKeydown = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape' && options.onEscape) {
+    if (event.key === 'Escape') {
+      // Escape belongs to the newest overlay, including floating panels above this trap.
+      // Escape 归属最新浮层，包括位于该陷阱之上的浮动面板。
+      if (!escapeGuard.isTopmost()) return
       event.preventDefault()
-      options.onEscape()
+      event.stopImmediatePropagation()
+      options.onEscape?.()
       return
     }
     if (event.key !== 'Tab') return
+    // Only the topmost focus trap may manage Tab; lower traps must stay inert.
+    // 仅最上层焦点陷阱处理 Tab；下层陷阱保持惰性。
+    if (focusTrapStack.at(-1) !== container) return
     const focusable = getFocusableElements(container)
     if (focusable.length === 0) {
       event.preventDefault()
+      event.stopImmediatePropagation()
       container.focus()
       return
     }
@@ -71,12 +114,15 @@ export function createFocusTrap(container: HTMLElement, options: FocusTrapOption
     const active = document.activeElement
     if (event.shiftKey && (active === first || !container.contains(active))) {
       event.preventDefault()
+      event.stopImmediatePropagation()
       last.focus()
     } else if (!event.shiftKey && (active === last || !container.contains(active))) {
       event.preventDefault()
+      event.stopImmediatePropagation()
       first.focus()
     }
   }
+  focusTrapStack.push(container)
   document.addEventListener('keydown', onKeydown, true)
   const focusFrame = requestAnimationFrame(() => {
     if (document.contains(initial)) initial.focus({ preventScroll: true })
@@ -84,6 +130,9 @@ export function createFocusTrap(container: HTMLElement, options: FocusTrapOption
   return () => {
     cancelAnimationFrame(focusFrame)
     document.removeEventListener('keydown', onKeydown, true)
+    const index = focusTrapStack.lastIndexOf(container)
+    if (index >= 0) focusTrapStack.splice(index, 1)
+    escapeGuard.release()
     if (options.returnFocus !== false && previous && document.contains(previous)) {
       previous.focus({ preventScroll: true })
     }

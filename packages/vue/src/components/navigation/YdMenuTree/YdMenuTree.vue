@@ -14,6 +14,7 @@ import YdCheckbox from '../../primitives/YdCheckbox/YdCheckbox.vue'
 import YdIcon from '../../primitives/YdIcon/YdIcon.vue'
 import YdInput from '../../primitives/YdInput/YdInput.vue'
 import YdSpinner from '../../primitives/YdSpinner/YdSpinner.vue'
+import { createTreeCheckIndex, type TreeCheckState } from './checkIndex'
 
 const props = withDefaults(
   defineProps<{
@@ -62,19 +63,22 @@ interface FlatNode {
 
 const nodeMap = computed(() => {
   const map = new Map<string, { node: YdTreeNode; parent: YdTreeNode | null }>()
-  const walk = (nodes: YdTreeNode[], parent: YdTreeNode | null): void => {
-    for (const node of nodes) {
-      map.set(node.key, { node, parent })
-      if (node.children) walk(node.children, node)
-    }
+  // Iterative walk keeps reactive tracking without recursion hazards.
+  // 迭代遍历保留响应式追踪且避免递归风险。
+  const stack: Array<{ node: YdTreeNode; parent: YdTreeNode | null }> = []
+  for (let index = props.nodes.length - 1; index >= 0; index -= 1) {
+    const node = props.nodes[index]
+    if (node) stack.push({ node, parent: null })
   }
-  walk(props.nodes, null)
-  return map
-})
-const parentMap = computed(() => {
-  const map = new Map<string, YdTreeNode>()
-  for (const [key, entry] of nodeMap.value) {
-    if (entry.parent) map.set(key, entry.parent)
+  while (stack.length > 0) {
+    const frame = stack.pop()
+    if (!frame) break
+    map.set(frame.node.key, { node: frame.node, parent: frame.parent })
+    const children = frame.node.children ?? []
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      const child = children[index]
+      if (child) stack.push({ node: child, parent: frame.node })
+    }
   }
   return map
 })
@@ -245,42 +249,66 @@ function findRowElement(key: string): HTMLElement | null {
   return null
 }
 
-const checkedSet = computed(() => new Set(checkedKeys.value))
-const descendantMap = computed(() => {
-  const map = new Map<string, string[]>()
-  const collect = (node: YdTreeNode): string[] => {
-    const keys: string[] = []
-    for (const child of node.children ?? []) {
-      keys.push(child.key)
-      for (const key of collect(child)) keys.push(key)
-    }
-    map.set(node.key, keys)
-    return keys
-  }
-  for (const node of props.nodes) collect(node)
-  return map
-})
+/*
+ * Cascade checks are maintained by an incremental index: a toggle touches only
+ * the subtree plus the ancestor chain, while state queries stay O(1).
+ * 级联勾选由增量索引维护：切换只触达子树与祖先链，状态查询保持 O(1)。
+ */
+let checkIndex = createTreeCheckIndex(props.nodes)
+checkIndex.rebuild(checkedKeys.value)
+const checkRevision = ref(0)
+let internalKeys: Set<string> | null = null
 
-function computeCheckState(node: YdTreeNode): 'checked' | 'indeterminate' | 'unchecked' {
-  if (checkedSet.value.has(node.key)) return 'checked'
-  const keys = descendantMap.value.get(node.key) ?? []
-  if (keys.length === 0) return 'unchecked'
-  let count = 0
-  for (const key of keys) if (checkedSet.value.has(key)) count += 1
-  if (count === 0) return 'unchecked'
-  return count === keys.length ? 'checked' : 'indeterminate'
+function sameKeySet(keys: readonly string[]): boolean {
+  if (!internalKeys || keys.length !== internalKeys.size) return false
+  for (const key of keys) {
+    if (!internalKeys.has(key)) return false
+  }
+  return true
 }
 
-// Cache one state per visible row so the template does not walk the subtree per binding.
-// 每个可见行缓存一次状态，避免模板多个绑定时重复遍历子树。
+watch(
+  nodeMap,
+  () => {
+    // Deep mutations recreate the map, so replace the index and its counters.
+    // 深层变更会重建映射，因此同时替换索引与计数。
+    checkIndex = createTreeCheckIndex(props.nodes)
+    checkIndex.rebuild(checkedKeys.value)
+    internalKeys = null
+    checkRevision.value += 1
+  },
+  { deep: false },
+)
+
+watch(
+  checkedKeys,
+  (keys) => {
+    // Echoes of our own toggle already live in the index; skip the O(n) rebuild.
+    // 自身切换回写的值已在索引中，跳过 O(n) 重建。
+    if (sameKeySet(keys)) {
+      internalKeys = null
+      return
+    }
+    internalKeys = null
+    checkIndex.rebuild(keys)
+    checkRevision.value += 1
+  },
+  { deep: false },
+)
+
 const checkStates = computed(() => {
-  const map = new Map<string, 'checked' | 'indeterminate' | 'unchecked'>()
-  for (const row of rows.value) map.set(row.node.key, computeCheckState(row.node))
+  // The revision invalidates the cache when keys or topology change; only the
+  // mounted window needs states, so large expanded trees stay O(visible).
+  // 键或树结构变化时通过版本号使缓存失效；仅挂载窗口需要状态，
+  // 因此大型展开树保持 O(可见行)。
+  void checkRevision.value
+  const map = new Map<string, TreeCheckState>()
+  for (const row of renderedRows.value) map.set(row.node.key, checkIndex.state(row.node.key))
   return map
 })
 
-function checkState(node: YdTreeNode): 'checked' | 'indeterminate' | 'unchecked' {
-  return checkStates.value.get(node.key) ?? computeCheckState(node)
+function checkState(node: YdTreeNode): TreeCheckState {
+  return checkStates.value.get(node.key) ?? checkIndex.state(node.key)
 }
 
 watch(
@@ -342,21 +370,11 @@ function toggleExpand(node: YdTreeNode): void {
 
 function toggleCheck(node: YdTreeNode, checked: boolean): void {
   if (!props.checkable || isDisabled(node)) return
-  const set = new Set(checkedKeys.value)
-  const keys = [node.key, ...(descendantMap.value.get(node.key) ?? [])]
-  for (const key of keys) {
-    if (checked) set.add(key)
-    else set.delete(key)
-  }
-  let parent = parentMap.value.get(node.key)
-  while (parent) {
-    const childKeys = descendantMap.value.get(parent.key) ?? []
-    if (childKeys.length > 0 && childKeys.every((key) => set.has(key))) set.add(parent.key)
-    else set.delete(parent.key)
-    parent = parentMap.value.get(parent.key)
-  }
-  checkedKeys.value = [...set]
-  emit('check', checkedKeys.value)
+  const next = checkIndex.toggle(node.key, checked)
+  internalKeys = new Set(next)
+  checkRevision.value += 1
+  checkedKeys.value = next
+  emit('check', next)
 }
 
 function expandAll(): void {

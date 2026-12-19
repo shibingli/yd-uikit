@@ -7,3 +7,4 @@
 @import '../../tokens/src/base.css';
 @import '../../tokens/src/components.css';
 @source './**/*.{ts,tsx}';
+@import './workflowDesigner.css';

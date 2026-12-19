@@ -5,8 +5,10 @@
 import {
   autoUpdate,
   computePosition,
+  createOverlayEscapeGuard,
   elementRect,
   viewportSize,
+  type OverlayEscapeGuard,
   type PositionResult,
   type YdPlacement,
 } from '@yd-uikit/headless'
@@ -20,6 +22,8 @@ export interface UseFloatingOptions {
   closeOnOutside?: boolean
   closeOnEscape?: boolean
   onOutside?: () => void
+  /** Custom Escape handling; defaults to hiding the panel and focusing the anchor. */
+  onEscape?: () => void
 }
 
 export interface UseFloatingReturn {
@@ -40,6 +44,9 @@ export function useFloating(options: UseFloatingOptions = {}): UseFloatingReturn
   const position = ref<PositionResult | null>(null)
   let stopAutoUpdate: (() => void) | null = null
   let globalListenersBound = false
+  // Each open panel owns one Escape layer so stacked overlays close one at a time.
+  // 每个打开的面板持有一个 Escape 层，确保叠放浮层逐层关闭。
+  let escapeGuard: OverlayEscapeGuard | null = null
 
   function update(): void {
     const anchor = anchorRef.value
@@ -75,6 +82,8 @@ export function useFloating(options: UseFloatingOptions = {}): UseFloatingReturn
 
   function show(): void {
     if (open.value) return
+    escapeGuard?.release()
+    escapeGuard = createOverlayEscapeGuard()
     open.value = true
     bindGlobalListeners()
     void nextTick(() => {
@@ -84,8 +93,14 @@ export function useFloating(options: UseFloatingOptions = {}): UseFloatingReturn
   }
 
   function hide(): void {
-    if (!open.value) return
+    if (!open.value) {
+      escapeGuard?.release()
+      escapeGuard = null
+      return
+    }
     open.value = false
+    escapeGuard?.release()
+    escapeGuard = null
     unbindListeners()
     unbindGlobalListeners()
   }
@@ -104,11 +119,14 @@ export function useFloating(options: UseFloatingOptions = {}): UseFloatingReturn
   }
 
   function onKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && options.closeOnEscape !== false && open.value) {
-      event.stopPropagation()
-      hide()
-      anchorRef.value?.focus()
-    }
+    if (event.key !== 'Escape' || options.closeOnEscape === false || !open.value) return
+    // A dialog or newer panel above this surface owns Escape instead.
+    // 位于其上的对话框或更新的面板优先处理 Escape。
+    if (escapeGuard && !escapeGuard.isTopmost()) return
+    event.stopPropagation()
+    if (options.onEscape) options.onEscape()
+    else anchorRef.value?.focus()
+    hide()
   }
 
   function bindGlobalListeners(): void {
@@ -133,6 +151,8 @@ export function useFloating(options: UseFloatingOptions = {}): UseFloatingReturn
   })
 
   onBeforeUnmount(() => {
+    escapeGuard?.release()
+    escapeGuard = null
     unbindListeners()
     unbindGlobalListeners()
   })

@@ -315,6 +315,10 @@ export const YD_MESSAGE_KEYS = [
   'markdown.words',
   'markdown.characters',
   'markdown.placeholder',
+  'markdown.insert_text',
+  'markdown.insert_code',
+  'markdown.insert_link',
+  'markdown.insert_image',
   'markdown.empty_preview',
   'markdown.unsafe_content',
   'markdown.image_url',
@@ -505,6 +509,8 @@ export const YD_MESSAGE_KEYS = [
   'flow.issue_no_incoming',
   'flow.issue_unreachable',
   'flow.issue_cycle',
+  'flow.node_timeout',
+  'flow.loop_condition_invalid',
 
   // AI conversation | AI 会话
   'chat.label',
@@ -590,4 +596,6 @@ export const YD_MESSAGE_KEYS = [
   'a2ui.audio',
   'a2ui.video',
   'a2ui.recursion_blocked',
+  'a2ui.unresolved_call',
+  'chat.attachment_too_large',
 ] as const

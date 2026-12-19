@@ -23,6 +23,7 @@ const props = withDefaults(
     required?: boolean
     clearable?: boolean
     ariaLabel?: string
+    ariaLabelledby?: string
     ariaDescribedby?: string
   }>(),
   {
@@ -38,6 +39,7 @@ const props = withDefaults(
     required: false,
     clearable: true,
     ariaLabel: undefined,
+    ariaLabelledby: undefined,
     ariaDescribedby: undefined,
   },
 )
@@ -48,6 +50,7 @@ const { t, locale } = useYdI18n()
 const config = useYdConfig()
 const autoId = useId()
 const inputId = computed(() => props.id ?? `yd-date-${autoId}`)
+const valueId = computed(() => `${inputId.value}-value`)
 const floating = useFloating({ placement: 'bottom-start' })
 const { anchorRef, floatingRef } = floating
 const triggerRef = anchorRef
@@ -81,6 +84,21 @@ const minDate = computed(() => parseDate(props.min))
 const maxDate = computed(() => parseDate(props.max))
 const display = computed(() => model.value || '')
 const resolvedPlaceholder = computed(() => props.placeholder ?? t('date.placeholder'))
+const visibleText = computed(() => display.value || resolvedPlaceholder.value)
+// The trigger is a role=button, so its accessible name must contain the visible text.
+// 触发器为 role=button，可访问名称必须包含可见文本。
+const triggerLabelledby = computed(() =>
+  props.ariaLabelledby ? `${props.ariaLabelledby} ${valueId.value}` : undefined,
+)
+const triggerLabel = computed(() => {
+  if (props.ariaLabelledby) return undefined
+  const base = props.ariaLabel || t('date.label')
+  const text = visibleText.value
+  return text && !base.toLowerCase().includes(text.toLowerCase()) ? `${base} ${text}` : base
+})
+const showClear = computed(
+  () => props.clearable && Boolean(display.value) && !props.disabled && !props.readonly,
+)
 
 const viewYear = ref(today.getFullYear())
 const viewMonth = ref(today.getMonth())
@@ -235,7 +253,10 @@ function selectToday(): void {
 function clear(): void {
   model.value = ''
   emit('change', '')
-  closePanel(true)
+  closePanel()
+  // The clear affordance sits outside the trigger, so restore focus after it disappears.
+  // 清除按钮位于触发器之外，移除后需要把焦点交还给触发器。
+  triggerRef.value?.focus()
 }
 
 function isDateDisabled(date: Date): boolean {
@@ -375,6 +396,16 @@ function onTriggerKeydown(event: KeyboardEvent): void {
     openPanel()
   } else if (event.key === 'Escape') {
     closePanel(true)
+  } else if (
+    props.clearable &&
+    display.value &&
+    (event.key === 'Delete' ||
+      (event.key === 'Backspace' && (event.ctrlKey || event.metaKey)))
+  ) {
+    // Keyboard parity for the pointer-only clear action.
+    // 为仅支持指针的清除操作补齐键盘路径。
+    event.preventDefault()
+    clear()
   }
 }
 
@@ -387,37 +418,46 @@ defineExpose({ focus: () => triggerRef.value?.focus(), open: openPanel, close: c
 
 <template>
   <div class="relative min-w-0">
-    <div
-      :id="inputId"
-      ref="triggerRef"
-      class="yd-input-shell yd-select-trigger"
-      :data-size="size === 'md' ? undefined : size"
-      :data-invalid="invalid ? 'true' : undefined"
-      :data-disabled="disabled ? 'true' : undefined"
-      :data-readonly="readonly ? 'true' : undefined"
-      :data-open="isOpen ? 'true' : undefined"
-      role="button"
-      aria-haspopup="dialog"
-      :aria-expanded="isOpen ? 'true' : 'false'"
-      :aria-label="ariaLabel || t('date.label')"
-      :aria-describedby="ariaDescribedby"
-      :aria-invalid="invalid ? 'true' : undefined"
-      :aria-required="required ? 'true' : undefined"
-      :tabindex="disabled ? -1 : 0"
-      @click="toggle"
-      @keydown="onTriggerKeydown"
-    >
-      <YdIcon name="calendar" :size="15" decorative class="text-subtle" />
-      <span class="min-w-0 flex-1 truncate text-sm" :class="display ? 'text-foreground' : 'text-subtle'">
-        {{ display || resolvedPlaceholder }}
-      </span>
+    <div class="relative">
+      <div
+        :id="inputId"
+        ref="triggerRef"
+        class="yd-input-shell yd-select-trigger"
+        :class="showClear ? 'pr-9' : undefined"
+        :data-size="size === 'md' ? undefined : size"
+        :data-invalid="invalid ? 'true' : undefined"
+        :data-disabled="disabled ? 'true' : undefined"
+        :data-readonly="readonly ? 'true' : undefined"
+        :data-open="isOpen ? 'true' : undefined"
+        role="button"
+        aria-haspopup="dialog"
+        :aria-expanded="isOpen ? 'true' : 'false'"
+        :aria-label="triggerLabel"
+        :aria-labelledby="triggerLabelledby"
+        :aria-describedby="ariaDescribedby"
+        :aria-invalid="invalid ? 'true' : undefined"
+        :aria-required="required ? 'true' : undefined"
+        :aria-keyshortcuts="clearable && display ? 'Delete Control+Backspace' : undefined"
+        :tabindex="disabled ? -1 : 0"
+        @click="toggle"
+        @keydown="onTriggerKeydown"
+      >
+        <YdIcon name="calendar" :size="15" decorative class="text-subtle" />
+        <span
+          :id="valueId"
+          class="min-w-0 flex-1 truncate text-sm"
+          :class="display ? 'text-foreground' : 'text-subtle'"
+        >
+          {{ display || resolvedPlaceholder }}
+        </span>
+      </div>
       <button
-        v-if="clearable && display && !disabled && !readonly"
+        v-if="showClear"
         type="button"
-        class="yd-affix rounded-sm p-0.5"
+        class="yd-affix absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5"
         :aria-label="t('date.clear')"
         tabindex="-1"
-        @click.stop="clear"
+        @click="clear"
       >
         <YdIcon name="circle-x" :size="14" decorative />
       </button>

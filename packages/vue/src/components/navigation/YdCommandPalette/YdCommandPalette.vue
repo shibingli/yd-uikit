@@ -93,7 +93,7 @@ function move(direction: 1 | -1): void {
   void nextTick(() => {
     panelRef.value
       ?.querySelector<HTMLElement>(`[data-command-index="${activeIndex.value}"]`)
-      ?.scrollIntoView({ block: 'nearest' })
+      ?.scrollIntoView?.({ block: 'nearest' })
   })
 }
 
@@ -155,8 +155,18 @@ function optionId(index: number): string {
           @keydown="onKeydown"
         />
         <div :id="listboxId" class="yd-command-list" role="listbox" :aria-label="t('command.navigate')">
-          <template v-for="group in groups" :key="group.group || 'default'">
-            <p v-if="group.group" class="yd-menu-label">{{ group.group }}</p>
+          <div
+            v-for="(group, groupIndex) in groups"
+            :key="group.group || 'default'"
+            class="yd-command-group"
+            role="group"
+            :aria-labelledby="
+              group.group ? `${listboxId}-group-${groupIndex}` : undefined
+            "
+          >
+            <p v-if="group.group" :id="`${listboxId}-group-${groupIndex}`" class="yd-menu-label">
+              {{ group.group }}
+            </p>
             <button
               v-for="entry in group.items"
               :id="optionId(entry.index)"
@@ -164,6 +174,7 @@ function optionId(index: number): string {
               type="button"
               class="yd-menu-item"
               role="option"
+              tabindex="-1"
               :data-command-index="entry.index"
               :data-active="activeIndex === entry.index ? 'true' : undefined"
               :aria-selected="activeIndex === entry.index ? 'true' : 'false'"
@@ -181,12 +192,16 @@ function optionId(index: number): string {
               </span>
               <YdIcon name="arrow-right" :size="13" decorative class="text-subtle" />
             </button>
-          </template>
-          <p v-if="filtered.length === 0" class="px-3 py-8 text-center text-sm text-subtle">
-            {{ emptyText || t('command.empty') }}
-          </p>
+          </div>
         </div>
-        <footer class="border-t border-border px-3 py-2 text-[11px] text-subtle">
+        <p
+          v-if="filtered.length === 0"
+          class="px-3 py-8 text-center text-sm text-subtle"
+          role="status"
+        >
+          {{ emptyText || t('command.empty') }}
+        </p>
+        <footer class="border-t border-border px-3 py-2 text-xs text-subtle">
           {{ t('command.hint') }}
         </footer>
       </section>

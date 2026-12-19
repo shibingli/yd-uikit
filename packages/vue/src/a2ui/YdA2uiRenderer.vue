@@ -62,7 +62,11 @@ const surfaces = computed(() => {
   void version.value
   return store.surfaces
 })
-const resolvedError = computed(() => props.error || internalErrors.value.join('; '))
+// Protocol errors stay raw in the emitted event and logs; the surface shows one localized message.
+// 协议错误仍以原文通过事件与日志暴露；界面只显示一条本地化提示。
+const resolvedError = computed(
+  () => props.error || (internalErrors.value.length > 0 ? t('a2ui.invalid_message') : ''),
+)
 
 function messageList(input: unknown): unknown[] {
   if (input === undefined || input === null) return []

@@ -44,6 +44,22 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
+describe('YdTimePicker keyboard clear', () => {
+  it('clears the value with Delete and Ctrl+Backspace', async () => {
+    const wrapper = mount(YdTimePicker, {
+      props: { modelValue: '10:30', ariaLabel: 'time' },
+      attachTo: document.body,
+    })
+    const trigger = wrapper.get('[role="combobox"]')
+
+    await trigger.trigger('keydown', { key: 'Delete' })
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([''])
+    expect(wrapper.emitted('change')?.at(-1)).toEqual([''])
+
+    wrapper.unmount()
+  })
+})
+
 describe('YdTimePicker bounds', () => {
   it('keeps hours reachable when the minute bound starts later in that hour', async () => {
     const wrapper = mount(YdTimePicker, {

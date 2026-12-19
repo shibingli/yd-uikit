@@ -26,4 +26,20 @@ describe('YdWizard navigation visibility', () => {
     expect(wrapper.find('nav').exists()).toBe(false)
     expect(wrapper.text()).toContain('Basic')
   })
+
+  it('names the progress bar and exposes its current range', async () => {
+    const wrapper = mount(YdWizard, {
+      props: { steps, modelValue: 0 },
+    })
+
+    const bar = wrapper.get('[role="progressbar"]')
+    expect(bar.attributes('aria-label')).toBe('完成 0%')
+    expect(bar.attributes('aria-valuenow')).toBe('0')
+    expect(bar.attributes('aria-valuemin')).toBe('0')
+    expect(bar.attributes('aria-valuemax')).toBe('100')
+
+    await wrapper.setProps({ modelValue: 1 })
+    expect(wrapper.get('[role="progressbar"]').attributes('aria-label')).toBe('完成 100%')
+    expect(wrapper.get('[role="progressbar"]').attributes('aria-valuenow')).toBe('100')
+  })
 })

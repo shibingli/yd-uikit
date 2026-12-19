@@ -42,6 +42,36 @@ describe('virtualizer', () => {
     expect(virtualizer.getSizeForIndex(0)).toBe(10)
   })
 
+  it('keeps keyed measurements aligned across a prepend', () => {
+    const keys = ['row-0', 'row-1', 'row-2']
+    const keyAt = (index: number): string => keys[index] ?? `row-${index}`
+    const virtualizer = createVirtualizer({
+      count: 3,
+      estimateSize: () => 20,
+      overscan: 0,
+      getKey: keyAt,
+    })
+    virtualizer.measureItem(0, 50)
+    expect(virtualizer.getSizeForIndex(0)).toBe(50)
+
+    // Simulate a prepend: the same measured row moves from index 0 to index 1.
+    // 模拟前插：同一已测量行从索引 0 移到索引 1。
+    keys.unshift('row-new')
+    virtualizer.setOptions({ count: 4, getKey: keyAt })
+    expect(virtualizer.getSizeForIndex(0)).toBe(20)
+    expect(virtualizer.getSizeForIndex(1)).toBe(50)
+    expect(virtualizer.getTotalSize()).toBe(110)
+  })
+
+  it('resets measured sizes explicitly', () => {
+    const virtualizer = createVirtualizer({ count: 3, estimateSize: () => 20, overscan: 0 })
+    virtualizer.measureItem(0, 50)
+    expect(virtualizer.getTotalSize()).toBe(90)
+    virtualizer.resetMeasurements()
+    expect(virtualizer.getSizeForIndex(0)).toBe(20)
+    expect(virtualizer.getTotalSize()).toBe(60)
+  })
+
   it('recomputes offsets when paddingStart changes', () => {
     const virtualizer = createVirtualizer({ count: 3, estimateSize: () => 20, overscan: 0 })
     expect(virtualizer.getOffsetForIndex(1)).toBe(20)

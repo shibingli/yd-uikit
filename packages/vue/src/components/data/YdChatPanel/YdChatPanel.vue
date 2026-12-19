@@ -39,9 +39,11 @@ const props = withDefaults(
     showFeedback?: boolean
     allowAttachments?: boolean
     allowRegenerate?: boolean
+    /** Show the inline editor for user messages. | 是否显示用户消息的内联编辑器。 */
     allowEdit?: boolean
     allowClear?: boolean
     submitOnEnter?: boolean
+    /** Maximum attachment size in bytes. | 附件大小上限（字节）。 */
     maxAttachmentSize?: number
     accept?: string
     height?: string
@@ -82,14 +84,18 @@ const messages = defineModel<YdChatMessage[]>({ default: () => [] })
 const thinking = defineModel<boolean>('thinking', { default: false })
 const emit = defineEmits<{
   send: [payload: { text: string; attachments: YdChatAttachment[]; thinking: boolean }]
+  /** Mirrors React `onThinkingChange`. | 与 React 的 `onThinkingChange` 对齐。 */
   'thinking-change': [enabled: boolean]
   stop: []
   regenerate: [message: YdChatMessage]
+  /** Mirrors React `onRetry`. | 与 React 的 `onRetry` 对齐。 */
   retry: [message: YdChatMessage]
   feedback: [message: YdChatMessage, value: 'up' | 'down' | null]
   copy: [message: YdChatMessage]
+  /** Mirrors React `onEdit(message, content)`. | 与 React 的 `onEdit(message, content)` 对齐。 */
   edit: [message: YdChatMessage, content: string]
   clear: []
+  /** Mirrors React `onAttachmentError`. | 与 React 的 `onAttachmentError` 对齐。 */
   'attachment-error': [message: string]
 }>()
 
@@ -98,6 +104,7 @@ const draft = ref('')
 const draftAttachments = ref<YdChatAttachment[]>([])
 const editingId = ref<string | null>(null)
 const editDraft = ref('')
+const emptyPrompt = ref(false)
 const copiedId = ref<string | null>(null)
 const following = ref(true)
 const scrollRef = ref<HTMLElement | null>(null)
@@ -115,6 +122,17 @@ let streamDisposers: Array<() => void> = []
 let messageSequence = 0
 let streamFrame: number | null = null
 const streamBuffers = new Map<string, { content: string; reasoning: string }>()
+
+/** Conversations at or above this size render message rows off-screen. | 达到该消息数后，消息行改为离屏渲染。 */
+const CHAT_LONG_LIST_THRESHOLD = 50
+
+function formatFileSize(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MB`
+  }
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
+  return `${bytes} B`
+}
 
 function scheduleStreamFlush(): void {
   if (streamFrame !== null) return
@@ -205,8 +223,9 @@ function ensureStreamController(): ChatStreamController | null {
   return controller
 }
 
-// Endpoint, transport or header changes must not reuse a stale controller.
-// 端点、传输或请求头变化时不得复用旧控制器。
+// Endpoint, transport, parser or header changes must not reuse a stale controller.
+// `parse` is compared by reference, so callers should pass a stable callback.
+// 端点、传输、解析器或请求头变化时不得复用旧控制器；`parse` 按引用比较，调用方应传入稳定回调。
 watch(
   () => [
     props.stream?.url,
@@ -214,6 +233,9 @@ watch(
     props.stream?.withCredentials,
     JSON.stringify(props.stream?.headers ?? {}),
     JSON.stringify(props.stream?.protocols ?? ''),
+    props.stream?.parse,
+    props.stream?.connectTimeoutMs,
+    props.stream?.idleTimeoutMs,
   ],
   () => {
     if (!streamController) return
@@ -270,10 +292,21 @@ function timeLabel(message: YdChatMessage): string {
   return formatTime(message.createdAt)
 }
 
+function pinToBottom(element: HTMLElement): void {
+  element.scrollTop = element.scrollHeight
+  // Long lists use content-visibility; re-pin once off-screen rows expand.
+  // 长列表启用 content-visibility，待离屏消息行展开后再贴底一次。
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      if (scrollRef.value === element) element.scrollTop = element.scrollHeight
+    })
+  }
+}
+
 function scrollToBottom(): void {
   const element = scrollRef.value
   if (!element) return
-  element.scrollTop = element.scrollHeight
+  pinToBottom(element)
   following.value = true
 }
 
@@ -299,9 +332,14 @@ watch(
 
 watch(
   () => messages.value.length,
-  () => {
-    following.value = true
-    void nextTick(scrollToBottom)
+  (length) => {
+    // External appends must not steal the user's reading position.
+    // 外部追加消息不得打断用户当前阅读位置。
+    if (length === 0) {
+      following.value = true
+      return
+    }
+    if (following.value) void nextTick(scrollToBottom)
   },
 )
 
@@ -312,9 +350,13 @@ function resizeInput(): void {
   element.style.height = `${Math.min(element.scrollHeight, 160)}px`
 }
 
-watch(draft, () => void nextTick(resizeInput))
+watch(draft, () => {
+  emptyPrompt.value = false
+  void nextTick(resizeInput)
+})
 
 function dispatchSend(text: string, attachments: YdChatAttachment[]): void {
+  emptyPrompt.value = false
   emit('send', { text, attachments, thinking: thinking.value })
   if (!props.stream?.url) return
   const userId = nextMessageId('user')
@@ -355,9 +397,17 @@ function dispatchSend(text: string, attachments: YdChatAttachment[]): void {
 }
 
 function submit(): void {
-  if (!canSend.value) return
+  if (props.disabled || streamingState.value) return
   const text = draft.value.trim()
+  if (!text && draftAttachments.value.length === 0) {
+    // Keep empty submissions explicit instead of silently doing nothing.
+    // 空消息提交给出明确提示，而不是静默忽略。
+    emptyPrompt.value = true
+    void nextTick(() => inputRef.value?.focus())
+    return
+  }
   const attachments = [...draftAttachments.value]
+  emptyPrompt.value = false
   dispatchSend(text, attachments)
   draft.value = ''
   draftAttachments.value = []
@@ -420,9 +470,18 @@ function onFiles(event: Event): void {
   const files = Array.from(input.files ?? [])
   for (const file of files) {
     if (file.size > props.maxAttachmentSize) {
-      emit('attachment-error', t('chat.upload_hint'))
+      // Report the concrete limit instead of the type-support hint.
+      // 明确报告超出的大小上限，而不是复用文件类型提示。
+      emit(
+        'attachment-error',
+        t('chat.attachment_too_large', {
+          name: file.name,
+          max: formatFileSize(props.maxAttachmentSize),
+        }),
+      )
       continue
     }
+    emptyPrompt.value = false
     const url = URL.createObjectURL(file)
     objectUrls.add(url)
     draftAttachments.value.push({
@@ -498,6 +557,14 @@ function clearChat(): void {
 
 onBeforeUnmount(() => {
   if (copyTimer) clearTimeout(copyTimer)
+  // Persist the last buffered tokens and close the active assistant message before teardown.
+  // 卸载前提交最后一批缓冲 token，并结束活动助手消息。
+  flushStreamBuffers()
+  if (activeAssistantId.value) {
+    patchMessage(activeAssistantId.value, { status: 'complete' })
+    activeAssistantId.value = null
+  }
+  managedStreaming.value = false
   if (streamFrame !== null) {
     if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(streamFrame)
     else clearTimeout(streamFrame)
@@ -542,6 +609,7 @@ defineExpose({ scrollToBottom, focus: () => inputRef.value?.focus(), submit })
     <div
       ref="scrollRef"
       class="yd-chat-messages"
+      :data-long-list="messages.length >= CHAT_LONG_LIST_THRESHOLD ? 'true' : undefined"
       role="log"
       aria-live="polite"
       aria-relevant="additions text"
@@ -621,6 +689,7 @@ defineExpose({ scrollToBottom, focus: () => inputRef.value?.focus(), submit })
                 class="yd-textarea min-h-24 text-sm"
                 :aria-label="t('chat.edit')"
                 @keydown.ctrl.enter.prevent="saveEdit(message)"
+                @keydown.esc.prevent="cancelEdit"
               />
               <div class="flex justify-end gap-1.5">
                 <YdButton size="xs" variant="ghost" tone="neutral" @click="cancelEdit">
@@ -846,6 +915,9 @@ defineExpose({ scrollToBottom, focus: () => inputRef.value?.focus(), submit })
           {{ t('chat.send') }}
         </YdButton>
       </div>
+      <p v-if="emptyPrompt" class="text-[11px] text-danger" role="alert">
+        {{ t('chat.empty_prompt') }}
+      </p>
       <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-[11px] text-subtle">
         <span class="min-w-0 break-words">{{ t('chat.input_hint') }} · {{ sendHint }}</span>
         <slot name="composer-actions" />

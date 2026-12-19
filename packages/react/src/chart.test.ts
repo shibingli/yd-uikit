@@ -71,7 +71,7 @@ describe('YdChart', () => {
         expect(slices).toHaveLength(4)
         expect(slices[0]?.getAttribute('fill')).toBe('var(--color-chart-1)')
         expect(slices[1]?.getAttribute('fill')).toBe('var(--color-chart-2)')
-        expect(slices[0]?.querySelector('title')?.textContent).toBe('Jan: 10 u (10%)')
+        expect(slices[0]?.querySelector('title')?.textContent).toBe('Jan：10 u (10%)')
       } else {
         const paths = Array.from(container.querySelectorAll('svg path'))
         expect(paths.length).toBeGreaterThanOrEqual(2)

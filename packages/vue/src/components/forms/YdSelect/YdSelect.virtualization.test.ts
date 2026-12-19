@@ -8,6 +8,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 import type { YdSelectOption } from '../../../types'
+import { expectNoSeriousA11yViolations } from '../../../../../../test/a11y'
 import YdSearchSelect from '../YdSearchSelect/YdSearchSelect.vue'
 import YdSelect from './YdSelect.vue'
 
@@ -184,6 +185,59 @@ describe('YdSelect virtualization', () => {
     await trigger.trigger('keydown', { key: 'Escape' })
     await flushPromises()
     expect(document.querySelector('[role="listbox"]')).toBeNull()
+
+    wrapper.unmount()
+  })
+
+  it('exposes group names through virtual option labels while preserving set metadata', async () => {
+    const options = makeOptions(500).map((option, index) => ({
+      ...option,
+      group: index < 250 ? '前半' : '后半',
+    }))
+    const wrapper = mount(YdSelect, {
+      props: { options, ariaLabel: 'Grouped' },
+      attachTo: document.body,
+    })
+
+    const listbox = await openPanel(wrapper)
+    const labels = Array.from(listbox.querySelectorAll<HTMLElement>('.yd-menu-label'))
+    expect(labels.length).toBeGreaterThan(0)
+    for (const label of labels) {
+      expect(label.getAttribute('role')).toBe('presentation')
+      expect(label.getAttribute('aria-hidden')).toBeNull()
+    }
+    // Virtual mode has no group shells; each option carries its group in the accessible name.
+    // 虚拟模式没有分组外壳；每个选项在可访问名称中携带组名。
+    expect(listbox.querySelector('[role="group"]')).toBeNull()
+
+    const rendered = Array.from(listbox.querySelectorAll<HTMLElement>('[role="option"]'))
+    expect(rendered.length).toBeGreaterThan(0)
+    expect(rendered.length).toBeLessThan(100)
+    for (const option of rendered) {
+      expect(option.getAttribute('aria-setsize')).toBe('500')
+      const posinset = Number(option.getAttribute('aria-posinset'))
+      expect(posinset).toBeGreaterThanOrEqual(1)
+      expect(posinset).toBeLessThanOrEqual(500)
+      expect(option.id).toBeTruthy()
+      expect(option.getAttribute('aria-label')).toMatch(/^(前半|后半) · 选项 \d+$/)
+    }
+    expect(rendered[0]?.getAttribute('aria-label')).toBe('前半 · 选项 0')
+
+    const trigger = wrapper.get('.yd-select-trigger')
+    await trigger.trigger('keydown', { key: 'End' })
+    await flushPromises()
+    await nextTick()
+
+    const activeId = trigger.attributes('aria-activedescendant')
+    expect(activeId).toBeTruthy()
+    const active = document.getElementById(activeId ?? '')
+    expect(active).not.toBeNull()
+    expect(active?.getAttribute('role')).toBe('option')
+    expect(active?.getAttribute('aria-posinset')).toBe('500')
+    expect(active?.getAttribute('aria-label')).toBe('后半 · 选项 499')
+    expect(active?.textContent).toContain('选项 499')
+
+    await expectNoSeriousA11yViolations(document.body)
 
     wrapper.unmount()
   })

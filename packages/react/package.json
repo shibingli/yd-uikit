@@ -1,6 +1,6 @@
 {
   "name": "@yd-uikit/react",
-  "version": "0.1.7",
+  "version": "0.2.0",
   "description": "YD-UIKit React 18/19 components sharing the YD design tokens and headless core",
   "license": "Apache-2.0",
   "type": "module",
@@ -44,9 +44,9 @@
     "prepack": "node ../../scripts/copy-notices.mjs"
   },
   "dependencies": {
-    "@yd-uikit/headless": "0.1.7",
-    "@yd-uikit/icons": "0.1.7",
-    "@yd-uikit/tokens": "0.1.7"
+    "@yd-uikit/headless": "0.2.0",
+    "@yd-uikit/icons": "0.2.0",
+    "@yd-uikit/tokens": "0.2.0"
   },
   "peerDependencies": {
     "react": "^18.3.0 || ^19.0.0",

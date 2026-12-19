@@ -265,13 +265,13 @@ export const YdMarkdownEditor = forwardRef<YdMarkdownEditorHandle, YdMarkdownEdi
     function runAction(action: EditorAction): void {
       switch (action) {
         case 'bold':
-          insertText('**', '**', 'text')
+          insertText('**', '**', t('markdown.insert_text'))
           break
         case 'italic':
-          insertText('*', '*', 'text')
+          insertText('*', '*', t('markdown.insert_text'))
           break
         case 'strike':
-          insertText('~~', '~~', 'text')
+          insertText('~~', '~~', t('markdown.insert_text'))
           break
         case 'h1':
           prefixLines('# ')
@@ -283,16 +283,16 @@ export const YdMarkdownEditor = forwardRef<YdMarkdownEditorHandle, YdMarkdownEdi
           prefixLines('> ')
           break
         case 'code':
-          insertText('`', '`', 'code')
+          insertText('`', '`', t('markdown.insert_code'))
           break
         case 'codeblock':
           insertBlock('```ts\n\n```')
           break
         case 'link':
-          insertText('[', '](https://)', 'link')
+          insertText('[', '](https://)', t('markdown.insert_link'))
           break
         case 'image':
-          insertText('![', '](https://)', 'image')
+          insertText('![', '](https://)', t('markdown.insert_image'))
           break
         case 'list':
           prefixLines('- ')

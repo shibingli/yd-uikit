@@ -170,9 +170,19 @@ export function YdTenantSwitch({
   loading?: boolean
   className?: string
 }) {
-  const { t } = useYdI18n()
+  const { t, locale } = useYdI18n()
   const [query, setQuery] = useState('')
   const current = tenants.find((tenant) => tenant.value === value)
+  /*
+   * Keep the visible tenant name inside the trigger's accessible name so
+   * label-content-name-mismatch never hides which tenant is selected.
+   * 让触发按钮的可访问名称包含可见租户名，避免 label-content-name-mismatch 隐藏当前租户。
+   */
+  const baseTriggerLabel = t('tenant.switch')
+  const visibleTenantName = current?.label || baseTriggerLabel
+  const triggerLabel = baseTriggerLabel.includes(visibleTenantName)
+    ? baseTriggerLabel
+    : `${baseTriggerLabel}${locale.startsWith('zh') ? '，' : ', '}${visibleTenantName}`
   const filtered = tenants.filter((tenant) => {
     const needle = query.trim().toLowerCase()
     if (!needle) return true
@@ -226,9 +236,9 @@ export function YdTenantSwitch({
             type="button"
             className="yd-input-shell yd-select-trigger min-w-44"
             data-size="sm"
-            aria-label={t('tenant.switch')}
+            aria-label={triggerLabel}
           >
-            {current ? <YdAvatar src={current.avatar} name={current.label} size="sm" /> : null}
+            {current ? <YdAvatar src={current.avatar} icon="building-complex" size="sm" /> : null}
             <span className="min-w-0 flex-1 truncate text-left text-sm text-foreground">{current?.label || t('tenant.switch')}</span>
             <YdIcon name="chevron-down" size={14} decorative className="text-subtle" />
           </button>

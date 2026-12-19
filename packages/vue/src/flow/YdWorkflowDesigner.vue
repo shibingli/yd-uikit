@@ -41,8 +41,10 @@ import YdSelect from '../components/forms/YdSelect/YdSelect.vue'
 import YdSwitch from '../components/primitives/YdSwitch/YdSwitch.vue'
 import YdTextarea from '../components/primitives/YdTextarea/YdTextarea.vue'
 import YdSpinner from '../components/primitives/YdSpinner/YdSpinner.vue'
+import YdConfirmDialog from '../components/feedback/YdConfirmDialog/YdConfirmDialog.vue'
 import {
   applyWorkflowToBaklava,
+  checkWorkflowConnection,
   createWorkflowNodeInstance,
   graphToWorkflow,
   registerWorkflowNodeTypes,
@@ -85,6 +87,8 @@ const emit = defineEmits<{
   run: [result: YdWorkflowRunResult]
   'node-select': [node: YdWorkflowGraph['nodes'][number] | null]
   'import-error': [message: string]
+  /** Non-blocking load warnings (unknown nodes, rejected connections). | 非阻断加载警告（未知节点、被拒连线）。 */
+  'import-warning': [warnings: string[]]
 }>()
 
 const { t } = useYdI18n()
@@ -95,7 +99,14 @@ const nodeTitleId = `yd-flow-node-title-${uid}`
 const configFieldId = (key: string) => `yd-flow-config-${uid}-${key}`
 const viewModel = useBaklava()
 const graph = viewModel.displayedGraph
-const definitions = computed(() => props.definitions ?? BUILTIN_WORKFLOW_NODES)
+// Built-ins always participate; caller definitions override by type. | 内置定义始终生效；调用方按 type 覆盖。
+const definitions = computed<YdWorkflowNodeDefinition[]>(() => {
+  const merged = new Map<string, YdWorkflowNodeDefinition>(
+    BUILTIN_WORKFLOW_NODES.map((definition) => [definition.type, definition]),
+  )
+  for (const definition of props.definitions ?? []) merged.set(definition.type, definition)
+  return [...merged.values()]
+})
 const canvasRef = ref<HTMLElement | null>(null)
 const importInput = ref<HTMLInputElement | null>(null)
 const modelName = ref('')
@@ -107,8 +118,16 @@ const paletteVisible = ref(props.showPalette)
 const inspectorVisible = ref(props.showInspector)
 const running = ref(false)
 const runLog = ref<Array<{ level: 'info' | 'warn' | 'error'; message: string }>>([])
+const canvasStatusText = computed(() => {
+  if (running.value) return t('flow.running')
+  const last = runLog.value.length > 0 ? runLog.value[runLog.value.length - 1] : undefined
+  return last?.message ?? ''
+})
 const jsonDrafts = ref<Record<string, string>>({})
 const jsonErrors = ref<Record<string, string>>({})
+// 5 MiB keeps a JSON import well inside the 500-node/2000-edge graph limits.
+// 5 MiB 上限使 JSON 导入远低于 500 节点/2000 边限制。
+const MAX_IMPORT_BYTES = 5 * 1024 * 1024
 let abortController: AbortController | null = null
 let runSequence = 0
 let internalSignature = ''
@@ -122,6 +141,20 @@ let externalCheckQueued = false
 let externalCheckOwned = false
 let lastEmittedModel: YdWorkflowGraph | null = null
 let disposed = false
+
+/**
+ * Aborts the active run and advances the generation so stale events and results are ignored.
+ * A stopped run is different: `stop()` aborts without advancing the generation, so the current
+ * run can still emit its cancelled result and commit its final statuses.
+ * 中止当前运行并递增代次，使过期事件与结果被忽略。
+ * 停止运行不同：`stop()` 只中止信号、不递增代次，当前运行仍可发出取消结果并提交最终状态。
+ */
+function cancelActiveRun(): void {
+  abortController?.abort()
+  abortController = null
+  runSequence += 1
+  running.value = false
+}
 
 const settings = viewModel.settings
 settings.toolbar.enabled = false
@@ -137,10 +170,18 @@ settings.panZoom.minScale = 0.25
 settings.panZoom.maxScale = 2
 viewModel.history.maxSteps = 50
 registerWorkflowNodeTypes(viewModel.editor, definitions.value)
+// Late-bound custom catalogues register their new types without touching existing nodes.
+// 后置的自定义目录只注册新类型，不影响已有节点。
+watch(
+  definitions,
+  (next) => registerWorkflowNodeTypes(viewModel.editor, next),
+  { deep: true },
+)
 
 const hookToken = Symbol('ydWorkflowStatusHook')
 let nodeMenu: HTMLElement | null = null
 let closeNodeMenu: (() => void) | null = null
+let menuReturnFocus: HTMLElement | null = null
 
 type MenuNode = {
   id: string
@@ -148,11 +189,15 @@ type MenuNode = {
   type: string
 }
 
-function closeMenu(): void {
+/** Closes the menu and optionally returns focus to the element that opened it. | 关闭菜单，可选归还焦点到打开它的元素。 */
+function closeMenu(restoreFocus = false): void {
+  const returnTarget = menuReturnFocus
+  menuReturnFocus = null
   closeNodeMenu?.()
   closeNodeMenu = null
   nodeMenu?.remove()
   nodeMenu = null
+  if (restoreFocus) returnTarget?.focus()
 }
 
 function selectNodeForInspector(node: { id: string }): void {
@@ -160,15 +205,25 @@ function selectNodeForInspector(node: { id: string }): void {
   if (instance) {
     selectedEdgeId.value = null
     graph.selectedNodes = [instance]
+    focusedItem.value = { kind: 'node', id: node.id }
+    refreshRovingTabIndex()
   }
 }
 
-function openNodeMenu(node: MenuNode, clientX: number, clientY: number): void {
+function openNodeMenu(
+  node: MenuNode,
+  clientX: number,
+  clientY: number,
+  trigger?: HTMLElement,
+): void {
   if (props.readonly) return
   closeMenu()
+  menuReturnFocus = trigger ?? null
   const menu = document.createElement('div')
   menu.className = 'yd-flow-node-menu'
   menu.setAttribute('role', 'menu')
+  menu.setAttribute('aria-label', t('flow.inspector'))
+  menu.setAttribute('aria-orientation', 'vertical')
   menu.style.left = `${Math.min(clientX, window.innerWidth - 190)}px`
   menu.style.top = `${Math.min(clientY, window.innerHeight - 140)}px`
 
@@ -209,6 +264,7 @@ function openNodeMenu(node: MenuNode, clientX: number, clientY: number): void {
     button.type = 'button'
     button.className = 'yd-menu-item'
     button.setAttribute('role', 'menuitem')
+    button.tabIndex = -1
     if (item.danger) button.dataset.danger = 'true'
     button.textContent = item.label
     button.addEventListener('click', (event) => {
@@ -220,28 +276,95 @@ function openNodeMenu(node: MenuNode, clientX: number, clientY: number): void {
     menu.appendChild(button)
   }
 
+  const menuButtons = (): HTMLButtonElement[] =>
+    [...menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
+  const focusAt = (index: number): void => {
+    const buttons = menuButtons()
+    if (buttons.length === 0) return
+    const targetIndex = ((index % buttons.length) + buttons.length) % buttons.length
+    for (const [buttonIndex, button] of buttons.entries()) {
+      button.tabIndex = buttonIndex === targetIndex ? 0 : -1
+    }
+    buttons[targetIndex]?.focus()
+  }
+  const onMenuKeydown = (event: KeyboardEvent): void => {
+    const buttons = menuButtons()
+    const current = buttons.findIndex((button) => button === document.activeElement)
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      event.stopPropagation()
+      focusAt(current + 1)
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      event.stopPropagation()
+      focusAt(current - 1)
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      event.stopPropagation()
+      focusAt(0)
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      event.stopPropagation()
+      focusAt(buttons.length - 1)
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      closeMenu(true)
+    }
+  }
+  menu.addEventListener('keydown', onMenuKeydown)
+
   document.body.appendChild(menu)
   nodeMenu = menu
+  // Opening the menu moves focus to its first item. | 打开菜单即聚焦首项。
+  focusAt(0)
 
   const onPointerDown = (event: PointerEvent): void => {
     if (event.target instanceof Node && menu.contains(event.target)) return
     closeMenu()
   }
   const onKeydown = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape') closeMenu()
+    // Only handle Escape when focus escaped the menu; the menu handler owns in-menu Esc.
+    // 仅当焦点在菜单外时处理 Escape；菜单内 Esc 由菜单处理器负责。
+    if (event.key === 'Escape') closeMenu(true)
   }
   document.addEventListener('pointerdown', onPointerDown, true)
-  document.addEventListener('keydown', onKeydown, true)
-  closeNodeMenu = () => {
+  document.addEventListener('keydown', onKeydown)
+  const removeMenuListeners = (): void => {
+    menu.removeEventListener('keydown', onMenuKeydown)
     document.removeEventListener('pointerdown', onPointerDown, true)
-    document.removeEventListener('keydown', onKeydown, true)
+    document.removeEventListener('keydown', onKeydown)
   }
+  closeNodeMenu = removeMenuListeners
 }
 
 viewModel.hooks.renderNode.subscribe(hookToken, ({ node, el }) => {
   const instance = node as WorkflowNodeInstance
   el.dataset.status = instance.status ?? 'idle'
   el.dataset.nodeType = node.type
+  el.dataset.ydNodeId = instance.id
+  // Roving tabindex keeps one node reachable with Tab; arrow keys move within the group.
+  // 漫游 tabindex 使 Tab 只落到一个节点，方向键在组内移动。
+  el.tabIndex = itemTabIndex('node', instance.id)
+  el.setAttribute('role', 'button')
+  el.setAttribute('aria-label', nodeDisplayTitle(instance.id))
+  el.setAttribute('aria-pressed', graph.selectedNodes.some((selected) => selected.id === instance.id) ? 'true' : 'false')
+  if (el.dataset.ydKeyboardBound !== 'true') {
+    el.dataset.ydKeyboardBound = 'true'
+    // Read the id from the live element: Baklava may recycle a node element across renders.
+    // 从实时元素读取 ID：Baklava 可能在多次渲染间复用节点元素。
+    const liveNodeId = (): string => el.dataset.ydNodeId ?? instance.id
+    el.addEventListener('keydown', (event) => {
+      handleItemKeydown(event, { kind: 'node', id: liveNodeId() })
+    })
+    el.addEventListener('focus', () => {
+      focusedItem.value = { kind: 'node', id: liveNodeId() }
+      refreshRovingTabIndex()
+    })
+    el.addEventListener('pointerdown', () => {
+      focusedItem.value = { kind: 'node', id: liveNodeId() }
+    })
+  }
 
   // Replace Baklava's hard-coded English kebab menu with a localised, body-level menu.
   // 用本地化、挂载到 body 的菜单替换 Baklava 硬编码英文菜单。
@@ -258,7 +381,7 @@ viewModel.hooks.renderNode.subscribe(hookToken, ({ node, el }) => {
       event.preventDefault()
       event.stopPropagation()
       const rect = button.getBoundingClientRect()
-      openNodeMenu(node as MenuNode, rect.right - 160, rect.bottom + 4)
+      openNodeMenu(node as MenuNode, rect.right - 160, rect.bottom + 4, button)
     })
     el.appendChild(button)
   }
@@ -268,7 +391,7 @@ viewModel.hooks.renderNode.subscribe(hookToken, ({ node, el }) => {
     title.addEventListener('contextmenu', (event) => {
       event.preventDefault()
       event.stopPropagation()
-      openNodeMenu(node as MenuNode, event.clientX, event.clientY)
+      openNodeMenu(node as MenuNode, event.clientX, event.clientY, el)
     })
   }
   return { node, el }
@@ -289,11 +412,232 @@ function bindGraphEvent(
 }
 bindGraphEvent(graph.events.addNode)
 bindGraphEvent(graph.events.removeNode)
-bindGraphEvent(graph.events.addConnection)
 bindGraphEvent(graph.events.removeConnection)
+
+// Establish-time validation: the shared validator checks cycles, cardinality, port types and
+// self-loops. Invalid connections are rolled back and surfaced as a visible warning.
+// 建立时校验：共享校验器检查环路、基数、端口类型与自环。非法连线回滚并显示可见警告。
+const connectionValidationToken = Symbol('ydWorkflowConnectionValidation')
+graph.events.addConnection.subscribe(connectionValidationToken, (connection) => {
+  if (props.readonly || loadingModel) return
+  const rejected = checkWorkflowConnection(viewModel, connection.id, definitions.value)
+  graphDirty = true
+  commitGraph()
+  if (rejected.length > 0) {
+    warnings.value = [...warnings.value, `connection_rejected:${connection.id}`]
+    showIssues.value = true
+  }
+  refreshRovingTabIndex()
+})
+eventTokens.push(connectionValidationToken)
 
 const selectedNode = computed(() => selectedWorkflowNode(viewModel))
 const selectedEdgeId = ref<string | null>(null)
+
+type FocusedWorkflowItem =
+  | { kind: 'node'; id: string }
+  | { kind: 'edge'; id: string }
+
+const focusedItem = ref<FocusedWorkflowItem | null>(null)
+
+function sameFocusedItem(
+  left: FocusedWorkflowItem | null,
+  right: FocusedWorkflowItem | null,
+): boolean {
+  return left !== null && right !== null && left.kind === right.kind && left.id === right.id
+}
+
+/** Nodes first, then connections: the deterministic roving order for arrow keys. | 先节点后连线：方向键的确定性漫游顺序。 */
+function focusOrder(): FocusedWorkflowItem[] {
+  return [
+    ...graph.nodes.map((node) => ({ kind: 'node' as const, id: node.id })),
+    ...graph.connections.map((connection) => ({ kind: 'edge' as const, id: connection.id })),
+  ]
+}
+
+/**
+ * Resolves the single item that owns `tabindex=0`. Focus, then explicit selection, then the
+ * first item in the roving order keeps the group reachable from the keyboard.
+ * 解析唯一持有 `tabindex=0` 的项。优先当前焦点，其次显式选中，最后回退到漫游顺序首项。
+ */
+function preferredFocusItem(): FocusedWorkflowItem | null {
+  const order = focusOrder()
+  if (focusedItem.value && order.some((item) => sameFocusedItem(item, focusedItem.value))) {
+    return focusedItem.value
+  }
+  if (selectedEdgeId.value) {
+    const edge = { kind: 'edge' as const, id: selectedEdgeId.value }
+    if (order.some((item) => sameFocusedItem(item, edge))) return edge
+  }
+  const node = selectedNode.value
+  if (node) {
+    const item = { kind: 'node' as const, id: node.id }
+    if (order.some((candidate) => sameFocusedItem(candidate, item))) return item
+  }
+  return order[0] ?? null
+}
+
+function itemTabIndex(kind: FocusedWorkflowItem['kind'], id: string): number {
+  const preferred = preferredFocusItem()
+  return preferred?.kind === kind && preferred.id === id ? 0 : -1
+}
+
+function edgeTabIndex(id: string): number {
+  return itemTabIndex('edge', id)
+}
+
+function findNodeElement(id: string): HTMLElement | null {
+  for (const el of canvasRef.value?.querySelectorAll<HTMLElement>('.baklava-node') ?? []) {
+    if ((el.dataset.ydNodeId ?? el.id) === id) return el
+  }
+  return null
+}
+
+function findEdgeElement(id: string): Element | null {
+  for (const el of canvasRef.value?.querySelectorAll<Element>('.yd-flow-connection') ?? []) {
+    if (el.getAttribute('data-yd-edge-id') === id) return el
+  }
+  return null
+}
+
+function refreshRovingTabIndex(): void {
+  const preferred = preferredFocusItem()
+  const selectedIds = new Set(graph.selectedNodes.map((node) => node.id))
+  for (const el of canvasRef.value?.querySelectorAll<HTMLElement>('.baklava-node') ?? []) {
+    const id = el.dataset.ydNodeId ?? el.id
+    const focused = preferred?.kind === 'node' && preferred.id === id
+    el.tabIndex = focused ? 0 : -1
+    el.setAttribute('data-yd-focused', focused ? 'true' : 'false')
+    el.setAttribute('aria-pressed', selectedIds.has(id) ? 'true' : 'false')
+  }
+}
+
+function focusWorkflowItem(item: FocusedWorkflowItem): void {
+  focusedItem.value = item
+  refreshRovingTabIndex()
+  void nextTick(() => {
+    const target = item.kind === 'node' ? findNodeElement(item.id) : findEdgeElement(item.id)
+    const focusable = target as (Element & { focus?: () => void }) | null
+    focusable?.focus?.()
+    refreshRovingTabIndex()
+  })
+}
+
+function moveWorkflowFocus(delta: 1 | -1): void {
+  const order = focusOrder()
+  if (order.length === 0) return
+  const current = focusedItem.value
+    ? order.findIndex((item) => sameFocusedItem(item, focusedItem.value))
+    : -1
+  const nextIndex =
+    current < 0
+      ? delta > 0
+        ? 0
+        : order.length - 1
+      : (current + delta + order.length) % order.length
+  const item = order[nextIndex]
+  if (item) focusWorkflowItem(item)
+}
+
+function selectWorkflowItem(item: FocusedWorkflowItem): void {
+  if (item.kind === 'edge') {
+    selectEdge(item.id)
+    return
+  }
+  const instance = graph.findNodeById(item.id)
+  if (instance) {
+    selectedEdgeId.value = null
+    graph.selectedNodes = [instance]
+  }
+  focusedItem.value = item
+  refreshRovingTabIndex()
+}
+
+function clearWorkflowSelection(): void {
+  graph.selectedNodes = []
+  selectedEdgeId.value = null
+  refreshRovingTabIndex()
+}
+
+function deleteWorkflowItem(item: FocusedWorkflowItem): void {
+  if (props.readonly) return
+  if (item.kind === 'edge') {
+    const connection = graph.connections.find((candidate) => candidate.id === item.id)
+    if (connection) {
+      graph.removeConnection(connection)
+      if (selectedEdgeId.value === item.id) selectedEdgeId.value = null
+      focusedItem.value = null
+      commitGraph()
+      refreshRovingTabIndex()
+    }
+    return
+  }
+  const instance = graph.findNodeById(item.id)
+  if (!instance) return
+  selectedEdgeId.value = null
+  graph.selectedNodes = [instance]
+  // Destructive node deletion still asks for confirmation. | 破坏性节点删除仍需确认。
+  deleteSelected()
+}
+
+/**
+ * Shared keyboard contract for focused nodes and connections.
+ * Enter/Space selects, Delete removes (nodes confirm), arrows rove, Esc clears selection.
+ * 聚焦节点与连线的共享键盘契约。
+ * Enter/Space 选择，Delete 删除（节点需确认），方向键漫游，Esc 清除选择。
+ */
+function handleItemKeydown(event: KeyboardEvent, item: FocusedWorkflowItem): void {
+  if (isTypingTarget(event.target)) return
+  switch (event.key) {
+    case 'Enter':
+    case ' ':
+      event.preventDefault()
+      event.stopPropagation()
+      selectWorkflowItem(item)
+      return
+    case 'Delete':
+    case 'Backspace':
+      if (props.readonly) return
+      event.preventDefault()
+      event.stopPropagation()
+      deleteWorkflowItem(item)
+      return
+    case 'Escape':
+      event.preventDefault()
+      event.stopPropagation()
+      clearWorkflowSelection()
+      return
+    case 'ArrowRight':
+    case 'ArrowDown':
+      event.preventDefault()
+      event.stopPropagation()
+      moveWorkflowFocus(1)
+      return
+    case 'ArrowLeft':
+    case 'ArrowUp':
+      event.preventDefault()
+      event.stopPropagation()
+      moveWorkflowFocus(-1)
+      return
+    case 'Home': {
+      event.preventDefault()
+      event.stopPropagation()
+      const first = focusOrder()[0]
+      if (first) focusWorkflowItem(first)
+      return
+    }
+    case 'End': {
+      event.preventDefault()
+      event.stopPropagation()
+      const order = focusOrder()
+      const last = order[order.length - 1]
+      if (last) focusWorkflowItem(last)
+      return
+    }
+    default:
+  }
+}
+
 const edgeSettings = ref<Record<string, { arrow: YdWorkflowArrowMode; animated: boolean }>>({})
 const selectedConnection = computed(
   () => graph.connections.find((connection) => connection.id === selectedEdgeId.value) ?? null,
@@ -322,7 +666,9 @@ watch(
     // 仅在选中实例变化时发送；标题/配置编辑不重复发送。
     // 比较实例而非 ID：外部模型可能复用或缺失 ID。
     if (node === previous) return
+    if (node) focusedItem.value = { kind: 'node', id: node.id }
     emit('node-select', node ? workflowNodeSnapshot(node) : null)
+    void nextTick(refreshRovingTabIndex)
   },
   { flush: 'post' },
 )
@@ -334,6 +680,20 @@ function edgeSetting(id: string): { arrow: YdWorkflowArrowMode; animated: boolea
 function selectEdge(id: string): void {
   selectedEdgeId.value = id
   graph.selectedNodes = []
+  focusedItem.value = { kind: 'edge', id }
+  refreshRovingTabIndex()
+}
+
+function onEdgeFocus(id: string): void {
+  focusedItem.value = { kind: 'edge', id }
+  refreshRovingTabIndex()
+}
+
+function edgeAriaLabel(connection: {
+  from: { nodeId: string }
+  to: { nodeId: string }
+}): string {
+  return `${t('flow.edge_label')}: ${nodeDisplayTitle(connection.from.nodeId)} → ${nodeDisplayTitle(connection.to.nodeId)}`
 }
 
 function updateEdgeSetting(patch: Partial<{ arrow: YdWorkflowArrowMode; animated: boolean }>): void {
@@ -351,7 +711,9 @@ function deleteSelectedEdge(): void {
   if (props.readonly || !selectedConnection.value) return
   graph.removeConnection(selectedConnection.value)
   selectedEdgeId.value = null
+  focusedItem.value = null
   commitGraph()
+  refreshRovingTabIndex()
 }
 
 function onArrowModeChange(value: unknown): void {
@@ -365,6 +727,15 @@ const errorCount = computed(() => issues.value.filter((issue) => issue.severity 
 const warningCount = computed(() => issues.value.filter((issue) => issue.severity === 'warning').length)
 const nodeCount = computed(() => graph.nodes.length)
 const edgeCount = computed(() => graph.connections.length)
+
+// Keep the roving tab stop valid as the graph or selection changes. | 图或选中变化时保持漫游 Tab 停靠点有效。
+watch(
+  [focusedItem, selectedNode, selectedEdgeId, nodeCount, edgeCount],
+  () => {
+    void nextTick(refreshRovingTabIndex)
+  },
+  { flush: 'post' },
+)
 const bodyColumns = computed(() => {
   const columns: string[] = []
   if (paletteVisible.value) columns.push('13rem')
@@ -428,7 +799,9 @@ function layoutFingerprint(): string {
 }
 
 function commitGraph(force = false): void {
-  if (loadingModel) return
+  // Read-only graphs belong to the caller; unmounted/loading states must never emit.
+  // 只读图归调用方所有；卸载或加载状态不得回传。
+  if (disposed || loadingModel || props.readonly) return
   // Skip no-op commits (canvas clicks, empty undo/redo, untouched name input). | 跳过无变化的提交（画布点击、空撤销/重做、未改动的名称输入）。
   if (!force && !graphDirty && modelName.value === lastCommittedName) return
   const model = currentModel()
@@ -438,15 +811,25 @@ function commitGraph(force = false): void {
     lastCommittedName = model.name
     return
   }
+  const changed = next !== internalSignature
   internalSignature = next
   lastCommittedName = model.name
   lastEmittedModel = model
   lastLayoutSignature = layoutFingerprint()
+  if (changed) {
+    // Previous validation and load warnings no longer describe this graph.
+    // 先前的校验结果与加载警告已不再描述当前图。
+    issues.value = []
+    warnings.value = []
+    showIssues.value = false
+  }
   emit('update:modelValue', model)
   emit('change', model)
 }
 
 function loadModel(model: YdWorkflowGraph): YdWorkflowGraph {
+  // Replacing the graph invalidates any active run and its generation. | 替换图会中止当前运行并使其代次失效。
+  cancelActiveRun()
   loadingModel = true
   // A loaded external model supersedes any earlier emission: future echoes are no longer skippable.
   // 载入的外部模型取代此前的本地发出模型：后续引用不能再按回声跳过。
@@ -464,6 +847,7 @@ function loadModel(model: YdWorkflowGraph): YdWorkflowGraph {
     // 重新加载后节点实例已替换，清除仍指向旧图的选中项。
     graph.selectedNodes = []
     selectedEdgeId.value = null
+    focusedItem.value = null
     // Draft edits belong to the previous node instances. | 草稿编辑属于旧节点实例，必须随重载清空。
     jsonDrafts.value = {}
     jsonErrors.value = {}
@@ -475,11 +859,13 @@ function loadModel(model: YdWorkflowGraph): YdWorkflowGraph {
     internalSignature = signature(applied)
     lastCommittedName = applied.name ?? ''
     lastLayoutSignature = layoutFingerprint()
-    showIssues.value = issues.value.length > 0
+    // Warnings-only loads must open the panel too. | 只有警告的加载也必须展开校验面板。
+    showIssues.value = issues.value.length > 0 || warnings.value.length > 0
     return applied
   } finally {
     graphDirty = false
     loadingModel = false
+    void nextTick(refreshRovingTabIndex)
   }
 }
 
@@ -537,7 +923,8 @@ watch(
 onBeforeUnmount(() => {
   disposed = true
   externalCheckQueued = false
-  abortController?.abort()
+  // Unmounting invalidates the active run before listeners are removed. | 卸载时先让当前运行失效，再移除监听。
+  cancelActiveRun()
   closeMenu()
   viewModel.hooks.renderNode.unsubscribe(hookToken)
   for (const token of eventTokens) {
@@ -652,14 +1039,28 @@ function redo(): void {
   commitGraph()
 }
 
+const deleteConfirmOpen = ref(false)
+const deleteConfirmCount = ref(0)
+
+function performDeleteSelected(): void {
+  for (const node of [...graph.selectedNodes]) graph.removeNode(node)
+  focusedItem.value = null
+  commitGraph()
+  refreshRovingTabIndex()
+}
+
 function deleteSelected(): void {
   if (props.readonly) return
   if (selectedEdgeId.value) {
     deleteSelectedEdge()
     return
   }
-  for (const node of [...graph.selectedNodes]) graph.removeNode(node)
-  commitGraph()
+  const count = graph.selectedNodes.length
+  if (count === 0) return
+  // Destructive node deletion asks for confirmation; edges remain undoable.
+  // 删除节点属破坏性操作，需确认；连线删除仍可撤销。
+  deleteConfirmCount.value = count
+  deleteConfirmOpen.value = true
 }
 
 function duplicateSelected(): void {
@@ -697,8 +1098,25 @@ function validate(): YdWorkflowIssue[] {
   return issues.value
 }
 
+function nodeDisplayTitle(nodeId: string): string {
+  const node = graph.findNodeById(nodeId) as WorkflowNodeInstance | undefined
+  if (!node) return nodeId
+  if (node.title) return node.title
+  const definition = definitions.value.find((item) => item.type === node.type)
+  return definition ? titleFor(definition) : node.type
+}
+
 function issueText(issue: YdWorkflowIssue): string {
-  return t(issue.messageKey, issue.params)
+  const params = issue.params ? { ...issue.params } : undefined
+  if (params && typeof params.field === 'string') {
+    // Config fields store i18n keys; translate them before interpolation. | 配置字段保存 i18n 键，插值前先翻译。
+    params.field = displayFieldLabel(params.field)
+  }
+  if (params && issue.nodeId && !String(params.node ?? '').trim()) {
+    // Empty/default titles fall back to the localised definition label. | 空标题回退到本地化定义名。
+    params.node = nodeDisplayTitle(issue.nodeId)
+  }
+  return t(issue.messageKey, params)
 }
 
 // Graph-load warnings arrive as `code:detail`; map known codes to localised copy while keeping
@@ -721,10 +1139,36 @@ function warningText(warning: string): string {
   return t(key, { type: detail, id: detail })
 }
 
+// Normalised import errors are compact diagnostic codes. Keep the code for support while
+// prefixing it with localised copy instead of exposing a bare English-looking token.
+// 归一化导入错误是紧凑诊断码。保留代码便于排查，同时加上本地化前缀，避免裸露诊断词。
+function importErrorText(error: string): string {
+  const separator = error.indexOf(':')
+  const code = separator > 0 ? error.slice(0, separator) : error
+  const detail = separator > 0 ? error.slice(separator + 1) : ''
+  switch (code) {
+    case 'duplicate_node_id':
+      return t('flow.issue_duplicate_node_id', { id: detail || code })
+    case 'duplicate_edge_id':
+      return t('flow.issue_duplicate_edge_id', { id: detail || code })
+    default:
+      return `${t('flow.invalid')}: ${error}`
+  }
+}
+
 function selectIssue(issue: YdWorkflowIssue): void {
+  // Edge issues take precedence so duplicate/port errors focus the offending connection.
+  // 连线问题优先定位到对应连线，便于处理重复或端口错误。
+  if (issue.edgeId && graph.connections.some((connection) => connection.id === issue.edgeId)) {
+    selectEdge(issue.edgeId)
+    return
+  }
   if (!issue.nodeId) return
   const node = graph.findNodeById(issue.nodeId)
-  if (node) graph.selectedNodes = [node]
+  if (node) {
+    selectedEdgeId.value = null
+    graph.selectedNodes = [node]
+  }
 }
 
 function onNodeTitle(value: string | number | null | undefined): void {
@@ -802,7 +1246,47 @@ function resetNodeStatuses(): void {
     const instance = node as WorkflowNodeInstance
     instance.status = 'idle'
     instance.message = ''
+    instance.durationMs = undefined
     instance.events.update.emit(null)
+  }
+}
+
+function pushRunLog(level: 'info' | 'warn' | 'error', message: string): void {
+  runLog.value.push({ level, message })
+  if (runLog.value.length > 200) runLog.value.splice(0, runLog.value.length - 200)
+}
+
+/** Localises known message keys while leaving executor-provided messages verbatim. | 本地化已知键，执行器原始消息保持原样。 */
+function localizedRunMessage(message: string): string {
+  return message.startsWith('flow.') ? t(message) : message
+}
+
+function executionErrorText(error?: string): string {
+  if (!error) return t('flow.failed')
+  if (error.startsWith('flow.')) return t(error)
+  if (error === 'workflow_failed') return t('flow.failed')
+  return error
+}
+
+/**
+ * Applies final run statuses to live nodes. Nodes still marked running when a run is cancelled
+ * become skipped instead of leaking a permanent spinner.
+ * 将运行结果写回实时节点；取消时仍为 running 的节点变为 skipped，避免永久停留。
+ */
+function applyRunResult(result: YdWorkflowRunResult): void {
+  for (const raw of graph.nodes) {
+    const node = raw as WorkflowNodeInstance
+    const nodeResult = result.nodes[node.id]
+    if (nodeResult) {
+      node.status = nodeResult.status ?? 'success'
+      node.message = nodeResult.message ? localizedRunMessage(nodeResult.message) : ''
+      node.durationMs = nodeResult.durationMs
+    } else if (node.status === 'running') {
+      node.status = 'skipped'
+      node.message = ''
+      node.durationMs = undefined
+    }
+    node.events.update.emit(null)
   }
 }
 
@@ -818,48 +1302,76 @@ async function run(): Promise<void> {
   const runId = ++runSequence
   const controller = new AbortController()
   abortController = controller
+  const startedAt = Date.now()
   const model = currentModel()
   emit('run-start', model)
+  // Events stop being accepted once this run settles or is aborted. | 本次运行结束后（含中止）不再接受事件。
+  let acceptingEvents = true
   const onEvent = (event: YdWorkflowRunEvent): void => {
-    if (runId !== runSequence) return
-    if (event.nodeId) {
+    if (!acceptingEvents || disposed || runId !== runSequence) return
+    // After abort no node may be shown as running. | 中止后不得再把节点显示为运行中。
+    const aborted = controller.signal.aborted
+    if (event.nodeId && !aborted) {
       const node = graph.findNodeById(event.nodeId) as WorkflowNodeInstance | undefined
       if (node) {
         if (event.type === 'node-start') node.status = 'running'
         if (event.type === 'node-finish') {
           node.status = event.status === 'failed' ? 'failed' : event.status === 'skipped' ? 'skipped' : 'success'
-          node.message = event.message ?? ''
+          node.message = event.message ? localizedRunMessage(event.message) : ''
         }
         if (event.type === 'node-skip') node.status = 'skipped'
         node.events.update.emit(null)
       }
     }
-    if (event.type === 'log' && event.message) {
-      runLog.value.push({ level: event.level ?? 'info', message: warningText(event.message) })
-      if (runLog.value.length > 200) runLog.value.splice(0, runLog.value.length - 200)
+    if (event.type === 'node-finish' && event.status === 'failed') {
+      const title = nodeDisplayTitle(event.nodeId ?? '')
+      const detail = event.message ? `${title}: ${localizedRunMessage(event.message)}` : title
+      pushRunLog('error', t('flow.execution_failed', { message: detail }))
     }
-    if (event.type === 'error' && event.message) {
-      runLog.value.push({ level: 'error', message: t(event.message) })
+    if (event.type === 'log' && event.message) {
+      pushRunLog(event.level ?? 'info', warningText(event.message))
+    }
+    if (event.type === 'error' && event.message && !event.nodeId) {
+      pushRunLog('error', localizedRunMessage(event.message))
     }
   }
+  const execution = runWorkflowGraph(model, {
+    executor: props.executor,
+    signal: controller.signal,
+    onEvent,
+    definitions: definitions.value,
+  })
+  void execution.catch(() => undefined)
+  let cancelListener: (() => void) | undefined
+  const cancelSignal = new Promise<null>((resolve) => {
+    cancelListener = () => resolve(null)
+    if (controller.signal.aborted) resolve(null)
+    else controller.signal.addEventListener('abort', cancelListener, { once: true })
+  })
   try {
-    const result = await runWorkflowGraph(model, {
-      executor: props.executor,
-      signal: controller.signal,
-      onEvent,
-      definitions: definitions.value,
-    })
-    if (runId !== runSequence) return
+    const completed = await Promise.race([execution, cancelSignal])
+    if (cancelListener) controller.signal.removeEventListener('abort', cancelListener)
+    if (disposed || runId !== runSequence) return
+    const result: YdWorkflowRunResult = completed ?? {
+      // Stop wins the race even if a host executor ignores the signal. | 即使宿主执行器忽略信号，停止也能立即收尾。
+      status: 'cancelled',
+      nodes: {},
+      startedAt,
+      finishedAt: Date.now(),
+    }
+    acceptingEvents = false
+    applyRunResult(result)
     emit('run', result)
     if (result.status === 'failed') {
-      runLog.value.push({ level: 'error', message: t('flow.execution_failed', { message: result.error ?? '' }) })
+      pushRunLog('error', t('flow.execution_failed', { message: executionErrorText(result.error) }))
     } else if (result.status === 'success') {
-      runLog.value.push({ level: 'info', message: t('flow.execution_finished') })
+      pushRunLog('info', t('flow.execution_finished'))
     }
   } finally {
+    acceptingEvents = false
     // A newer run may already own the state; only the current run cleans up.
     // 更新的运行可能已接管状态；仅当前运行负责清理。
-    if (runId === runSequence) {
+    if (!disposed && runId === runSequence) {
       running.value = false
       abortController = null
       // Execution updates statuses on the live graph; commit only if they reached the model.
@@ -871,13 +1383,15 @@ async function run(): Promise<void> {
 }
 
 function stop(): void {
+  // Stop aborts the signal but keeps the run generation, so this run emits its cancelled result.
+  // It never starts a second run and never lets an old run overwrite a newer one.
+  // 停止只中止信号并保留运行代次，使当前运行仍能发出取消结果；
+  // 不会启动新的运行，也不会让旧运行覆盖新运行。
   abortController?.abort()
-  runSequence += 1
-  running.value = false
-  abortController = null
 }
 
 function save(): void {
+  if (props.readonly || disposed) return
   // Saving is an explicit checkpoint: verify the live graph even without tracked events.
   // 保存是显式检查点：即使没有跟踪事件也要核对实时图。
   graphDirty = true
@@ -898,28 +1412,46 @@ async function onImportFile(event: Event): Promise<void> {
   const file = input.files?.[0]
   input.value = ''
   if (!file) return
+  // Reject oversized files before reading them into memory. | 读取前拒绝超大文件，避免占用内存。
+  if (file.size > MAX_IMPORT_BYTES) {
+    emit('import-error', `${t('flow.invalid')}: ${file.size}`)
+    return
+  }
   try {
     const text = await file.text()
-    const parsed = JSON.parse(text)
+    const parsed = JSON.parse(text) as unknown
     const normalized = normalizeWorkflowGraph(parsed)
     if (normalized.errors.length > 0) {
-      emit('import-error', normalized.errors.join(', '))
+      emit('import-error', normalized.errors.map(importErrorText).join('; '))
       return
     }
     loadModel(normalized.graph)
     commitGraph(true)
+    // Load warnings stay visible and are forwarded to hosts that log imports.
+    // 加载警告保持可见，并转发给需要记录导入结果的宿主。
+    if (warnings.value.length > 0) {
+      showIssues.value = true
+      emit('import-warning', [...warnings.value])
+    }
   } catch (error) {
-    emit('import-error', error instanceof Error ? error.message : String(error))
+    const detail = error instanceof Error ? error.message : String(error)
+    emit('import-error', `${t('flow.invalid_json')}: ${detail}`)
   }
 }
 
 function onCanvasKeydownCapture(event: KeyboardEvent): void {
   if (!props.readonly || isTypingTarget(event.target)) return
-  // BaklavaJS handles editing hotkeys (delete, undo, redo, copy) on its own element even in
-  // readonly mode. Intercept them before the editor sees the event, while keeping the
-  // read-only-safe shortcuts handled by onCanvasKeydown.
-  // BaklavaJS 即使处于只读模式也会在编辑器元素上处理删除、撤销、重做、复制等快捷键。
-  // 在编辑器接收事件前拦截，同时保留 onCanvasKeydown 中的只读安全快捷键。
+  const mod = event.ctrlKey || event.metaKey
+  const key = event.key.toLowerCase()
+  // BaklavaJS handles editing hotkeys on its own element even in readonly mode. Intercept only
+  // those keys so Enter/Space/arrows/Escape can still reach focused nodes and connections.
+  // BaklavaJS 即使只读也会在编辑器元素上处理编辑快捷键。仅拦截这些键，
+  // 让 Enter/Space/方向键/Escape 仍能到达聚焦的节点与连线。
+  const editingShortcut =
+    event.key === 'Delete' ||
+    event.key === 'Backspace' ||
+    (mod && ['z', 'y', 'x', 'v'].includes(key))
+  if (!editingShortcut) return
   event.stopPropagation()
   onCanvasKeydown(event)
 }
@@ -957,9 +1489,11 @@ function onCanvasKeydown(event: KeyboardEvent): void {
     redo()
   } else if ((event.key === 'Delete' || event.key === 'Backspace') && !props.readonly) {
     event.preventDefault()
-    deleteSelected()
+    if (focusedItem.value) deleteWorkflowItem(focusedItem.value)
+    else deleteSelected()
   } else if (event.key === 'Escape') {
     showIssues.value = false
+    clearWorkflowSelection()
   }
 }
 </script>
@@ -1106,6 +1640,7 @@ function onCanvasKeydown(event: KeyboardEvent): void {
       <div
         ref="canvasRef"
         class="yd-flow-canvas"
+        :aria-busy="running ? 'true' : undefined"
         @dragover.prevent
         @drop="onDrop"
         @keydown.capture="onCanvasKeydownCapture"
@@ -1123,14 +1658,20 @@ function onCanvasKeydown(event: KeyboardEvent): void {
               :arrow="edgeSetting(connection.id).arrow"
               :animated="edgeSetting(connection.id).animated"
               :selected="selectedEdgeId === connection.id"
+              :focused="focusedItem?.kind === 'edge' && focusedItem.id === connection.id"
+              :label="edgeAriaLabel(connection)"
+              :tabindex="edgeTabIndex(connection.id)"
+              @focus="onEdgeFocus(connection.id)"
+              @keydown="handleItemKeydown($event, { kind: 'edge', id: connection.id })"
               @click.stop="selectEdge(connection.id)"
             />
           </template>
         </BaklavaEditor>
+        <p class="sr-only" role="status" aria-live="polite">{{ canvasStatusText }}</p>
         <div v-if="readonly" class="pointer-events-none absolute inset-x-0 top-2 flex justify-center">
           <YdBadge tone="warning" variant="soft">{{ t('flow.readonly') }}</YdBadge>
         </div>
-        <div v-if="running" class="absolute bottom-2 left-2 flex items-center gap-2 rounded-control border border-border bg-surface px-2 py-1 text-xs text-muted shadow-raised" role="status">
+        <div v-if="running" class="absolute bottom-2 left-2 flex items-center gap-2 rounded-control border border-border bg-surface px-2 py-1 text-xs text-muted shadow-raised" role="status" aria-live="polite">
           <YdSpinner :size="12" />
           {{ t('flow.running') }}
         </div>
@@ -1186,6 +1727,16 @@ function onCanvasKeydown(event: KeyboardEvent): void {
             <div class="yd-field">
               <span class="yd-label">{{ t('flow.node_type') }}</span>
               <code class="yd-tag w-fit">{{ selectedNode.type }}</code>
+            </div>
+            <div v-if="selectedNode.message" class="yd-field">
+              <span class="yd-label">{{ t('flow.status') }}</span>
+              <p class="yd-hint break-words" :class="selectedNode.status === 'failed' ? 'text-danger' : undefined">
+                {{ selectedNode.message }}
+              </p>
+            </div>
+            <div v-if="typeof selectedNode.durationMs === 'number'" class="yd-field">
+              <span class="yd-label">{{ t('flow.duration') }}</span>
+              <span class="yd-numeric text-xs text-muted">{{ selectedNode.durationMs }} ms</span>
             </div>
             <template v-if="selectedDefinition">
               <div v-for="field in selectedDefinition.config" :key="field.key" class="yd-field">
@@ -1264,7 +1815,7 @@ function onCanvasKeydown(event: KeyboardEvent): void {
 
         <details v-if="runLog.length > 0" class="border-t border-border">
           <summary class="cursor-pointer px-3 py-2 text-xs font-medium text-muted">{{ t('flow.execution_log') }}</summary>
-          <div class="max-h-40 overflow-y-auto px-3 pb-2 font-mono text-[11px]">
+          <div class="max-h-40 overflow-y-auto px-3 pb-2 font-mono text-[11px]" role="log" aria-live="polite" aria-relevant="additions">
             <p v-for="(entry, index) in runLog" :key="index" :class="entry.level === 'error' ? 'text-danger' : entry.level === 'warn' ? 'text-warning' : 'text-muted'">
               {{ entry.message }}
             </p>
@@ -1273,19 +1824,19 @@ function onCanvasKeydown(event: KeyboardEvent): void {
       </aside>
     </div>
 
-    <section v-if="showIssues && (issues.length > 0 || warnings.length > 0)" class="yd-flow-issues" :aria-label="t('flow.validate')">
+    <section v-if="showIssues" class="yd-flow-issues" :aria-label="t('flow.validate')">
       <header class="flex items-center justify-between gap-2">
         <span class="flex items-center gap-2 text-xs font-medium">
           <YdBadge v-if="errorCount" tone="danger" variant="soft">{{ t('flow.errors', { count: errorCount }) }}</YdBadge>
           <YdBadge v-if="warningCount" tone="warning" variant="soft">{{ t('flow.warnings', { count: warningCount }) }}</YdBadge>
-          <span v-if="errorCount === 0 && warningCount === 0" class="text-success">{{ t('flow.validation_passed') }}</span>
+          <span v-if="errorCount === 0 && warningCount === 0 && warnings.length === 0" class="text-success">{{ t('flow.validation_passed') }}</span>
         </span>
         <button type="button" class="text-xs text-subtle" :aria-label="t('common.close')" @click="showIssues = false">
           <YdIcon name="x" :size="13" decorative />
         </button>
       </header>
       <ul class="mt-1 max-h-28 overflow-y-auto">
-        <li v-for="(issue, index) in issues" :key="`${issue.code}-${issue.nodeId ?? index}`">
+        <li v-for="(issue, index) in issues" :key="`${issue.code}-${issue.nodeId ?? ''}-${issue.edgeId ?? ''}-${JSON.stringify(issue.params ?? {})}-${index}`">
           <button
             type="button"
             class="flex w-full items-start gap-1.5 rounded px-1 py-0.5 text-left text-[11px]"
@@ -1307,5 +1858,29 @@ function onCanvasKeydown(event: KeyboardEvent): void {
     </footer>
 
     <input ref="importInput" type="file" accept="application/json,.json" class="hidden" @change="onImportFile" />
+
+    <YdConfirmDialog
+      v-model="deleteConfirmOpen"
+      :title="t('flow.confirm_delete', { count: deleteConfirmCount })"
+      @confirm="performDeleteSelected"
+    />
   </div>
 </template>
+
+<style scoped>
+/* Keyboard focus stays visible without decorative pointer hover. | 键盘焦点可见，但不做指针悬停装饰。 */
+.yd-flow-canvas :deep(.baklava-node:focus-visible) {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.yd-flow-canvas :deep(.yd-flow-connection:focus-visible) {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 4px;
+  border-radius: var(--radius-control);
+}
+
+.yd-flow-canvas :deep(.yd-flow-connection:focus-visible .baklava-connection) {
+  stroke: var(--color-primary);
+}
+</style>

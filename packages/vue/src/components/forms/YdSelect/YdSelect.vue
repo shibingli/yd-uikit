@@ -27,7 +27,7 @@ const TOUCH_ROW_HEIGHT = 44
 
 type SelectRow =
   | { kind: 'group'; key: string; label: string }
-  | { kind: 'option'; key: string; option: YdSelectOption; index: number }
+  | { kind: 'option'; key: string; option: YdSelectOption; index: number; group?: string }
 
 interface RenderedRow {
   key: string
@@ -56,6 +56,7 @@ const props = withDefaults(
     loading?: boolean
     maxTagCount?: number
     ariaLabel?: string
+    ariaLabelledby?: string
     ariaDescribedby?: string
   }>(),
   {
@@ -74,6 +75,7 @@ const props = withDefaults(
     loading: false,
     maxTagCount: 3,
     ariaLabel: undefined,
+    ariaLabelledby: undefined,
     ariaDescribedby: undefined,
   },
 )
@@ -192,6 +194,7 @@ const rows = computed<SelectRow[]>(() => {
       key: `option-${optionIndex}-${String(option.value)}`,
       option,
       index: optionIndex,
+      group: group || undefined,
     })
     optionIndex += 1
   }
@@ -305,6 +308,64 @@ function virtualRowStyle(entry: RenderedRow): Record<string, string> | undefined
     boxSizing: 'border-box',
   }
 }
+
+type SelectOptionRow = Extract<SelectRow, { kind: 'option' }>
+type RenderedOptionRow = RenderedRow & { row: SelectOptionRow }
+
+function isOptionEntry(entry: RenderedRow): entry is RenderedOptionRow {
+  return entry.row.kind === 'option'
+}
+
+// Virtual rows have no group shells, so the group name joins the option's accessible name.
+// 虚拟行没有分组外壳，因此将组名并入选项的可访问名称。
+function virtualOptionLabel(entry: RenderedRow): string | undefined {
+  if (entry.row.kind !== 'option') return undefined
+  const group = entry.row.group
+  if (!group) return undefined
+  const description = entry.row.option.description
+  return description
+    ? `${group} · ${entry.row.option.label}, ${description}`
+    : `${group} · ${entry.row.option.label}`
+}
+
+interface RenderedGroup {
+  key: string
+  label: string
+  labelId: string
+  rows: RenderedOptionRow[]
+}
+
+// Non-virtual lists group options so screen readers announce each category label.
+// 非虚拟列表按分组包裹选项，使屏幕阅读器播报分组标签。
+const renderedGroups = computed<RenderedGroup[]>(() => {
+  if (virtualized.value) return []
+  const groups: RenderedGroup[] = []
+  let current: RenderedGroup | null = null
+  for (const entry of renderedRows.value) {
+    if (entry.row.kind === 'group') {
+      current = {
+        key: entry.key,
+        label: entry.row.label,
+        labelId: `${listboxId}-group-${entry.rowIndex}`,
+        rows: [],
+      }
+      groups.push(current)
+      continue
+    }
+    if (!current) {
+      current = {
+        key: `ungrouped-${groups.length}`,
+        label: '',
+        labelId: `${listboxId}-group-ungrouped-${groups.length}`,
+        rows: [],
+      }
+      groups.push(current)
+    }
+    if (!isOptionEntry(entry)) continue
+    current.rows.push(entry)
+  }
+  return groups
+})
 
 // Filtering and async results can change a row's kind at the same index.
 // 筛选与异步结果可能改变同一索引处的行类型，因此重建尺寸表。
@@ -476,7 +537,9 @@ function scrollActiveIntoView(): void {
     return
   }
   const id = optionId(activeIndex.value)
-  document.getElementById(id)?.scrollIntoView({ block: 'nearest' })
+  // Tests and older engines may not implement scrollIntoView.
+  // 测试环境与旧引擎可能未实现 scrollIntoView。
+  document.getElementById(id)?.scrollIntoView?.({ block: 'nearest' })
 }
 
 function scrollOptionRowIntoView(optionIndex: number): void {
@@ -584,6 +647,17 @@ function onTriggerKeydown(event: KeyboardEvent): void {
     moveToEdge('end')
     return
   }
+  // Keyboard parity for the pointer-only clear and tag controls.
+  // 为仅支持指针的清除与标签控件补齐键盘操作。
+  if (
+    hasSelection.value &&
+    props.clearable &&
+    (key === 'Delete' || (key === 'Backspace' && (event.ctrlKey || event.metaKey)))
+  ) {
+    event.preventDefault()
+    clear()
+    return
+  }
   if (key === 'Backspace' && props.multiple && !query.value && hasSelection.value) {
     event.preventDefault()
     removeValue(selectedValues.value[selectedValues.value.length - 1])
@@ -641,6 +715,15 @@ function onSearchKeydown(event: KeyboardEvent): void {
     moveToEdge('end')
     return
   }
+  if (
+    hasSelection.value &&
+    props.clearable &&
+    (key === 'Delete' || (key === 'Backspace' && (event.ctrlKey || event.metaKey)))
+  ) {
+    event.preventDefault()
+    clear()
+    return
+  }
   if (key === 'Backspace' && !query.value && props.multiple && hasSelection.value) {
     event.preventDefault()
     removeValue(selectedValues.value[selectedValues.value.length - 1])
@@ -683,7 +766,8 @@ defineExpose({
       aria-haspopup="listbox"
       :aria-expanded="isOpen ? 'true' : 'false'"
       :aria-controls="isOpen ? listboxId : undefined"
-      :aria-label="ariaLabel"
+      :aria-label="ariaLabelledby ? undefined : ariaLabel"
+      :aria-labelledby="ariaLabelledby"
       :aria-describedby="ariaDescribedby"
       :aria-invalid="invalid ? 'true' : undefined"
       :aria-required="required ? 'true' : undefined"
@@ -692,6 +776,9 @@ defineExpose({
         isOpen && activeIndex >= 0 && !(searchable || search) ? optionId(activeIndex) : undefined
       "
       :aria-busy="busy ? 'true' : undefined"
+      :aria-keyshortcuts="
+        hasSelection && clearable ? 'Delete Control+Backspace' : undefined
+      "
       @click="togglePanel"
       @keydown="onTriggerKeydown"
     >
@@ -762,6 +849,7 @@ defineExpose({
             class="yd-input"
             type="search"
             role="combobox"
+            :aria-label="t('select.search_placeholder')"
             aria-autocomplete="list"
             :aria-expanded="'true'"
             :aria-controls="listboxId"
@@ -782,18 +870,73 @@ defineExpose({
           v-yd-style="virtualized ? { paddingTop: '0', paddingBottom: '0' } : undefined"
           @scroll.passive="onOptionsScroll"
         >
+          <template v-if="!virtualized">
+            <div
+              v-for="group in renderedGroups"
+              :key="group.key"
+              class="yd-select-group"
+              role="group"
+              :aria-labelledby="group.label ? group.labelId : undefined"
+            >
+              <div v-if="group.label" :id="group.labelId" class="yd-menu-label">
+                {{ group.label }}
+              </div>
+              <div
+                v-for="entry in group.rows"
+                :id="optionId(entry.row.index)"
+                :key="entry.key"
+                class="yd-menu-item"
+                role="option"
+                :aria-selected="selectedSet.has(entry.row.option.value) ? 'true' : 'false'"
+                :aria-disabled="entry.row.option.disabled ? 'true' : undefined"
+                :data-active="activeIndex === entry.row.index ? 'true' : undefined"
+                @mouseenter="!entry.row.option.disabled && (activeIndex = entry.row.index)"
+                @mousedown.prevent
+                @click="choose(entry.row.option)"
+              >
+                <YdIcon
+                  v-if="entry.row.option.icon"
+                  :name="entry.row.option.icon"
+                  :size="15"
+                  decorative
+                  class="text-subtle"
+                />
+                <span class="min-w-0 flex-1">
+                  <slot
+                    name="option"
+                    :option="entry.row.option"
+                    :selected="selectedSet.has(entry.row.option.value)"
+                  >
+                    <span class="block truncate">{{ entry.row.option.label }}</span>
+                    <span
+                      v-if="entry.row.option.description"
+                      class="block truncate text-xs text-subtle"
+                    >
+                      {{ entry.row.option.description }}
+                    </span>
+                  </slot>
+                </span>
+                <YdIcon
+                  v-if="selectedSet.has(entry.row.option.value)"
+                  name="check"
+                  :size="14"
+                  decorative
+                  class="yd-option-check"
+                />
+              </div>
+            </div>
+          </template>
           <div
-            v-if="renderedRows.length > 0"
-            :data-yd-select-virtual="virtualized ? 'true' : undefined"
-            :class="virtualized ? 'relative w-full' : undefined"
-            v-yd-style="
-              virtualized ? { height: `${totalSize}px`, flexShrink: '0' } : { display: 'contents' }
-            "
+            v-else-if="renderedRows.length > 0"
+            data-yd-select-virtual="true"
+            class="relative w-full"
+            v-yd-style="{ height: `${totalSize}px`, flexShrink: '0' }"
           >
             <template v-for="entry in renderedRows" :key="entry.key">
               <div
                 v-if="entry.row.kind === 'group'"
                 class="yd-menu-label"
+                role="presentation"
                 v-yd-style="virtualRowStyle(entry)"
               >
                 {{ entry.row.label }}
@@ -803,10 +946,11 @@ defineExpose({
                 :id="optionId(entry.row.index)"
                 class="yd-menu-item"
                 role="option"
+                :aria-label="virtualOptionLabel(entry)"
                 :aria-selected="selectedSet.has(entry.row.option.value) ? 'true' : 'false'"
                 :aria-disabled="entry.row.option.disabled ? 'true' : undefined"
-                :aria-setsize="virtualized ? displayOptions.length : undefined"
-                :aria-posinset="virtualized ? entry.row.index + 1 : undefined"
+                :aria-setsize="displayOptions.length"
+                :aria-posinset="entry.row.index + 1"
                 :data-active="activeIndex === entry.row.index ? 'true' : undefined"
                 v-yd-style="virtualRowStyle(entry)"
                 @mouseenter="!entry.row.option.disabled && (activeIndex = entry.row.index)"
@@ -845,9 +989,13 @@ defineExpose({
               </div>
             </template>
           </div>
-          <div v-if="displayOptions.length === 0" class="px-3 py-6 text-center text-sm text-subtle">
-            {{ busy ? t('select.loading') : t('select.no_options') }}
-          </div>
+        </div>
+        <div
+          v-if="displayOptions.length === 0"
+          class="px-3 py-6 text-center text-sm text-subtle"
+          role="status"
+        >
+          {{ busy ? t('select.loading') : t('select.no_options') }}
         </div>
         <div
           v-if="loading"

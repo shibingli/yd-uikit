@@ -30,9 +30,20 @@ const props = withDefaults(
   },
 )
 
+defineSlots<{
+  label?: () => unknown
+  default?: (scope: {
+    id: string
+    labelId: string
+    describedby: string | undefined
+    invalid: boolean
+  }) => unknown
+}>()
+
 const { t } = useYdI18n()
 const autoId = useId()
 const controlId = computed(() => props.id ?? `yd-field-${autoId}`)
+const labelId = computed(() => `${controlId.value}-label`)
 const hintId = computed(() => `${controlId.value}-hint`)
 const errorId = computed(() => `${controlId.value}-error`)
 const describedby = computed(() =>
@@ -47,6 +58,7 @@ const labelText = computed(() => props.label)
   <div class="yd-field">
     <label
       v-if="label || $slots.label"
+      :id="labelId"
       class="yd-label"
       :class="labelHidden ? 'sr-only' : undefined"
       :for="forId ?? controlId"
@@ -55,7 +67,12 @@ const labelText = computed(() => props.label)
       <slot name="label">{{ labelText }}</slot>
       <span v-if="optional" class="text-xs font-normal text-subtle">({{ t('common.optional') }})</span>
     </label>
-    <slot :id="controlId" :describedby="describedby" :invalid="Boolean(error)" />
+    <slot
+      :id="controlId"
+      :label-id="labelId"
+      :describedby="describedby"
+      :invalid="Boolean(error)"
+    />
     <p v-if="hint && !error" :id="hintId" class="yd-hint">{{ hint }}</p>
     <p v-if="error" :id="errorId" class="yd-error-text" role="alert">
       <YdIcon name="circle-exclamation-point" :size="13" decorative class="mt-0.5 shrink-0" />

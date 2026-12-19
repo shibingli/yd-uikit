@@ -311,14 +311,14 @@ function formatNumber(value: unknown): string {
           <template #header>
             <div class="flex w-full flex-wrap items-center justify-between gap-2">
               <h3 class="text-sm font-semibold">{{ t('data.trend_title') }}</h3>
-              <div class="yd-segmented">
+              <div class="yd-segmented" role="group" :aria-label="t('data.chart_title')">
                 <button
                   v-for="type in (['line', 'area', 'bar', 'pie'] as const)"
                   :key="type"
                   type="button"
                   class="yd-tab px-2.5 text-xs"
                   :data-variant="'segment'"
-                  :aria-selected="chartType === type ? 'true' : 'false'"
+                  :aria-pressed="chartType === type ? 'true' : 'false'"
                   @click="chartType = type"
                 >
                   {{ chartTypeLabel(type) }}

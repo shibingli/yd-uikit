@@ -151,6 +151,8 @@ pnpm typecheck
 pnpm test
 pnpm build
 pnpm verify         # lint + typecheck + test + build + types/fonts/offline/icons/size
+pnpm test:e2e:install # 安装 Chromium（首次）
+pnpm test:e2e         # Playwright 响应式 + axe 浏览器回归
 ```
 
 Windows 使用 PowerShell 7（`pwsh`），UTF-8 无 BOM；详见 `AGENTS.md`。

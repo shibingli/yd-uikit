@@ -259,7 +259,7 @@ const actionsColumnStyle = computed(() =>
         <col v-if="hasActions" class="yd-table-actions-col" v-yd-style="actionsColumnStyle" />
       </colgroup>
       <thead :class="stickyHeader ? 'sticky top-0 z-[1]' : undefined">
-        <tr>
+        <tr aria-rowindex="1">
           <th v-if="selectable" scope="col" class="w-11">
             <YdCheckbox
               :model-value="allSelected"
@@ -344,6 +344,7 @@ const actionsColumnStyle = computed(() =>
           <tr
             v-for="entry in displayRows"
             :key="entry.key"
+            :aria-rowindex="entry.index + 2"
             :data-selected="selectedSet.has(rowId(entry.row, entry.index)) ? 'true' : undefined"
             v-yd-style="virtualEnabled ? { height: `${rowHeight}px` } : undefined"
             :tabindex="clickable ? 0 : undefined"

@@ -189,7 +189,14 @@ defineExpose({ next, previous, goTo, validateCurrent })
         </li>
       </ol>
       <div v-if="showProgress" class="mt-3">
-        <div class="h-1 overflow-hidden rounded-full bg-surface-3" role="progressbar" :aria-valuenow="progress" aria-valuemin="0" aria-valuemax="100">
+        <div
+          class="h-1 overflow-hidden rounded-full bg-surface-3"
+          role="progressbar"
+          :aria-label="t('wizard.progress', { percent: progress })"
+          :aria-valuenow="progress"
+          aria-valuemin="0"
+          aria-valuemax="100"
+        >
           <div class="h-full rounded-full bg-primary transition-[width]" v-yd-style="{ width: `${progress}%` }" />
         </div>
       </div>
