@@ -258,6 +258,14 @@ describe('CSP style restoration', () => {
   })
 })
 
+describe('Markdown code languages', () => {
+  it('highlights C code blocks', () => {
+    const html = renderMarkdown('```c\nint main(void) { return 0; }\n```')
+    expect(html).toContain('<pre')
+    expect(html).toContain('hljs')
+  })
+})
+
 describe('Mermaid encoding safety', () => {
   it('keeps rendering when Mermaid source contains a lone surrogate', () => {
     const broken = String.fromCharCode(0xd800)

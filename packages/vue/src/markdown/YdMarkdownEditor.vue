@@ -158,13 +158,13 @@ function insertBlock(text: string): void {
 function runAction(action: string): void {
   switch (action) {
     case 'bold':
-      insertText('**', '**', 'text')
+      insertText('**', '**', t('markdown.insert_text'))
       break
     case 'italic':
-      insertText('*', '*', 'text')
+      insertText('*', '*', t('markdown.insert_text'))
       break
     case 'strike':
-      insertText('~~', '~~', 'text')
+      insertText('~~', '~~', t('markdown.insert_text'))
       break
     case 'h1':
       prefixLines('# ')
@@ -176,16 +176,16 @@ function runAction(action: string): void {
       prefixLines('> ')
       break
     case 'code':
-      insertText('`', '`', 'code')
+      insertText('`', '`', t('markdown.insert_code'))
       break
     case 'codeblock':
       insertBlock('```ts\n\n```')
       break
     case 'link':
-      insertText('[', '](https://)', 'link')
+      insertText('[', '](https://)', t('markdown.insert_link'))
       break
     case 'image':
-      insertText('![', '](https://)', 'image')
+      insertText('![', '](https://)', t('markdown.insert_image'))
       break
     case 'list':
       prefixLines('- ')
@@ -391,9 +391,9 @@ defineExpose({ focus: () => textareaRef.value?.focus() })
 
     <YdDialog v-model="formulaOpen" :title="t('markdown.formula')" size="sm">
       <div class="flex flex-col gap-3">
-        <label class="yd-label" for="yd-formula-input">{{ t('markdown.formula') }}</label>
+        <label class="yd-label" :for="`${editorId}-formula`">{{ t('markdown.formula') }}</label>
         <YdInput
-          id="yd-formula-input"
+          :id="`${editorId}-formula`"
           v-model="formulaValue"
           :placeholder="t('markdown.formula_placeholder')"
           @enter="insertFormula"

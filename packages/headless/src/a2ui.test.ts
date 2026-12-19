@@ -1,6 +1,8 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   A2UI_LIMITS,
+  A2UI_WARNING_CODES,
+  collectA2uiValueWarnings,
   createA2uiStore,
   joinA2uiPath,
   mapA2uiIcon,
@@ -141,6 +143,107 @@ describe('A2UI store', () => {
     expect(payload?.action.timestamp).toMatch(/^\d{4}-\d{2}-\d{2}T/)
   })
 
+  it('resolves functionCall arguments recursively against the current data model', () => {
+    const store = createA2uiStore()
+    store.process({
+      createSurface: {
+        surfaceId: 'fn',
+        dataModel: {
+          user: { name: 'Ada' },
+          tags: ['alpha', 'beta'],
+        },
+        components: [{ id: 'root', component: 'Column' }],
+      },
+    })
+    const sourceArgs = {
+      name: { '@path': '/user/name' },
+      fixed: { literalString: 'fixed' },
+      count: { literalNumber: 2 },
+      enabled: { literalBoolean: true },
+      nested: { user: { '@path': '/user' }, flags: [true, { literalBoolean: false }] },
+      list: [{ '@path': '/user/name' }, { literalString: 'tail' }],
+    }
+    const payload = store.buildAction('fn', 'save', {
+      functionCall: { call: 'persist', args: sourceArgs },
+    })
+    expect(payload).not.toBeNull()
+    const functionCall = payload && 'functionCall' in payload ? payload.functionCall : undefined
+    expect(functionCall).toEqual({
+      call: 'persist',
+      args: {
+        name: 'Ada',
+        fixed: 'fixed',
+        count: 2,
+        enabled: true,
+        nested: { user: { name: 'Ada' }, flags: [true, false] },
+        list: ['Ada', 'tail'],
+      },
+    })
+    // Resolution returns a copy; the source action is never mutated.
+    // 解析返回副本；源动作不会被原地修改。
+    expect(sourceArgs.name).toEqual({ '@path': '/user/name' })
+    expect(store.warnings).toEqual([])
+
+    const scoped = store.buildAction(
+      'fn',
+      'save',
+      { functionCall: { call: 'rename', args: { name: { '@path': 'name' } } } },
+      '/user',
+    )
+    const scopedCall = scoped && 'functionCall' in scoped ? scoped.functionCall : undefined
+    expect(scopedCall?.args).toEqual({ name: 'Ada' })
+  })
+
+  it('reports unknown actions and invalid functionCall payloads explicitly', () => {
+    const store = createA2uiStore()
+    store.process({
+      createSurface: {
+        surfaceId: 'bad',
+        components: [{ id: 'root', component: 'Column' }],
+      },
+    })
+    expect(
+      store.buildAction('bad', 'root', {
+        functionCall: { args: { name: { '@path': '/name' } } },
+      }),
+    ).toBeNull()
+    expect(store.warnings).toContain(A2UI_WARNING_CODES.invalidFunctionCall)
+
+    expect(store.buildAction('bad', 'root', { mystery: true })).toBeNull()
+    expect(store.buildAction('bad', 'root', { event: { name: '' } })).toBeNull()
+    expect(store.warnings).toContain(A2UI_WARNING_CODES.unknownAction)
+
+    // Missing action stays valid and does not pollute the warning log.
+    // 缺少动作仍是合法状态，不会污染警告日志。
+    expect(store.buildAction('bad', 'root', undefined)).toBeNull()
+    expect(store.warnings).toEqual([
+      A2UI_WARNING_CODES.invalidFunctionCall,
+      A2UI_WARNING_CODES.unknownAction,
+    ])
+  })
+
+  it('degrades unsupported @call values with an observable warning', () => {
+    const sink = vi.fn()
+    expect(resolveA2uiValue({ '@call': { name: 'now' } }, {}, '', 0, sink)).toBeUndefined()
+    expect(sink).toHaveBeenCalledWith(A2UI_WARNING_CODES.unresolvedCall)
+    expect(
+      collectA2uiValueWarnings({
+        label: { '@call': 'now' },
+        items: [{ '@path': '/items' }],
+      }),
+    ).toEqual([A2UI_WARNING_CODES.unresolvedCall])
+
+    const store = createA2uiStore()
+    const result = store.process({
+      createSurface: {
+        surfaceId: 'call',
+        components: [{ id: 'root', component: 'Text', text: { '@call': 'now' } }],
+      },
+    })
+    expect(result.warnings).toContain(A2UI_WARNING_CODES.unresolvedCall)
+    expect(store.warnings).toContain(A2UI_WARNING_CODES.unresolvedCall)
+  })
+
   it('rejects unsupported messages without throwing', () => {
     const store = createA2uiStore()
     const result = store.process({ nonsense: true })
@@ -219,5 +322,27 @@ describe('A2UI store', () => {
     expect(store.getSurfaceVersion('a')).toBe(versionA)
     expect(store.getSurfaceVersion('b')).toBeGreaterThan(versionB)
     expect(store.version).toBeGreaterThan(0)
+  })
+
+  it('bounds surface ids, theme payloads and releases versions on delete', () => {
+    const store = createA2uiStore()
+    const longId = 's'.repeat(A2UI_LIMITS.idLength + 1)
+    const rejected = store.process({ createSurface: { surfaceId: longId } })
+    expect(rejected.errors.length).toBeGreaterThan(0)
+    expect(store.getSurface(longId)).toBeUndefined()
+
+    const hugeTheme: Record<string, string> = {}
+    for (let index = 0; index <= A2UI_LIMITS.objectKeys; index += 1) {
+      hugeTheme[`key_${index}`] = 'value'
+    }
+    const bounded = store.process({
+      createSurface: { surfaceId: 'safe', catalogId: 'basic', theme: hugeTheme },
+    })
+    expect(bounded.errors.join(' ')).toContain('a2ui_theme_too_large')
+    expect(store.getSurface('safe')?.theme).toEqual({})
+
+    store.process({ deleteSurface: { surfaceId: 'safe' } })
+    expect(store.getSurface('safe')).toBeUndefined()
+    expect(store.getSurfaceVersion('safe')).toBe(0)
   })
 })

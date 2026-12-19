@@ -2,13 +2,18 @@ import { describe, expect, it } from 'vitest'
 import { Editor, Graph, type IBaklavaViewModel } from 'baklavajs'
 import {
   BUILTIN_WORKFLOW_NODES,
+  createEmptyWorkflowGraph,
   createWorkflowEdge,
   createWorkflowNode,
   validateWorkflowGraph,
   type YdWorkflowGraph,
+  type YdWorkflowNodeDefinition,
 } from '@yd-uikit/headless'
 import {
   applyWorkflowToBaklava,
+  createWorkflowNodeInstance,
+  findIntroducedConnectionIssues,
+  getWorkflowNodeConstructor,
   graphToWorkflow,
   registerWorkflowNodeTypes,
 } from './nodes'
@@ -114,6 +119,91 @@ describe('workflow Baklava conversion', () => {
     expect(projected.metadata).toEqual({ owner: 'team', tags: ['a'] })
   })
 
+  it('falls back to built-in definitions when only custom definitions are supplied', () => {
+    const editor = new Editor()
+    const customDefinition: YdWorkflowNodeDefinition = {
+      type: 'custom-step',
+      category: 'custom',
+      labelKey: 'flow.custom',
+      icon: 'blocks',
+      color: '#475467',
+      inputs: [{ id: 'in', labelKey: 'flow.inputs' }],
+      outputs: [{ id: 'out', labelKey: 'flow.outputs' }],
+      config: [],
+    }
+    registerWorkflowNodeTypes(editor, [customDefinition])
+    const viewModel = viewModelFor(editor)
+    const source = sampleGraph()
+    for (const node of source.nodes) node.title = ''
+    const applied = applyWorkflowToBaklava(
+      viewModel,
+      source,
+      [customDefinition],
+      (definition) => `localized:${definition.type}`,
+    )
+    // start/end are not in the custom catalogue but must still resolve. | 自定义目录只含一个类型，start/end 仍须解析。
+    expect(applied.warnings).toEqual([])
+    expect(applied.added).toBe(3)
+    const live = viewModel.displayedGraph
+    expect(live.findNodeById('start')?.title).toBe('localized:start')
+    expect(live.findNodeById('agent')?.title).toBe('localized:agent')
+    expect(live.findNodeById('end')?.title).toBe('localized:end')
+  })
+
+  it('localises empty and label-key titles while preserving explicit titles', () => {
+    const editor = new Editor()
+    registerWorkflowNodeTypes(editor, BUILTIN_WORKFLOW_NODES)
+    const viewModel = viewModelFor(editor)
+    const source = sampleGraph()
+    source.nodes[0].title = ''
+    source.nodes[1].title = '智能体'
+    source.nodes[2].title = 'flow.end'
+    applyWorkflowToBaklava(viewModel, source, BUILTIN_WORKFLOW_NODES, (definition) =>
+      definition.type === 'start' ? '开始' : definition.type === 'end' ? '结束' : '智能体',
+    )
+    const live = viewModel.displayedGraph
+    expect(live.findNodeById('start')?.title).toBe('开始')
+    expect(live.findNodeById('agent')?.title).toBe('智能体')
+    expect(live.findNodeById('end')?.title).toBe('结束')
+  })
+
+  it('caches constructors by definition content, not by type', () => {
+    const first: YdWorkflowNodeDefinition = {
+      type: 'cache-node',
+      category: 'custom',
+      labelKey: 'flow.custom',
+      icon: 'blocks',
+      color: '#475467',
+      inputs: [{ id: 'alpha', labelKey: 'flow.inputs' }],
+      outputs: [{ id: 'out', labelKey: 'flow.outputs' }],
+      config: [],
+    }
+    const second: YdWorkflowNodeDefinition = {
+      ...first,
+      inputs: [{ id: 'beta', labelKey: 'flow.inputs' }],
+    }
+    const FirstConstructor = getWorkflowNodeConstructor(first)
+    const SecondConstructor = getWorkflowNodeConstructor(second)
+    expect(SecondConstructor).not.toBe(FirstConstructor)
+    // Identical content reuses the cached constructor. | 内容相同则复用缓存构造器。
+    expect(getWorkflowNodeConstructor({ ...first })).toBe(FirstConstructor)
+    const firstNode = new FirstConstructor() as { inputs: Record<string, unknown> }
+    const secondNode = new SecondConstructor() as { inputs: Record<string, unknown> }
+    expect(Object.keys(firstNode.inputs)).toEqual(['alpha'])
+    expect(Object.keys(secondNode.inputs)).toEqual(['beta'])
+  })
+
+  it('gives each node independent default config objects', () => {
+    const definition = BUILTIN_WORKFLOW_NODES.find((item) => item.type === 'action')
+    if (!definition) throw new Error('action definition missing')
+    const first = createWorkflowNodeInstance(definition, 'a', { x: 0, y: 0 })
+    const second = createWorkflowNodeInstance(definition, 'b', { x: 0, y: 0 })
+    expect(first.config.params).not.toBe(second.config.params)
+    const params = first.config.params as Record<string, unknown>
+    params.injected = true
+    expect(second.config.params).toEqual({})
+  })
+
   it('returns independent config clones even when serialization is cached', () => {
     const editor = new Editor()
     registerWorkflowNodeTypes(editor, BUILTIN_WORKFLOW_NODES)
@@ -131,5 +221,122 @@ describe('workflow Baklava conversion', () => {
     expect(secondAgent).not.toBe(firstAgent)
     expect(secondAgent.config).not.toBe(firstAgent.config)
     expect(secondAgent.config.prompt).toBe('分析')
+  })
+})
+
+describe('workflow connection validation', () => {
+  function baseGraph(): YdWorkflowGraph {
+    const start = createWorkflowNode('start', { x: 0, y: 0 }, { id: 'start' })
+    const first = createWorkflowNode('action', { x: 200, y: 0 }, {
+      id: 'first',
+      config: { name: 'First' },
+    })
+    const second = createWorkflowNode('action', { x: 400, y: 0 }, {
+      id: 'second',
+      config: { name: 'Second' },
+    })
+    const end = createWorkflowNode('end', { x: 600, y: 0 }, { id: 'end' })
+    return {
+      version: 1,
+      id: 'graph',
+      name: 'Connection validation',
+      nodes: [start, first, second, end],
+      edges: [
+        createWorkflowEdge('start', 'out', 'first', 'in'),
+        createWorkflowEdge('first', 'out', 'second', 'in'),
+        createWorkflowEdge('second', 'out', 'end', 'in'),
+      ],
+    }
+  }
+
+  it('accepts a connection that introduces no new error', () => {
+    const graph = baseGraph()
+    const edge = createWorkflowEdge('start', 'out', 'end', 'in')
+    graph.edges.push(edge)
+    expect(findIntroducedConnectionIssues(graph, edge.id, BUILTIN_WORKFLOW_NODES)).toEqual([])
+  })
+
+  it('detects a self-loop introduced by a connection', () => {
+    const graph = baseGraph()
+    const edge = createWorkflowEdge('first', 'out', 'first', 'in')
+    graph.edges.push(edge)
+    const codes = findIntroducedConnectionIssues(graph, edge.id, BUILTIN_WORKFLOW_NODES).map(
+      (issue) => issue.code,
+    )
+    expect(codes).toContain('self_loop')
+  })
+
+  it('detects a cycle introduced by a connection', () => {
+    const graph = baseGraph()
+    const edge = createWorkflowEdge('second', 'out', 'first', 'in')
+    graph.edges.push(edge)
+    const codes = findIntroducedConnectionIssues(graph, edge.id, BUILTIN_WORKFLOW_NODES).map(
+      (issue) => issue.code,
+    )
+    expect(codes).toContain('cycle')
+  })
+
+  it('detects cardinality overflow introduced by a connection', () => {
+    const graph = createEmptyWorkflowGraph()
+    const start = graph.nodes[0]
+    const end = graph.nodes[1]
+    const condition = createWorkflowNode('condition', { x: 200, y: 0 }, {
+      id: 'condition',
+      config: { expression: 'true' },
+    })
+    const other = createWorkflowNode('webhook', { x: 0, y: 200 }, {
+      id: 'webhook',
+      config: { url: 'https://example.com/hook', method: 'POST' },
+    })
+    graph.nodes = [start, other, condition, end]
+    const existing = createWorkflowEdge(start.id, 'out', condition.id, 'in')
+    const offending = createWorkflowEdge(other.id, 'out', condition.id, 'in')
+    graph.edges = [existing, offending, createWorkflowEdge(condition.id, 'true', end.id, 'in')]
+    const codes = findIntroducedConnectionIssues(
+      graph,
+      offending.id,
+      BUILTIN_WORKFLOW_NODES,
+    ).map((issue) => issue.code)
+    expect(codes).toContain('cardinality')
+  })
+
+  it('detects incompatible port types introduced by a connection', () => {
+    const stringDefinition: YdWorkflowNodeDefinition = {
+      type: 'string-source',
+      category: 'io',
+      labelKey: 'flow.custom',
+      icon: 'blocks',
+      color: '#475467',
+      inputs: [],
+      outputs: [{ id: 'out', labelKey: 'flow.outputs', dataType: 'string' }],
+      config: [],
+    }
+    const numberDefinition: YdWorkflowNodeDefinition = {
+      type: 'number-target',
+      category: 'io',
+      labelKey: 'flow.custom',
+      icon: 'blocks',
+      color: '#475467',
+      inputs: [{ id: 'in', labelKey: 'flow.inputs', dataType: 'number' }],
+      outputs: [],
+      config: [],
+    }
+    const definitions = [stringDefinition, numberDefinition]
+    const graph: YdWorkflowGraph = {
+      version: 1,
+      id: 'types',
+      name: 'Types',
+      nodes: [
+        createWorkflowNode('string-source', { x: 0, y: 0 }, { id: 'source' }, definitions),
+        createWorkflowNode('number-target', { x: 200, y: 0 }, { id: 'target' }, definitions),
+      ],
+      edges: [createWorkflowEdge('source', 'out', 'target', 'in')],
+    }
+    const codes = findIntroducedConnectionIssues(
+      graph,
+      graph.edges[0].id,
+      definitions,
+    ).map((issue) => issue.code)
+    expect(codes).toContain('port_type')
   })
 })

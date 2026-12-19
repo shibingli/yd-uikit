@@ -2,7 +2,13 @@
  * Dependency-free SVG charts sharing the token palette and an accessible data table.
  * 无依赖 SVG 图表，共享 Token 色板并提供可访问数据表。
  */
-import { useRef } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react'
 import { YdEmptyState } from './feedback'
 import { YdSkeleton, YdSpinner } from './primitives'
 import { useYdI18n } from './provider'
@@ -130,6 +136,39 @@ export function YdChart({
   const label = ariaLabel || t('chart.label')
   const format = (value: number): string =>
     formatValue ? formatValue(value) : controller.formatNumber(value, { maximumFractionDigits: 2 })
+  const figureRef = useRef<HTMLElement | null>(null)
+  const svgRef = useRef<SVGSVGElement | null>(null)
+  const tooltipRef = useRef<HTMLDivElement | null>(null)
+  const [hoverIndex, setHoverIndex] = useState<number | null>(null)
+  const [hoverX, setHoverX] = useState(0)
+  const [focusIndex, setFocusIndex] = useState<number | null>(null)
+  const [narrow, setNarrow] = useState(false)
+  const hoverFrame = useRef<number | null>(null)
+  const pendingHover = useRef<{ index: number; x: number } | null>(null)
+
+  useEffect(() => {
+    const element = figureRef.current
+    if (!element) return
+    // Container-based detection complements the viewport media query in components.css.
+    // 基于容器的检测补充 components.css 中按视口宽度生效的媒体查询。
+    const update = () => setNarrow(element.clientWidth > 0 && element.clientWidth < 480)
+    update()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update)
+      return () => window.removeEventListener('resize', update)
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(
+    () => () => {
+      if (hoverFrame.current !== null) cancelAnimationFrame(hoverFrame.current)
+    },
+    [],
+  )
+
   const chartType = type
   const isPie = chartType === 'pie'
   const innerWidth = CHART_WIDTH - CHART_PADDING.left - CHART_PADDING.right
@@ -139,6 +178,26 @@ export function YdChart({
     .flatMap((item) => item.values)
     .filter((value) => Number.isFinite(value))
   const hasData = flatValues.length > 0 && categories.length > 0
+
+  useEffect(() => {
+    const figure = figureRef.current
+    if (figure) {
+      if (narrow) {
+        figure.style.overflowX = 'auto'
+        figure.style.overscrollBehaviorX = 'contain'
+      } else {
+        figure.style.removeProperty('overflow-x')
+        figure.style.removeProperty('overscroll-behavior-x')
+      }
+    }
+    const svg = svgRef.current
+    if (svg) {
+      // Keep axis labels at 12px by allowing horizontal scroll in narrow containers.
+      // 窄容器中允许横向滚动，使坐标轴标签保持 12px。
+      if (narrow) svg.style.minWidth = '30rem'
+      else svg.style.removeProperty('min-width')
+    }
+  }, [narrow, loading, hasData])
 
   let dataMin = Number.POSITIVE_INFINITY
   let dataMax = Number.NEGATIVE_INFINITY
@@ -273,23 +332,147 @@ export function YdChart({
         label: item.label,
         color: seriesColor(index, item),
       }))
-  const xLabelStep = Math.max(1, Math.ceil(categories.length / 8))
+  const labelBudget = narrow ? 4 : 8
+  const xLabelStep = Math.max(1, Math.ceil(categories.length / labelBudget))
+  const displayCategory = (category: string): string =>
+    narrow && category.length > 8 ? `${category.slice(0, 7)}…` : category
   const visibleCategoryLabels = categories
-    .map((category, index) => ({ category, index }))
+    .map((category, index) => ({ category, index, text: displayCategory(category) }))
     .filter(({ index }) => index % xLabelStep === 0)
 
+  const categoryCenterX = (index: number): number => {
+    if (isPie) return CHART_PADDING.left + innerWidth / 2
+    if (chartType === 'bar') {
+      return CHART_PADDING.left + ((index + 0.5) / Math.max(1, categories.length)) * innerWidth
+    }
+    return xAt(index)
+  }
+  const categoryAt = (clientX: number, clientY: number, target: SVGSVGElement): number => {
+    const rect = target.getBoundingClientRect()
+    const svgX = ((clientX - rect.left) / Math.max(1, rect.width)) * CHART_WIDTH
+    if (isPie) {
+      const svgY = ((clientY - rect.top) / Math.max(1, rect.height)) * height
+      const cx = CHART_PADDING.left + innerWidth / 2
+      const cy = CHART_PADDING.top + innerHeight / 2
+      let angle = Math.atan2(svgY - cy, svgX - cx) + Math.PI / 2
+      if (angle < 0) angle += Math.PI * 2
+      let accumulated = 0
+      for (let index = 0; index < slices.length; index += 1) {
+        accumulated += slices[index].percent * Math.PI * 2
+        if (angle <= accumulated) return index
+      }
+      return Math.max(0, slices.length - 1)
+    }
+    const count = categories.length
+    if (count <= 1) return 0
+    const ratio = (svgX - CHART_PADDING.left) / innerWidth
+    return Math.max(0, Math.min(count - 1, Math.round(ratio * (count - 1))))
+  }
+  const handlePointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    if (!hasData) return
+    const index = categoryAt(event.clientX, event.clientY, event.currentTarget)
+    const x = categoryCenterX(index)
+    pendingHover.current = { index, x }
+    if (typeof requestAnimationFrame !== 'function') {
+      setHoverIndex(index)
+      setHoverX(x)
+      return
+    }
+    if (hoverFrame.current !== null) return
+    hoverFrame.current = requestAnimationFrame(() => {
+      hoverFrame.current = null
+      const pending = pendingHover.current
+      if (!pending) return
+      setHoverIndex(pending.index)
+      setHoverX(pending.x)
+    })
+  }
+  const clearHover = () => {
+    if (hoverFrame.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(hoverFrame.current)
+    }
+    hoverFrame.current = null
+    pendingHover.current = null
+    setHoverIndex(null)
+  }
+  const handlePointerLeave = () => clearHover()
+  const handleKeyDown = (event: ReactKeyboardEvent<SVGSVGElement>) => {
+    if (!hasData) return
+    if (event.key === 'Escape') {
+      clearHover()
+      setFocusIndex(null)
+      return
+    }
+    const last = Math.max(0, categories.length - 1)
+    if (event.key === 'Home' || event.key === 'End') {
+      event.preventDefault()
+      // Keyboard navigation takes over from a lingering pointer hover.
+      // 键盘导航接管残余的指针悬停状态。
+      clearHover()
+      setFocusIndex(event.key === 'Home' ? 0 : last)
+      return
+    }
+    if (
+      event.key !== 'ArrowRight' &&
+      event.key !== 'ArrowLeft' &&
+      event.key !== 'ArrowDown' &&
+      event.key !== 'ArrowUp'
+    ) {
+      return
+    }
+    event.preventDefault()
+    clearHover()
+    setFocusIndex((current) => {
+      const base = current ?? 0
+      if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+        return base >= last ? 0 : base + 1
+      }
+      return base <= 0 ? last : base - 1
+    })
+  }
+
+  const rawTooltipIndex = hoverIndex ?? focusIndex
+  const tooltipIndex =
+    rawTooltipIndex !== null && rawTooltipIndex >= 0 && rawTooltipIndex < categories.length
+      ? rawTooltipIndex
+      : null
+  const tooltipX =
+    tooltipIndex === null ? 0 : hoverIndex !== null ? hoverX : categoryCenterX(tooltipIndex)
+  const tooltipLeft =
+    tooltipIndex === null
+      ? null
+      : `${Math.min(88, Math.max(12, (tooltipX / CHART_WIDTH) * 100))}%`
+  useYdDomStyle(tooltipRef, tooltipLeft ? { left: tooltipLeft } : null)
+
   return (
-    <figure className="yd-chart m-0" role="group" aria-label={label}>
+    <figure
+      ref={figureRef}
+      className="yd-chart m-0"
+      role="group"
+      aria-label={label}
+      data-narrow={narrow || undefined}
+    >
       {loading ? (
         <ChartLoading height={height} />
       ) : !hasData ? (
         <YdEmptyState title={t('chart.no_data')} compact />
       ) : (
         <svg
+          ref={svgRef}
           viewBox={`0 0 ${CHART_WIDTH} ${height}`}
           height={height}
           role="img"
           aria-label={label}
+          tabIndex={0}
+          onPointerMove={handlePointerMove}
+          onPointerLeave={handlePointerLeave}
+          onFocus={() =>
+            setFocusIndex((current) =>
+              current !== null && current < categories.length ? current : 0,
+            )
+          }
+          onBlur={() => setFocusIndex(null)}
+          onKeyDown={handleKeyDown}
         >
           {showGrid && chartType !== 'sparkline' ? (
             <g>
@@ -333,7 +516,7 @@ export function YdChart({
                   y={height - 8}
                   textAnchor="middle"
                 >
-                  {entry.category}
+                  {entry.text}
                 </text>
               ))}
             </g>
@@ -352,8 +535,9 @@ export function YdChart({
                       height={bar.height}
                       fill={group.color}
                       rx={3}
+                      opacity={tooltipIndex === null || tooltipIndex === index ? 1 : 0.45}
                     >
-                      <title>{`${bar.category}: ${format(bar.value)}`}</title>
+                      <title>{t('chart.tooltip_value', { label: bar.category, value: format(bar.value) })}</title>
                     </rect>
                   ))}
                 </g>
@@ -387,7 +571,7 @@ export function YdChart({
                           stroke="var(--color-surface)"
                           strokeWidth={1.5}
                         >
-                          <title>{`${point.category}: ${format(point.value)}`}</title>
+                          <title>{t('chart.tooltip_value', { label: point.category, value: format(point.value) })}</title>
                         </circle>
                       ))
                     : null}
@@ -406,15 +590,55 @@ export function YdChart({
                     fill={slice.color}
                     stroke="var(--color-surface)"
                     strokeWidth={2}
+                    opacity={tooltipIndex === null || tooltipIndex === index ? 1 : 0.5}
                   >
-                    <title>{`${slice.label}: ${format(slice.value)} (${Math.round(slice.percent * 100)}%)`}</title>
+                    <title>{`${t('chart.tooltip_value', { label: slice.label, value: format(slice.value) })} (${t('progress.percent', { percent: Math.round(slice.percent * 100) })})`}</title>
                   </path>
                 ) : null,
               )}
             </g>
           ) : null}
+
+          {tooltipIndex !== null && !isPie && chartType !== 'sparkline' ? (
+            <line
+              className="yd-chart-axis"
+              x1={tooltipX}
+              x2={tooltipX}
+              y1={CHART_PADDING.top}
+              y2={height - CHART_PADDING.bottom}
+              strokeDasharray="3 3"
+            />
+          ) : null}
         </svg>
       )}
+      {!loading && hasData && tooltipIndex !== null ? (
+        <div ref={tooltipRef} className="yd-chart-tooltip" role="status" aria-live="polite">
+          <p className="font-medium text-foreground">{categories[tooltipIndex]}</p>
+          {isPie ? (
+            <p className="flex items-center gap-1.5">
+              <ChartSwatch color={slices[tooltipIndex]?.color ?? CHART_PALETTE[0]} />
+              <span>
+                {t('chart.tooltip_value', {
+                  label: visibleSeries[0]?.label ?? categories[tooltipIndex] ?? '',
+                  value: format(slices[tooltipIndex]?.value ?? 0),
+                })}
+              </span>
+            </p>
+          ) : (
+            visibleSeries.map((item, index) => (
+              <p key={item.key} className="flex items-center gap-1.5">
+                <ChartSwatch color={seriesColor(index, item)} />
+                <span>
+                  {t('chart.tooltip_value', {
+                    label: item.label,
+                    value: format(finiteValue(item.values[tooltipIndex])),
+                  })}
+                </span>
+              </p>
+            ))
+          )}
+        </div>
+      ) : null}
       {showLegend && legendItems.length > 0 ? (
         <figcaption className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
           {legendItems.map((item, index) => (

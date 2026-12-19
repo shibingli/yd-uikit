@@ -14,12 +14,16 @@ const props = withDefaults(
     arrow?: YdWorkflowArrowMode
     animated?: boolean
     selected?: boolean
+    focused?: boolean
+    label?: string
     markerPrefix?: string
   }>(),
   {
     arrow: 'end',
     animated: false,
     selected: false,
+    focused: false,
+    label: undefined,
     markerPrefix: 'yd-flow',
   },
 )
@@ -79,9 +83,14 @@ defineExpose({ applyMarkers })
   <g
     ref="root"
     class="yd-flow-connection"
+    role="button"
+    :aria-label="label"
+    :aria-pressed="selected ? 'true' : 'false'"
     :data-arrow="arrow"
     :data-animated="animated ? 'true' : undefined"
     :data-selected="selected ? 'true' : undefined"
+    :data-focused="focused ? 'true' : undefined"
+    :data-yd-edge-id="connection.id"
   >
     <Components.ConnectionWrapper :connection="connection" />
   </g>

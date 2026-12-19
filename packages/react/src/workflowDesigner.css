@@ -1,0 +1,827 @@
+/*
+ * Workflow designer layout, canvas, palette, inspector and execution chrome.
+ * 工作流设计器的布局、画布、节点面板、属性检查与执行外观。
+ */
+
+.yd-flow-designer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: var(--color-foreground);
+}
+
+.yd-flow-markers {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.yd-flow-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.yd-flow-toolbar-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.yd-flow-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.25rem;
+}
+
+.yd-flow-view-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.125rem;
+}
+
+.yd-flow-toolbar-separator {
+  width: 1px;
+  height: 1.25rem;
+  margin: 0 0.25rem;
+  background: var(--color-border);
+}
+
+.yd-flow-zoom-value {
+  min-width: 2.75rem;
+  padding: 0.125rem 0.25rem;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-muted);
+  font: inherit;
+  font-size: 0.6875rem;
+  text-align: center;
+  cursor: pointer;
+}
+
+.yd-flow-zoom-value:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.yd-flow-brand {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: var(--radius-control);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.yd-flow-name {
+  flex: none;
+  width: 11rem;
+}
+
+.yd-flow-body {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.yd-flow-body[data-palette='true'] {
+  grid-template-columns: 13rem minmax(0, 1fr);
+}
+
+.yd-flow-body[data-inspector='true'] {
+  grid-template-columns: minmax(0, 1fr) 19rem;
+}
+
+.yd-flow-body[data-palette='true'][data-inspector='true'] {
+  grid-template-columns: 13rem minmax(0, 1fr) 19rem;
+}
+
+.yd-flow-palette,
+.yd-flow-inspector {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--color-surface);
+}
+
+.yd-flow-palette {
+  border-right: 1px solid var(--color-border);
+}
+
+.yd-flow-inspector {
+  border-left: 1px solid var(--color-border);
+}
+
+.yd-flow-palette-search {
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.yd-flow-palette-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.5rem;
+}
+
+.yd-flow-palette-empty {
+  padding: 1rem 0;
+  text-align: center;
+  font-size: 0.75rem;
+  color: var(--color-subtle);
+}
+
+.yd-flow-palette-group {
+  margin-bottom: 0.5rem;
+}
+
+.yd-flow-palette-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-foreground);
+  font: inherit;
+  font-size: 0.8125rem;
+  text-align: left;
+  cursor: grab;
+}
+
+.yd-flow-palette-item:active {
+  cursor: grabbing;
+}
+
+.yd-flow-palette-item:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.yd-flow-palette-item:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.yd-flow-palette-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--yd-flow-accent, var(--color-primary)) 14%, transparent);
+  color: var(--yd-flow-accent, var(--color-primary));
+}
+
+.yd-flow-palette-label {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yd-flow-palette-hint {
+  flex: none;
+  padding: 0.5rem;
+  border-top: 1px solid var(--color-border);
+  font-size: 0.6875rem;
+  color: var(--color-subtle);
+}
+
+.yd-flow-center {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.yd-flow-canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--color-background);
+  cursor: grab;
+  touch-action: none;
+}
+
+.yd-flow-canvas[data-panning='true'] {
+  cursor: grabbing;
+}
+
+.yd-flow-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.yd-flow-grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-color: var(--color-background);
+  background-image:
+    linear-gradient(var(--color-border) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-border) 1px, transparent 1px);
+  background-size: 24px 24px;
+  opacity: 0.55;
+}
+
+.yd-flow-edge-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.yd-flow-minimap {
+  position: absolute;
+  right: 0.5rem;
+  bottom: 0.5rem;
+  z-index: 5;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+}
+
+.yd-flow-minimap-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.125rem 0.25rem 0.125rem 0.5rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.yd-flow-minimap-title {
+  font-size: 0.625rem;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.yd-flow-minimap-close {
+  display: grid;
+  place-items: center;
+  width: 1.125rem;
+  height: 1.125rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-subtle);
+  cursor: pointer;
+}
+
+.yd-flow-minimap-close:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.yd-flow-minimap-svg {
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.yd-flow-minimap-node {
+  fill: var(--color-border-strong);
+  opacity: 0.65;
+}
+
+.yd-flow-minimap-node[data-selected='true'] {
+  fill: var(--color-primary);
+  opacity: 1;
+}
+
+.yd-flow-minimap-viewport {
+  fill: var(--color-primary);
+  fill-opacity: 0.12;
+  stroke: var(--color-primary);
+  stroke-width: 1;
+  pointer-events: none;
+}
+
+.yd-flow-arrow-marker {
+  color: var(--color-border-strong);
+}
+
+.yd-flow-arrow-marker-active {
+  color: var(--color-primary);
+}
+
+.yd-flow-connection {
+  cursor: pointer;
+  pointer-events: none;
+}
+
+.yd-flow-edge-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+  pointer-events: stroke;
+}
+
+.yd-flow-edge-line {
+  fill: none;
+  stroke: var(--color-border-strong);
+  stroke-width: 2.5;
+  pointer-events: stroke;
+  transition: stroke var(--yd-duration-fast) var(--ease-standard);
+}
+
+.yd-flow-connection[data-selected='true'] .yd-flow-edge-line {
+  stroke: var(--color-primary);
+  stroke-width: 3;
+}
+
+.yd-flow-edge-line[data-animated='true'] {
+  stroke: var(--color-primary);
+  stroke-dasharray: 2 7;
+  animation: yd-flow-dash 1.05s linear infinite;
+}
+
+.yd-flow-connection:focus {
+  outline: none;
+}
+
+.yd-flow-connection:focus-visible .yd-flow-edge-line {
+  stroke: var(--color-primary);
+  stroke-width: 3;
+}
+
+@keyframes yd-flow-dash {
+  to {
+    stroke-dashoffset: -9;
+  }
+}
+
+.yd-flow-node {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
+  color: var(--color-foreground);
+  text-align: left;
+  cursor: grab;
+  touch-action: none;
+}
+
+.yd-flow-node[data-dragging='true'] {
+  cursor: grabbing;
+}
+
+.yd-flow-node[data-selected='true'] {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.yd-flow-node:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.yd-flow-node[data-status='running'] {
+  border-color: var(--color-primary);
+}
+
+.yd-flow-node[data-status='success'] {
+  border-color: var(--color-success);
+}
+
+.yd-flow-node[data-status='failed'] {
+  border-color: var(--color-danger);
+}
+
+.yd-flow-node[data-status='skipped'] {
+  opacity: 0.6;
+}
+
+.yd-flow-node-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  height: 36px;
+  padding: 0 2rem 0 0.625rem;
+  overflow: hidden;
+  border-bottom: 1px solid var(--color-border);
+  border-left: 3px solid var(--yd-flow-accent, var(--color-primary));
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+  background: var(--color-surface-2);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.yd-flow-node-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: var(--radius-control);
+  background: color-mix(in srgb, var(--yd-flow-accent, var(--color-primary)) 14%, transparent);
+  color: var(--yd-flow-accent, var(--color-primary));
+}
+
+.yd-flow-node-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yd-flow-node-menu-button {
+  position: absolute;
+  z-index: 4;
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.yd-flow-node-menu-button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.yd-flow-status-dot {
+  flex: none;
+  width: 0.4rem;
+  height: 0.4rem;
+  border-radius: 50%;
+  background: var(--color-primary);
+}
+
+.yd-flow-status-success {
+  background: var(--color-success);
+}
+
+.yd-flow-status-failed {
+  background: var(--color-danger);
+}
+
+.yd-flow-status-skipped {
+  background: var(--color-subtle);
+}
+
+.yd-flow-node-body {
+  position: relative;
+  height: 60px;
+  padding: 0.5rem 0.75rem;
+  overflow: hidden;
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+
+.yd-flow-node-type {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.yd-flow-node-message {
+  margin: 0.125rem 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-danger);
+}
+
+.yd-flow-node-duration {
+  display: block;
+  margin-top: 0.125rem;
+  font-size: 0.6875rem;
+  color: var(--color-subtle);
+}
+
+.yd-flow-port {
+  position: absolute;
+  z-index: 3;
+  width: 12px;
+  height: 12px;
+  padding: 0;
+  border: 1px solid var(--color-primary);
+  border-radius: 50%;
+  background: var(--color-surface);
+  cursor: crosshair;
+}
+
+.yd-flow-port[data-pending='true'] {
+  background: var(--color-primary);
+}
+
+.yd-flow-port:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.yd-flow-port:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.yd-flow-readonly-badge {
+  position: absolute;
+  top: 0.5rem;
+  left: 50%;
+  z-index: 4;
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.yd-flow-running {
+  position: absolute;
+  bottom: 0.5rem;
+  left: 0.5rem;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-raised);
+  font-size: 0.75rem;
+  color: var(--color-muted);
+}
+
+.yd-flow-log {
+  flex: none;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.yd-flow-log-title {
+  padding: 0.375rem 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-muted);
+}
+
+.yd-flow-log-body {
+  max-height: 7rem;
+  overflow-y: auto;
+  padding: 0 0.75rem 0.5rem;
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.6875rem;
+}
+
+.yd-flow-log-entry {
+  margin: 0.125rem 0;
+  overflow-wrap: anywhere;
+  color: var(--color-muted);
+}
+
+.yd-flow-log-entry[data-level='warn'] {
+  color: var(--color-warning);
+}
+
+.yd-flow-log-entry[data-level='error'] {
+  color: var(--color-danger);
+}
+
+.yd-flow-inspector-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.yd-flow-inspector-title {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--color-foreground);
+}
+
+.yd-flow-inspector-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 0.75rem;
+}
+
+.yd-flow-inspector-empty {
+  padding: 1rem;
+  font-size: 0.75rem;
+  color: var(--color-subtle);
+}
+
+.yd-flow-inspector-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--color-border);
+}
+
+.yd-flow-issues {
+  flex: none;
+  max-height: 9rem;
+  overflow: auto;
+  padding: 0.5rem 0.75rem;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.yd-flow-issues-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.yd-flow-issues-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.yd-flow-issues-close {
+  display: inline-grid;
+  place-items: center;
+  padding: 0.125rem;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-subtle);
+  cursor: pointer;
+}
+
+.yd-flow-issues-close:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.yd-flow-import-error {
+  margin: 0.25rem 0 0;
+  font-size: 0.6875rem;
+  color: var(--color-danger);
+}
+
+.yd-flow-issue-list {
+  max-height: 6rem;
+  margin: 0.25rem 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.yd-flow-issue {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 0.375rem;
+  padding: 0.125rem 0.25rem;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  font: inherit;
+  font-size: 0.6875rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.yd-flow-issue[data-severity='error'] {
+  color: var(--color-danger);
+}
+
+.yd-flow-issue[data-severity='warning'] {
+  color: var(--color-warning);
+}
+
+.yd-flow-issue:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+.yd-flow-footer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.375rem 0.75rem;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface-2);
+  font-size: 0.6875rem;
+  color: var(--color-subtle);
+}
+
+.yd-flow-footer-hint {
+  margin-left: auto;
+}
+
+.yd-flow-notice {
+  color: var(--color-muted);
+}
+
+.yd-flow-node-menu {
+  position: fixed;
+  z-index: calc(var(--yd-popover-z, 1000) + 20);
+  min-width: 10rem;
+  padding: 0.375rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-overlay);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-overlay);
+}
+
+/* Read-only still allows panning/zooming; only editing is blocked. | 只读仍允许平移/缩放，仅禁止编辑。 */
+.yd-flow-designer[data-readonly='true'] .yd-flow-canvas {
+  cursor: grab;
+}
+
+.yd-flow-designer[data-readonly='true'] .yd-flow-canvas[data-panning='true'] {
+  cursor: grabbing;
+}
+
+.yd-flow-designer[data-readonly='true'] .yd-flow-node {
+  cursor: default;
+}
+
+@media (max-width: 1024px) {
+  .yd-flow-body,
+  .yd-flow-body[data-palette='true'],
+  .yd-flow-body[data-inspector='true'],
+  .yd-flow-body[data-palette='true'][data-inspector='true'] {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(22rem, 1fr) auto;
+    overflow: auto;
+  }
+
+  .yd-flow-palette,
+  .yd-flow-inspector {
+    max-height: 14rem;
+    border: 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+
+  .yd-flow-inspector {
+    border-top: 1px solid var(--color-border);
+    border-bottom: 0;
+  }
+
+  .yd-flow-name {
+    width: 8rem;
+  }
+}

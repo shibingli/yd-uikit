@@ -392,6 +392,16 @@ function onTriggerKeydown(event: KeyboardEvent): void {
     openPanel()
   } else if (event.key === 'Escape') {
     closePanel(true)
+  } else if (
+    props.clearable &&
+    hasValue.value &&
+    (event.key === 'Delete' ||
+      (event.key === 'Backspace' && (event.ctrlKey || event.metaKey)))
+  ) {
+    // Keyboard parity for the pointer-only clear action.
+    // 为仅支持指针的清除操作补齐键盘路径。
+    event.preventDefault()
+    clear()
   }
 }
 
@@ -420,6 +430,7 @@ defineExpose({ focus: () => triggerRef.value?.focus(), open: openPanel, close: c
       :aria-describedby="ariaDescribedby"
       :aria-invalid="invalid ? 'true' : undefined"
       :aria-required="required ? 'true' : undefined"
+      :aria-keyshortcuts="clearable && hasValue ? 'Delete Control+Backspace' : undefined"
       :tabindex="disabled ? -1 : 0"
       @click="toggle"
       @keydown="onTriggerKeydown"

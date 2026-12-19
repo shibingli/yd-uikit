@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   adoptInlineStyleElements,
   createFocusTrap,
+  createOverlayEscapeGuard,
   prepareInlineStyleHtml,
   releaseInlineStyleElements,
   restoreInlineStyles,
@@ -9,6 +10,10 @@ import {
 
 function nextFrame(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 16))
+}
+
+function pressKey(key: string, shiftKey = false): void {
+  document.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true }))
 }
 
 describe('focus trap', () => {
@@ -42,6 +47,82 @@ describe('focus trap', () => {
     await nextFrame()
     expect(document.activeElement).toBe(trigger)
     trigger.remove()
+    container.remove()
+  })
+
+  it('lets only the topmost dialog trap close on Escape', async () => {
+    const dialog = document.createElement('div')
+    const drawer = document.createElement('div')
+    dialog.append(document.createElement('button'))
+    drawer.append(document.createElement('button'))
+    document.body.append(dialog, drawer)
+
+    const dialogEscape = vi.fn()
+    const drawerEscape = vi.fn()
+    const releaseDialog = createFocusTrap(dialog, { onEscape: dialogEscape })
+    await nextFrame()
+    const releaseDrawer = createFocusTrap(drawer, { onEscape: drawerEscape })
+    await nextFrame()
+
+    pressKey('Escape')
+    expect(drawerEscape).toHaveBeenCalledTimes(1)
+    expect(dialogEscape).not.toHaveBeenCalled()
+
+    releaseDrawer()
+    pressKey('Escape')
+    expect(dialogEscape).toHaveBeenCalledTimes(1)
+
+    releaseDialog()
+    dialog.remove()
+    drawer.remove()
+  })
+
+  it('keeps Tab inside the topmost dialog while a drawer sits below it', async () => {
+    const dialog = document.createElement('div')
+    const drawer = document.createElement('div')
+    const dialogFirst = document.createElement('button')
+    const dialogLast = document.createElement('button')
+    const drawerOnly = document.createElement('button')
+    dialog.append(dialogFirst, dialogLast)
+    drawer.append(drawerOnly)
+    document.body.append(dialog, drawer)
+
+    const releaseDialog = createFocusTrap(dialog)
+    await nextFrame()
+    const releaseDrawer = createFocusTrap(drawer)
+    await nextFrame()
+    expect(document.activeElement).toBe(drawerOnly)
+
+    releaseDrawer()
+    await nextFrame()
+    dialogLast.focus()
+    pressKey('Tab')
+    expect(document.activeElement).toBe(dialogFirst)
+    pressKey('Tab', true)
+    expect(document.activeElement).toBe(dialogLast)
+
+    releaseDialog()
+    dialog.remove()
+    drawer.remove()
+  })
+
+  it('defers Escape to a newer floating layer and resumes afterwards', async () => {
+    const container = document.createElement('div')
+    container.append(document.createElement('button'))
+    document.body.append(container)
+    const onEscape = vi.fn()
+    const release = createFocusTrap(container, { onEscape })
+    await nextFrame()
+
+    const floatingLayer = createOverlayEscapeGuard()
+    pressKey('Escape')
+    expect(onEscape).not.toHaveBeenCalled()
+
+    floatingLayer.release()
+    pressKey('Escape')
+    expect(onEscape).toHaveBeenCalledTimes(1)
+
+    release()
     container.remove()
   })
 })

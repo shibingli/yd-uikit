@@ -42,6 +42,28 @@ describe('YdTabs controlled selection', () => {
     expect(wrapper.findAll('[role="tab"]')[1].attributes('aria-controls')).toBeUndefined()
   })
 
+  it('keeps close controls keyboard reachable and supports Delete', async () => {
+    const wrapper = mount(YdTabs, {
+      props: {
+        items: [
+          { key: 'overview', label: 'Overview', closable: true },
+          { key: 'activity', label: 'Activity' },
+        ],
+        modelValue: 'overview',
+      },
+    })
+
+    const close = wrapper.get('[role="tab"] button')
+    expect(close.attributes('tabindex')).toBeUndefined()
+    expect(close.attributes('aria-label')).toBeTruthy()
+
+    await wrapper.get('[role="tab"]').trigger('keydown', { key: 'Delete' })
+    expect(wrapper.emitted('close')?.at(-1)).toEqual(['overview'])
+
+    await wrapper.get('[role="tab"]').trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('change')?.at(-1)).toEqual(['overview'])
+  })
+
   it('still auto-selects the first enabled tab by default', () => {
     const wrapper = mount(YdTabs, {
       props: { items, modelValue: '' },

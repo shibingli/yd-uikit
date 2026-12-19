@@ -11,12 +11,15 @@ import type {
   IBaklavaViewModel,
   INodeState,
 } from 'baklavajs'
-import type {
-  YdWorkflowArrowMode,
-  YdWorkflowGraph,
-  YdWorkflowNode,
-  YdWorkflowNodeDefinition,
-  YdWorkflowNodeStatus,
+import {
+  getWorkflowNodeDefinition,
+  validateWorkflowGraph,
+  type YdWorkflowArrowMode,
+  type YdWorkflowGraph,
+  type YdWorkflowIssue,
+  type YdWorkflowNode,
+  type YdWorkflowNodeDefinition,
+  type YdWorkflowNodeStatus,
 } from '@yd-uikit/headless'
 
 export type WorkflowNodeInstance = AbstractNode & {
@@ -25,6 +28,7 @@ export type WorkflowNodeInstance = AbstractNode & {
   position: { x: number; y: number }
   status: YdWorkflowNodeStatus
   message?: string
+  durationMs?: number
 }
 
 export type WorkflowConnection = Connection & {
@@ -53,12 +57,64 @@ function configJson(config: Record<string, unknown>): string {
   return json
 }
 
+/**
+ * Clones JSON-like configuration values so defaults and incoming configs never share references.
+ * 克隆类 JSON 配置值，确保默认值与传入配置不会共享对象引用。
+ */
+function cloneConfigValue<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value
+  if (Array.isArray(value)) {
+    return value.map((item) => cloneConfigValue(item)) as unknown as T
+  }
+  const source = value as Record<string, unknown>
+  const result: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(source)) result[key] = cloneConfigValue(item)
+  return result as T
+}
+
+function cloneConfig(config: Record<string, unknown>): Record<string, unknown> {
+  const result: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(config)) result[key] = cloneConfigValue(value)
+  return result
+}
+
 function defaultsFor(definition: YdWorkflowNodeDefinition): Record<string, unknown> {
   const config: Record<string, unknown> = {}
   for (const field of definition.config) {
-    if (field.defaultValue !== undefined) config[field.key] = field.defaultValue
+    if (field.defaultValue !== undefined) config[field.key] = cloneConfigValue(field.defaultValue)
   }
   return config
+}
+
+/**
+ * Content fingerprint so changed definitions never reuse a constructor with stale ports.
+ * 内容指纹，确保定义变化后不会复用带旧端口的构造器。
+ */
+function definitionFingerprint(definition: YdWorkflowNodeDefinition): string {
+  return JSON.stringify({
+    type: definition.type,
+    inputs: definition.inputs.map((port) => [
+      port.id,
+      port.dataType ?? '',
+      port.required ?? false,
+      port.multiple ?? false,
+    ]),
+    outputs: definition.outputs.map((port) => [
+      port.id,
+      port.dataType ?? '',
+      port.required ?? false,
+      port.multiple ?? false,
+    ]),
+    config: definition.config.map((field) => [
+      field.key,
+      field.type,
+      field.required ?? false,
+      field.min ?? null,
+      field.max ?? null,
+      // Distinguish a missing default from an explicit null default. | 区分缺省默认值与显式 null 默认值。
+      field.defaultValue === undefined ? '\u0000undefined' : field.defaultValue,
+    ]),
+  })
 }
 
 function buildConstructor(definition: YdWorkflowNodeDefinition): AbstractNodeConstructor {
@@ -120,10 +176,11 @@ function buildConstructor(definition: YdWorkflowNodeDefinition): AbstractNodeCon
 export function getWorkflowNodeConstructor(
   definition: YdWorkflowNodeDefinition,
 ): AbstractNodeConstructor {
-  const cached = constructorCache.get(definition.type)
+  const key = definitionFingerprint(definition)
+  const cached = constructorCache.get(key)
   if (cached) return cached
   const constructor = buildConstructor(definition)
-  constructorCache.set(definition.type, constructor)
+  constructorCache.set(key, constructor)
   return constructor
 }
 
@@ -132,8 +189,11 @@ export function registerWorkflowNodeTypes(
   definitions: readonly YdWorkflowNodeDefinition[],
 ): void {
   for (const definition of definitions) {
-    if (editor.nodeTypes.has(definition.type)) continue
-    editor.registerNodeType(getWorkflowNodeConstructor(definition), {
+    const Constructor = getWorkflowNodeConstructor(definition)
+    // Re-register only when the constructor content changed; existing nodes stay intact.
+    // 仅当构造器内容变化时重新注册；已有节点不受影响。
+    if (editor.nodeTypes.get(definition.type)?.type === Constructor) continue
+    editor.registerNodeType(Constructor, {
       title: definition.type,
       category: definition.category,
     })
@@ -150,7 +210,7 @@ export function createWorkflowNodeInstance(
   const node = new Constructor() as WorkflowNodeInstance
   node.title = title
   node.position = { ...position }
-  node.config = { ...defaultsFor(definition), ...config }
+  node.config = { ...defaultsFor(definition), ...cloneConfig(config) }
   node.status = 'idle'
   return node
 }
@@ -182,6 +242,7 @@ export function workflowNodeSnapshot(node: WorkflowNodeInstance): YdWorkflowNode
     config: JSON.parse(configJson(node.config ?? {})) as Record<string, unknown>,
     status: node.status ?? 'idle',
     ...(node.message ? { message: node.message } : {}),
+    ...(typeof node.durationMs === 'number' ? { durationMs: node.durationMs } : {}),
   }
 }
 
@@ -270,20 +331,20 @@ export function applyWorkflowToBaklava(
     ? (JSON.parse(JSON.stringify(model.metadata)) as Record<string, unknown>)
     : undefined
   for (const node of [...graph.nodes]) graph.removeNode(node)
-  const definitionMap = new Map(definitions.map((definition) => [definition.type, definition]))
   const instances = new Map<string, WorkflowNodeInstance>()
   for (const source of model.nodes) {
-    const definition = definitionMap.get(source.type)
+    // Fall back to built-in definitions so a custom-only catalogue never loses start/end.
+    // 回退到内置定义，避免只传自定义目录时丢失 start/end。
+    const definition = getWorkflowNodeDefinition(source.type, definitions)
     if (!definition) {
       warnings.push(`unsupported_node:${source.type}`)
       continue
     }
-    const instance = createWorkflowNodeInstance(
-      definition,
-      source.title || titleFor(definition),
-      source.position,
-      source.config,
-    )
+    // Empty titles and untouched label keys are localised; explicit user titles are preserved.
+    // 空标题与未修改的 labelKey 使用本地化标题；用户显式标题保持不变。
+    const title =
+      source.title && source.title !== definition.labelKey ? source.title : titleFor(definition)
+    const instance = createWorkflowNodeInstance(definition, title, source.position, source.config)
     instance.id = source.id
     instance.status = 'idle'
     for (const intf of [...Object.values(instance.inputs), ...Object.values(instance.outputs)]) {
@@ -321,6 +382,60 @@ export function applyWorkflowToBaklava(
     connected += 1
   }
   return { warnings, added: instances.size, connected }
+}
+
+function workflowIssueSignature(issue: YdWorkflowIssue): string {
+  return [
+    issue.code,
+    issue.nodeId ?? '',
+    issue.edgeId ?? '',
+    JSON.stringify(issue.params ?? {}),
+  ].join('|')
+}
+
+/**
+ * Finds validation errors introduced by one connection. The graph without that edge is the
+ * baseline, so pre-existing errors do not reject an otherwise harmless new connection.
+ * 找出某条连线引入的校验错误。以移除该边后的图作为基线，避免已有错误误伤无害的新连线。
+ */
+export function findIntroducedConnectionIssues(
+  graph: YdWorkflowGraph,
+  connectionId: string,
+  definitions: readonly YdWorkflowNodeDefinition[],
+): YdWorkflowIssue[] {
+  if (!graph.edges.some((edge) => edge.id === connectionId)) return []
+  const baseline = new Set(
+    validateWorkflowGraph(
+      { ...graph, edges: graph.edges.filter((edge) => edge.id !== connectionId) },
+      definitions,
+    )
+      .filter((issue) => issue.severity === 'error')
+      .map(workflowIssueSignature),
+  )
+  return validateWorkflowGraph(graph, definitions).filter(
+    (issue) => issue.severity === 'error' && !baseline.has(workflowIssueSignature(issue)),
+  )
+}
+
+/**
+ * Validates a newly established live connection with the single shared graph validator and
+ * rolls it back when it introduces self-loop, cycle, cardinality or port-type errors. The caller
+ * surfaces the returned issues as a visible warning; invalid edges never remain in the graph.
+ * 用唯一的共享图校验器校验刚建立的实时连线；若引入自环、环路、基数或端口类型错误则回滚。
+ * 调用方须将返回问题呈现为可见警告；非法边绝不留在图中。
+ */
+export function checkWorkflowConnection(
+  viewModel: IBaklavaViewModel,
+  connectionId: string,
+  definitions: readonly YdWorkflowNodeDefinition[],
+): YdWorkflowIssue[] {
+  const graph = viewModel.displayedGraph
+  const issues = findIntroducedConnectionIssues(graphToWorkflow(viewModel), connectionId, definitions)
+  if (issues.length > 0) {
+    const connection = graph.connections.find((item) => item.id === connectionId)
+    if (connection) graph.removeConnection(connection)
+  }
+  return issues
 }
 
 export function selectedWorkflowNode(viewModel: IBaklavaViewModel): WorkflowNodeInstance | null {

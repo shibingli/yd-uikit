@@ -62,10 +62,15 @@ export function YdPagination({
   ariaLabel?: string
   mode?: 'standard' | 'simple'
 }) {
-  const { t } = useYdI18n()
+  const { t, locale } = useYdI18n()
   const jumpId = useId()
   const count = pageCount ?? getPageCount(total ?? 0, pageSize)
   const current = clampPage(page, count)
+  // First/last labels repeat the visible target page so the accessible name matches the content.
+  // 首/尾页标签重复可见目标页码，使可访问名称与内容一致。
+  const pageLabelSeparator = locale.startsWith('zh') ? '，' : ', '
+  const firstLabel = count > 0 ? `${t('pagination.first')}${pageLabelSeparator}1` : t('pagination.first')
+  const lastLabel = count > 0 ? `${t('pagination.last')}${pageLabelSeparator}${count}` : t('pagination.last')
   useEffect(() => {
     if (count > 0 && page > count) onPageChange?.(count)
   }, [count])
@@ -95,7 +100,7 @@ export function YdPagination({
           <button type="button" className="yd-page-btn" aria-label={t('pagination.previous')} disabled={disabled || current <= 1} onClick={() => goTo(current - 1)}>
             <YdIcon name="chevron-left" size={15} decorative />
           </button>
-          <span className="yd-numeric px-2 text-xs text-muted">{current}/{count}</span>
+          <span className="yd-numeric px-2 text-xs text-muted">{t('pagination.simple', { page: current, pageCount: count })}</span>
           <button type="button" className="yd-page-btn" aria-label={t('pagination.next')} disabled={disabled || current >= count} onClick={() => goTo(current + 1)}>
             <YdIcon name="chevron-right" size={15} decorative />
           </button>
@@ -103,7 +108,7 @@ export function YdPagination({
       ) : (
         <>
           {showFirstLast && (
-            <button type="button" className="yd-page-btn" aria-label={t('pagination.first')} disabled={disabled || current <= 1} onClick={() => goTo(1)}>
+            <button type="button" className="yd-page-btn" aria-label={firstLabel} disabled={disabled || current <= 1} onClick={() => goTo(1)}>
               <YdIcon name="chevrons-left" size={15} decorative />
             </button>
           )}
@@ -131,7 +136,7 @@ export function YdPagination({
             <YdIcon name="chevron-right" size={15} decorative />
           </button>
           {showFirstLast && (
-            <button type="button" className="yd-page-btn" aria-label={t('pagination.last')} disabled={disabled || current >= count} onClick={() => goTo(count)}>
+            <button type="button" className="yd-page-btn" aria-label={lastLabel} disabled={disabled || current >= count} onClick={() => goTo(count)}>
               <YdIcon name="chevrons-right" size={15} decorative />
             </button>
           )}
@@ -208,9 +213,14 @@ export function YdVirtualPagination({
   showSizeChanger?: boolean
   ariaLabel?: string
 }) {
-  const { t } = useYdI18n()
+  const { t, locale } = useYdI18n()
   const count = pageCount ?? getPageCount(total ?? 0, pageSize)
   const current = clampPage(page, count)
+  // The first/last buttons show their target number, so the name must repeat it.
+  // 首尾页按钮直接显示目标页码，可访问名称必须重复该页码。
+  const pageLabelSeparator = locale.startsWith('zh') ? '，' : ', '
+  const firstLabel = count > 0 ? `${t('pagination.first')}${pageLabelSeparator}1` : t('pagination.first')
+  const lastLabel = count > 0 ? `${t('pagination.last')}${pageLabelSeparator}${count}` : t('pagination.last')
   useEffect(() => {
     if (count > 0 && page > count) onPageChange?.(count)
   }, [count])
@@ -232,7 +242,7 @@ export function YdVirtualPagination({
         <YdIcon name="chevron-left" size={15} decorative />
       </button>
       {start > 1 && (
-        <button type="button" className="yd-page-btn" aria-label={t('pagination.first')} disabled={disabled} onClick={() => goTo(1)}>1</button>
+        <button type="button" className="yd-page-btn" aria-label={firstLabel} disabled={disabled} onClick={() => goTo(1)}>1</button>
       )}
       {start > 2 && <span className="yd-page-btn" data-ellipsis="true" aria-hidden="true">…</span>}
       {windowPages.map((item) => (
@@ -250,7 +260,7 @@ export function YdVirtualPagination({
       ))}
       {end < count - 1 && <span className="yd-page-btn" data-ellipsis="true" aria-hidden="true">…</span>}
       {end < count && (
-        <button type="button" className="yd-page-btn" aria-label={t('pagination.last')} disabled={disabled} onClick={() => goTo(count)}>{count}</button>
+        <button type="button" className="yd-page-btn" aria-label={lastLabel} disabled={disabled} onClick={() => goTo(count)}>{count}</button>
       )}
       <button type="button" className="yd-page-btn" aria-label={t('pagination.next')} disabled={disabled || current >= count} onClick={() => goTo(current + 1)}>
         <YdIcon name="chevron-right" size={15} decorative />
@@ -638,12 +648,29 @@ export function YdTable({
   caption,
 }: YdTableProps) {
   const { t } = useYdI18n()
+  const fallbackRowIds = useRef(new WeakMap<object, string>())
+  const fallbackRowSequence = useRef(0)
   const rowId = (row: Row, index: number): string => {
     if (typeof rowKey === 'function') return String(rowKey(row, index))
-    return String(row[rowKey as string] ?? index)
+    const explicit = row[rowKey as string]
+    if (explicit !== undefined && explicit !== null) return String(explicit)
+    if (row && typeof row === 'object') {
+      let id = fallbackRowIds.current.get(row)
+      if (!id) {
+        fallbackRowSequence.current += 1
+        id = `yd-row-auto-${fallbackRowSequence.current}`
+        fallbackRowIds.current.set(row, id)
+      }
+      return id
+    }
+    return `yd-row-index-${index}`
   }
-  const rowIds = rows.map((row, index) => rowId(row, index))
-  const selectedSet = new Set(selected)
+  const rowIds = useMemo(() => rows.map((row, index) => rowId(row, index)), [rows, rowKey])
+  const selectedSet = useMemo(() => new Set(selected), [selected])
+  const rowKeyForIndex = useMemo(
+    () => (index: number): string | number => rowIds[index] ?? index,
+    [rowIds],
+  )
   const allSelected = rowIds.length > 0 && rowIds.every((id) => selectedSet.has(id))
   const someSelected = selected.length > 0 && !allSelected
   const showState = loading || Boolean(error) || rows.length === 0
@@ -652,7 +679,7 @@ export function YdTable({
     count: virtualEnabled ? rows.length : 0,
     estimateSize: rowHeight,
     overscan,
-    getKey: (index) => rowIds[index] ?? index,
+    getKey: rowKeyForIndex,
   })
   const displayRows = virtualEnabled
     ? virtualItems

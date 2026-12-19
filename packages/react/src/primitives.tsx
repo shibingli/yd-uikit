@@ -302,6 +302,7 @@ export function YdProgress({
 }) {
   const { t } = useYdI18n()
   const percent = max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0
+  const percentText = t('progress.percent', { percent: Math.round(percent) })
   const barRef = useRef<HTMLDivElement>(null)
   useYdDomStyle(barRef, indeterminate ? null : { width: `${percent}%` })
   return (
@@ -309,7 +310,7 @@ export function YdProgress({
       {(label || showValue) && (
         <div className="flex items-center justify-between gap-2 text-xs text-muted">
           <span>{label}</span>
-          {showValue && <span className="yd-numeric ml-auto">{Math.round(percent)}%</span>}
+          {showValue && <span className="yd-numeric ml-auto">{percentText}</span>}
         </div>
       )}
       <div
@@ -322,7 +323,7 @@ export function YdProgress({
         aria-valuemin={0}
         aria-valuemax={max}
         aria-valuenow={indeterminate ? undefined : value}
-        aria-valuetext={indeterminate ? t('progress.indeterminate') : `${Math.round(percent)}%`}
+        aria-valuetext={indeterminate ? t('progress.indeterminate') : percentText}
       >
         <div ref={barRef} className="yd-progress-bar" />
       </div>
@@ -397,6 +398,7 @@ export const YdInput = forwardRef<HTMLInputElement, YdInputProps>(function YdInp
     suffixIcon,
     showCounter = false,
     maxLength,
+    placeholder,
     type = 'text',
     disabled,
     readOnly,
@@ -434,6 +436,7 @@ export const YdInput = forwardRef<HTMLInputElement, YdInputProps>(function YdInp
         className={cx('yd-input', className)}
         type={currentType}
         value={value ?? ''}
+        placeholder={placeholder ?? t('input.placeholder')}
         disabled={disabled}
         readOnly={readOnly}
         maxLength={maxLength}
@@ -504,6 +507,7 @@ export const YdTextarea = forwardRef<HTMLTextAreaElement, YdTextareaProps>(funct
     maxRows = 12,
     showCounter = false,
     maxLength,
+    placeholder,
     className,
     id,
     ariaLabel,
@@ -541,6 +545,7 @@ export const YdTextarea = forwardRef<HTMLTextAreaElement, YdTextareaProps>(funct
         className={cx('yd-textarea', className)}
         rows={rows}
         value={value}
+        placeholder={placeholder ?? t('input.placeholder')}
         maxLength={maxLength}
         disabled={disabled}
         readOnly={readOnly}
@@ -591,6 +596,7 @@ export function YdFormField({
   const { t } = useYdI18n()
   const autoId = useId()
   const id = htmlFor ?? `yd-field-${autoId}`
+  const labelId = `${id}-label`
   const hintId = `${id}-hint`
   const errorId = `${id}-error`
   const describedby = [hint && !error ? hintId : '', error ? errorId : ''].filter(Boolean).join(' ') || undefined
@@ -598,13 +604,19 @@ export function YdFormField({
     ? cloneElement(children as ReactElement<Record<string, unknown>>, {
         id,
         'aria-describedby': describedby,
+        ...(label ? { 'aria-labelledby': labelId } : {}),
         invalid: Boolean(error),
       })
     : children
   return (
     <div className={cx('yd-field', className)}>
       {label && (
-        <label className={cx('yd-label', labelHidden && 'sr-only')} htmlFor={id} data-required={required || undefined}>
+        <label
+          id={labelId}
+          className={cx('yd-label', labelHidden && 'sr-only')}
+          htmlFor={id}
+          data-required={required || undefined}
+        >
           {label}
           {optional && <span className="text-xs font-normal text-subtle">({t('common.optional')})</span>}
         </label>
@@ -800,11 +812,13 @@ export function YdSwitch({
   name?: string
   ariaLabel?: string
 }) {
+  const { t } = useYdI18n()
   const autoId = useId()
   // The provider sizes map onto the two supported switch visuals. | Provider 尺寸映射到开关的两种视觉尺寸。
   const providerSize = useYdSize()
   const resolvedSize = size ?? (providerSize === 'xs' || providerSize === 'sm' ? 'sm' : 'md')
   const inputId = id ?? `yd-switch-${autoId}`
+  const accessibleLabel = ariaLabel || label || (checked ? t('switch.on') : t('switch.off'))
   return (
     <label
       className="yd-switch-label"
@@ -820,7 +834,7 @@ export function YdSwitch({
         name={name}
         checked={checked}
         disabled={disabled}
-        aria-label={hideLabel ? ariaLabel || label : ariaLabel}
+        aria-label={hideLabel || !label ? accessibleLabel : ariaLabel}
         aria-readonly={readonly || undefined}
         onClick={(event) => {
           // A read-only switch keeps focus but never toggles. | 只读开关可聚焦但不可切换。
@@ -932,7 +946,9 @@ export interface YdSelectProps {
   id?: string
   name?: string
   ariaLabel?: string
+  ariaLabelledby?: string
   ariaDescribedby?: string
+  'aria-labelledby'?: string
   'aria-describedby'?: string
   maxTagCount?: number
   className?: string
@@ -954,7 +970,9 @@ export function YdSelect({
   id,
   name,
   ariaLabel,
+  ariaLabelledby,
   ariaDescribedby,
+  'aria-labelledby': rawLabelledBy,
   'aria-describedby': rawDescribedBy,
   maxTagCount = 3,
   className,
@@ -962,6 +980,7 @@ export function YdSelect({
   const { t } = useYdI18n()
   const config = useYdConfig()
   const resolvedSize = useYdSize(size)
+  const labelledby = ariaLabelledby ?? rawLabelledBy
   const describedBy = ariaDescribedby ?? rawDescribedBy
   const autoId = useId()
   const selectId = id ?? `yd-select-${autoId}`
@@ -1291,7 +1310,8 @@ export function YdSelect({
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
         aria-activedescendant={open && activeOption ? optionId(active) : undefined}
-        aria-label={ariaLabel}
+        aria-label={labelledby ? undefined : ariaLabel}
+        aria-labelledby={labelledby}
         aria-describedby={describedBy}
         aria-invalid={invalid || undefined}
         aria-disabled={disabled || undefined}
@@ -1445,6 +1465,658 @@ export function YdSelect({
   )
 }
 
-export function YdSearchSelect(props: Omit<YdSelectProps, 'searchable'>) {
-  return <YdSelect {...props} searchable />
+export interface YdSearchSelectProps extends Omit<YdSelectProps, 'searchable'> {
+  /**
+   * Async option provider. The signal is aborted when the query changes or the panel closes.
+   * 异步选项提供者。查询变化或面板关闭时会中止 signal。
+   */
+  search?: (
+    query: string,
+    signal: AbortSignal,
+  ) => Promise<YdSelectOption[]> | YdSelectOption[]
+  /** Called immediately for every query change, before debounce. | 每次查询变化时立即回调（去抖前）。 */
+  onSearch?: (query: string) => void
+  /** Called with the rejection reason of the latest search only. | 仅在最新检索失败时回调错误原因。 */
+  onSearchError?: (error: unknown) => void
+  /** Debounce in milliseconds for async search. | 异步检索去抖毫秒数。 */
+  searchDelay?: number
+  /** User-facing error text; also sets aria-invalid. | 用户可见错误文案，同时设置 aria-invalid。 */
+  error?: string
+}
+
+/*
+ * Searchable combobox with optional async option loading. Local fuzzy filtering
+ * remains the default when no `search` function is provided.
+ * 可检索组合框，支持可选的异步选项加载。未提供 `search` 时仍默认使用本地模糊过滤。
+ */
+export function YdSearchSelect({
+  options,
+  value,
+  onChange,
+  placeholder,
+  multiple = false,
+  disabled = false,
+  readonly = false,
+  invalid = false,
+  clearable = true,
+  loading = false,
+  size,
+  id,
+  name,
+  ariaLabel,
+  ariaLabelledby,
+  ariaDescribedby,
+  'aria-labelledby': rawLabelledBy,
+  'aria-describedby': rawDescribedBy,
+  maxTagCount = 3,
+  className,
+  search,
+  onSearch,
+  onSearchError,
+  searchDelay = 220,
+  error = '',
+}: YdSearchSelectProps) {
+  const { t } = useYdI18n()
+  const config = useYdConfig()
+  const resolvedSize = useYdSize(size)
+  const labelledby = ariaLabelledby ?? rawLabelledBy
+  const describedBy = ariaDescribedby ?? rawDescribedBy
+  const autoId = useId()
+  const selectId = id ?? `yd-search-select-${autoId}`
+  const listboxId = `${selectId}-listbox`
+  const optionId = (index: number) => `${listboxId}-option-${index}`
+  const triggerRef = useRef<HTMLDivElement | null>(null)
+  const panelRef = useRef<HTMLDivElement | null>(null)
+  const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [remoteOptions, setRemoteOptions] = useState<YdSelectOption[] | null>(null)
+  const [searching, setSearching] = useState(false)
+  const [searchError, setSearchError] = useState('')
+  const [active, setActive] = useState(0)
+  const [position, setPosition] = useState<PositionResult | null>(null)
+  const labelCache = useRef(new Map<string | number, string>())
+  const latestSearch = useRef(search)
+  const latestOnSearch = useRef(onSearch)
+  const latestOnSearchError = useRef(onSearchError)
+  const hasRemoteSearch = Boolean(search)
+
+  // Event handlers and effects read the newest callbacks without restarting requests.
+  // 事件处理器与副作用读取最新回调，避免无谓重启检索。
+  useEffect(() => {
+    latestSearch.current = search
+    latestOnSearch.current = onSearch
+    latestOnSearchError.current = onSearchError
+  })
+
+  const selectedValues = useMemo<Array<string | number>>(() => {
+    if (Array.isArray(value)) return value
+    if (value === null || value === undefined || value === '') return []
+    return [value]
+  }, [value])
+  const selectedSet = useMemo(() => new Set(selectedValues), [selectedValues])
+  const optionMap = useMemo(() => {
+    const map = new Map<string | number, YdSelectOption>()
+    for (const option of options) map.set(option.value, option)
+    for (const option of remoteOptions ?? []) map.set(option.value, option)
+    return map
+  }, [options, remoteOptions])
+  const selectedOptions = selectedValues.map(
+    (selected) =>
+      optionMap.get(selected) ?? {
+        value: selected,
+        label: labelCache.current.get(selected) ?? String(selected),
+      },
+  )
+
+  useEffect(() => {
+    // Keep labels for selected values that disappear from the latest async result set.
+    // 为不在最新异步结果中的已选值保留标签。
+    for (const option of options) labelCache.current.set(option.value, option.label)
+    for (const option of remoteOptions ?? []) labelCache.current.set(option.value, option.label)
+  }, [options, remoteOptions])
+
+  const displayOptions = useMemo(() => {
+    if (hasRemoteSearch) {
+      if (!query.trim()) return options
+      return remoteOptions ?? []
+    }
+    if (!query.trim()) return options
+    return filterFuzzy(options, query, (option) => [
+      option.label,
+      option.description ?? '',
+      String(option.value),
+    ])
+  }, [hasRemoteSearch, options, query, remoteOptions])
+
+  const awaitingRemote =
+    hasRemoteSearch && query.trim().length > 0 && remoteOptions === null
+  const busy = loading || searching || awaitingRemote
+  const resolvedError = error || searchError
+
+  useEffect(() => {
+    if (!open) {
+      setRemoteOptions(null)
+      setSearching(false)
+      setSearchError('')
+      return
+    }
+    latestOnSearch.current?.(query)
+    const fetcher = latestSearch.current
+    if (!fetcher || !query.trim()) {
+      setRemoteOptions(null)
+      setSearching(false)
+      setSearchError('')
+      return
+    }
+    let cancelled = false
+    const controller = new AbortController()
+    setRemoteOptions(null)
+    setSearching(true)
+    setSearchError('')
+    const timer = setTimeout(() => {
+      const run = async () => {
+        try {
+          const result = await fetcher(query, controller.signal)
+          // Only the newest request may write results; late responses are discarded.
+          // 只有最新请求可以写入结果；迟到响应会被丢弃。
+          if (cancelled || controller.signal.aborted) return
+          setRemoteOptions(Array.isArray(result) ? result : [])
+          setSearching(false)
+          setActive(0)
+        } catch (reason: unknown) {
+          if (cancelled || controller.signal.aborted) return
+          // Raw rejection details stay with the caller; the UI shows a safe fallback.
+          // 原始错误细节交给调用方，界面显示安全的回退文案。
+          setRemoteOptions([])
+          setSearching(false)
+          setSearchError(t('state.error_title'))
+          latestOnSearchError.current?.(reason)
+        }
+      }
+      void run()
+    }, Math.max(0, searchDelay))
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [open, query, searchDelay, hasRemoteSearch, t])
+
+  useEffect(() => {
+    if (!open) {
+      setQuery('')
+      setActive(0)
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const preferred = selectedValues.length
+      ? displayOptions.findIndex((option) => option.value === selectedValues[0])
+      : -1
+    const fallback = displayOptions.findIndex((option) => !option.disabled)
+    setActive(preferred >= 0 ? preferred : fallback >= 0 ? fallback : 0)
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const option = displayOptions[active]
+    if (option && !option.disabled) return
+    const next = displayOptions.findIndex((entry) => !entry.disabled)
+    if (next >= 0 && next !== active) setActive(next)
+  }, [active, displayOptions, open])
+
+  const activeOption = displayOptions[active]
+  type SearchSelectRow =
+    | { kind: 'group'; label: string; key: string }
+    | { kind: 'option'; option: YdSelectOption; index: number; key: string }
+  const rows = useMemo<SearchSelectRow[]>(() => {
+    const result: SearchSelectRow[] = []
+    let lastGroup: string | undefined
+    displayOptions.forEach((option, index) => {
+      if (option.group && option.group !== lastGroup) {
+        result.push({ kind: 'group', label: option.group, key: `group:${option.group}` })
+      }
+      lastGroup = option.group
+      result.push({ kind: 'option', option, index, key: `option:${String(option.value)}` })
+    })
+    return result
+  }, [displayOptions])
+  const activeRowIndex = rows.findIndex(
+    (row) => row.kind === 'option' && row.index === active,
+  )
+  const virtualized = displayOptions.length >= SELECT_VIRTUAL_THRESHOLD
+  const coarsePointer = useCoarsePointer()
+  const virtualRowHeight = useMemo(() => {
+    if (virtualized && displayOptions.some((option) => Boolean(option.description))) {
+      return SELECT_VIRTUAL_DESCRIPTION_ROW_HEIGHT
+    }
+    return coarsePointer ? SELECT_VIRTUAL_TOUCH_ROW_HEIGHT : SELECT_VIRTUAL_SINGLE_ROW_HEIGHT
+  }, [coarsePointer, displayOptions, virtualized])
+  const virtual = useSelectVirtualizer({
+    count: virtualized ? rows.length : 0,
+    rowHeight: virtualRowHeight,
+    activeIndex: activeRowIndex,
+    open: open && virtualized,
+  })
+  useYdDomStyle(
+    panelRef,
+    position ? { left: `${position.x}px`, top: `${position.y}px` } : null,
+  )
+  useYdDomStyle(
+    virtual.containerRef,
+    virtualized ? { paddingTop: '0px', paddingBottom: '0px' } : null,
+  )
+
+  useEffect(() => {
+    if (!open || active < 0) return
+    if (virtualized) {
+      if (activeRowIndex >= 0) virtual.scrollToIndex(activeRowIndex)
+      return
+    }
+    document.getElementById(optionId(active))?.scrollIntoView?.({ block: 'nearest' })
+  }, [active, activeRowIndex, displayOptions, open, virtualized, virtual.scrollToIndex])
+
+  const updatePosition = () => {
+    const trigger = triggerRef.current
+    const panel = panelRef.current
+    if (!trigger || !panel) return
+    const rect = trigger.getBoundingClientRect()
+    const panelRect = panel.getBoundingClientRect()
+    const result = computePosition(
+      { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
+      { width: panelRect.width, height: panelRect.height },
+      {
+        width: document.documentElement.clientWidth,
+        height: document.documentElement.clientHeight,
+      },
+      { placement: 'bottom-start', offset: 6, padding: 8 },
+    )
+    panel.style.width = `${Math.max(rect.width, 160)}px`
+    panel.style.left = `${Math.round(result.x)}px`
+    panel.style.top = `${Math.round(result.y)}px`
+    setPosition(result)
+  }
+
+  useEffect(() => {
+    if (!open || (!disabled && !readonly)) return
+    setOpen(false)
+    triggerRef.current?.focus()
+  }, [disabled, readonly, open])
+
+  useYdIsomorphicLayoutEffect(() => {
+    // Measure and place the panel before paint so opening never flashes at 0,0.
+    // 在绘制前测量并定位，避免打开时在 0,0 处闪烁。
+    if (open) updatePosition()
+  }, [open])
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target
+      if (!(target instanceof Node)) return
+      if (triggerRef.current?.contains(target) || panelRef.current?.contains(target)) return
+      setOpen(false)
+    }
+    const onKeydown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setOpen(false)
+        triggerRef.current?.focus()
+      }
+    }
+    document.addEventListener('pointerdown', onPointerDown, true)
+    document.addEventListener('keydown', onKeydown, true)
+    window.addEventListener('resize', updatePosition)
+    window.addEventListener('scroll', updatePosition, true)
+    const focusTimer = window.setTimeout(() => searchInputRef.current?.focus(), 0)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true)
+      document.removeEventListener('keydown', onKeydown, true)
+      window.removeEventListener('resize', updatePosition)
+      window.removeEventListener('scroll', updatePosition, true)
+      window.clearTimeout(focusTimer)
+    }
+  }, [open])
+
+  const commit = (option: YdSelectOption) => {
+    if (option.disabled || disabled || readonly) return
+    if (multiple) {
+      const set = new Set(selectedValues)
+      if (set.has(option.value)) set.delete(option.value)
+      else set.add(option.value)
+      onChange?.([...set])
+      setQuery('')
+      searchInputRef.current?.focus()
+    } else {
+      onChange?.(option.value)
+      setOpen(false)
+      triggerRef.current?.focus()
+    }
+  }
+
+  const move = (direction: 1 | -1) => {
+    if (displayOptions.length === 0) return
+    let index = active
+    for (let step = 0; step < displayOptions.length; step += 1) {
+      index = (index + direction + displayOptions.length) % displayOptions.length
+      if (!displayOptions[index].disabled) {
+        setActive(index)
+        return
+      }
+    }
+  }
+
+  const onKeydown = (event: ReactKeyboardEvent) => {
+    if (disabled) return
+    if (readonly && event.key !== 'Tab' && event.key !== 'Escape') return
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      if (!open) setOpen(true)
+      else move(event.key === 'ArrowDown' ? 1 : -1)
+    } else if (event.key === 'Enter' || event.key === ' ') {
+      if (!open) {
+        event.preventDefault()
+        setOpen(true)
+      } else if (activeOption) {
+        event.preventDefault()
+        commit(activeOption)
+      }
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      setOpen(false)
+      triggerRef.current?.focus()
+    } else if (event.key === 'Tab') {
+      setOpen(false)
+    } else if ((event.key === 'Home' || event.key === 'End') && open) {
+      event.preventDefault()
+      if (event.key === 'Home') {
+        const index = displayOptions.findIndex((option) => !option.disabled)
+        if (index >= 0) setActive(index)
+      } else {
+        for (let index = displayOptions.length - 1; index >= 0; index -= 1) {
+          if (!displayOptions[index].disabled) {
+            setActive(index)
+            break
+          }
+        }
+      }
+    } else if (event.key === 'Backspace' && multiple && !query && selectedValues.length > 0) {
+      event.preventDefault()
+      onChange?.(selectedValues.slice(0, -1))
+    }
+  }
+
+  // Space is a legitimate search character; only Enter commits from the search box.
+  // 空格是合法搜索字符；搜索框内只有 Enter 才提交选项。
+  const onSearchKeydown = (event: ReactKeyboardEvent) => {
+    if (event.key === ' ') return
+    onKeydown(event)
+  }
+
+  const clear = () => {
+    onChange?.(multiple ? [] : null)
+    setOpen(false)
+    setQuery('')
+  }
+
+  const target =
+    typeof document === 'undefined'
+      ? null
+      : config.teleportTo instanceof HTMLElement
+        ? config.teleportTo
+        : typeof config.teleportTo === 'string'
+          ? document.querySelector(config.teleportTo) ?? document.body
+          : document.body
+
+  const visibleTags = selectedOptions.slice(0, maxTagCount)
+  const extra = Math.max(0, selectedOptions.length - maxTagCount)
+
+  const renderOption = (option: YdSelectOption, index: number, virtualItem?: VirtualItem) => {
+    const isSelected = selectedSet.has(option.value)
+    return (
+      <div
+        key={String(option.value)}
+        id={optionId(index)}
+        className="yd-menu-item"
+        role="option"
+        aria-selected={isSelected}
+        aria-disabled={option.disabled || undefined}
+        aria-setsize={virtualized ? displayOptions.length : undefined}
+        aria-posinset={virtualized ? index + 1 : undefined}
+        data-active={active === index || undefined}
+        ref={(node) =>
+          applyYdStyle(
+            node,
+            virtualItem
+              ? {
+                  position: 'absolute',
+                  top: `${virtualItem.start}px`,
+                  left: '0',
+                  right: '0',
+                  height: `${virtualRowHeight}px`,
+                  minHeight: `${virtualRowHeight}px`,
+                  boxSizing: 'border-box',
+                  overflow: 'hidden',
+                }
+              : null,
+          )
+        }
+        onMouseEnter={() => {
+          if (!option.disabled) setActive(index)
+        }}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => commit(option)}
+      >
+        {option.icon && <YdIcon name={option.icon} size={15} decorative className="text-subtle" />}
+        <span className="min-w-0 flex-1">
+          <span className="block truncate">{option.label}</span>
+          {option.description && (
+            <span className="block truncate text-xs text-subtle">{option.description}</span>
+          )}
+        </span>
+        {isSelected && <YdIcon name="check" size={14} decorative className="yd-option-check" />}
+      </div>
+    )
+  }
+
+  return (
+    <div className={cx('relative min-w-0', className)}>
+      <div
+        ref={triggerRef}
+        id={selectId}
+        className="yd-input-shell yd-select-trigger"
+        data-size={resolvedSize === 'md' ? undefined : resolvedSize}
+        data-invalid={invalid || Boolean(resolvedError) || undefined}
+        data-disabled={disabled || undefined}
+        data-readonly={readonly || undefined}
+        data-open={open || undefined}
+        role="combobox"
+        tabIndex={disabled ? -1 : 0}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? listboxId : undefined}
+        aria-activedescendant={open && activeOption ? optionId(active) : undefined}
+        aria-label={labelledby ? undefined : ariaLabel}
+        aria-labelledby={labelledby}
+        aria-describedby={describedBy}
+        aria-invalid={invalid || Boolean(resolvedError) || undefined}
+        aria-disabled={disabled || undefined}
+        aria-readonly={readonly || undefined}
+        aria-busy={busy || undefined}
+        onClick={() => {
+          if (!disabled && !readonly) setOpen((current) => !current)
+        }}
+        onKeyDown={onKeydown}
+      >
+        {multiple && selectedOptions.length > 0 ? (
+          <div className="yd-select-chips">
+            {visibleTags.map((option) => (
+              <span key={String(option.value)} className="yd-select-tag">
+                <span className="yd-truncate max-w-40">{option.label}</span>
+                <button
+                  type="button"
+                  className="yd-select-tag-close"
+                  aria-label={t('select.remove', { label: option.label })}
+                  tabIndex={-1}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    // Read-only and disabled selects never mutate tags. | 只读或禁用选择器不得修改标签。
+                    if (disabled || readonly) return
+                    onChange?.(selectedValues.filter((item) => item !== option.value))
+                  }}
+                >
+                  <YdIcon name="x" size={11} decorative />
+                </button>
+              </span>
+            ))}
+            {extra > 0 && <span className="yd-select-tag">+{extra}</span>}
+          </div>
+        ) : (
+          <span
+            className={cx(
+              'min-w-0 flex-1 truncate text-sm',
+              selectedValues.length === 0 ? 'text-subtle' : 'text-foreground',
+            )}
+          >
+            {selectedValues.length > 0
+              ? selectedOptions[0]?.label
+              : placeholder || t('select.placeholder')}
+          </span>
+        )}
+        {busy && <YdSpinner size={14} decorative />}
+        {clearable && selectedValues.length > 0 && !disabled && !readonly && (
+          <button
+            type="button"
+            className="yd-affix rounded-sm p-0.5"
+            aria-label={t('select.clear')}
+            tabIndex={-1}
+            onClick={(event) => {
+              event.stopPropagation()
+              clear()
+            }}
+          >
+            <YdIcon name="circle-x" size={14} decorative />
+          </button>
+        )}
+        <YdIcon
+          name="chevron-down"
+          size={15}
+          decorative
+          className={cx('yd-affix transition-transform', open && 'rotate-180')}
+        />
+      </div>
+      {name &&
+        selectedValues.map((selected) => (
+          <input key={String(selected)} type="hidden" name={name} value={String(selected)} />
+        ))}
+
+      {open &&
+        target &&
+        createPortal(
+          <div ref={panelRef} className="yd-popover yd-select-popover">
+            <div className="yd-select-search">
+              <YdIcon name="search" size={14} decorative className="text-subtle" />
+              <input
+                ref={searchInputRef}
+                className="yd-input"
+                type="search"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded="true"
+                aria-controls={listboxId}
+                aria-activedescendant={activeOption ? optionId(active) : undefined}
+                aria-label={t('select.search_placeholder')}
+                aria-invalid={invalid || Boolean(resolvedError) || undefined}
+                aria-busy={busy || undefined}
+                value={query}
+                placeholder={t('select.search_placeholder')}
+                onChange={(event) => {
+                  setQuery(event.target.value)
+                  setActive(0)
+                }}
+                onKeyDown={onSearchKeydown}
+              />
+            </div>
+            <div
+              ref={virtual.containerRef}
+              id={listboxId}
+              className="yd-select-options"
+              role="listbox"
+              aria-multiselectable={multiple || undefined}
+              aria-label={ariaLabel || t('select.placeholder')}
+              aria-busy={busy || undefined}
+              onScroll={virtualized ? virtual.onScroll : undefined}
+            >
+              {resolvedError ? (
+                <div className="px-3 py-6 text-center text-sm text-danger" role="alert">
+                  {resolvedError}
+                </div>
+              ) : displayOptions.length === 0 ? (
+                <div
+                  className="flex items-center justify-center gap-2 px-3 py-6 text-center text-sm text-subtle"
+                  role="status"
+                >
+                  {busy && <YdSpinner size={14} decorative />}
+                  {busy ? t('select.loading') : t('select.no_options')}
+                </div>
+              ) : virtualized ? (
+                <div
+                  data-yd-select-virtual="true"
+                  ref={(node) =>
+                    applyYdStyle(node, {
+                      position: 'relative',
+                      width: '100%',
+                      height: `${virtual.totalSize}px`,
+                    })
+                  }
+                >
+                  {virtual.items.map((item) => {
+                    const row = rows[item.index]
+                    if (!row) return null
+                    if (row.kind === 'group') {
+                      return (
+                        <div
+                          key={row.key}
+                          className="yd-menu-label"
+                          ref={(node) =>
+                            applyYdStyle(node, {
+                              position: 'absolute',
+                              top: `${item.start}px`,
+                              left: '0',
+                              right: '0',
+                              height: `${item.size}px`,
+                              margin: '0',
+                              overflow: 'hidden',
+                            })
+                          }
+                        >
+                          {row.label}
+                        </div>
+                      )
+                    }
+                    return (
+                      <Fragment key={row.key}>
+                        {renderOption(row.option, row.index, item)}
+                      </Fragment>
+                    )
+                  })}
+                </div>
+              ) : (
+                rows.map((row) =>
+                  row.kind === 'group' ? (
+                    <div key={row.key} className="yd-menu-label">
+                      {row.label}
+                    </div>
+                  ) : (
+                    <Fragment key={row.key}>{renderOption(row.option, row.index)}</Fragment>
+                  ),
+                )
+              )}
+            </div>
+          </div>,
+          target,
+        )}
+    </div>
+  )
 }

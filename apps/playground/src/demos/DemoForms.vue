@@ -33,10 +33,13 @@ const form = reactive({
   password: '',
   bio: '',
   role: 'engineer',
+  workStyle: 'engineer',
   skills: ['vue', 'ts'],
   notifications: true,
+  compact: false,
   density: 'comfortable',
 })
+const skillSelection = ref<string[]>(['vue', 'ts'])
 const submitted = ref(false)
 const nameError = computed(() => (submitted.value && !form.name.trim() ? t('forms.name_required') : ''))
 const emailError = computed(() =>
@@ -53,6 +56,7 @@ const summary = computed(() =>
       ...form,
       date: date.value,
       time: time.value,
+      skillSelection: skillSelection.value,
       slider: slider.value,
       transferValue: transferValue.value,
     },
@@ -127,8 +131,11 @@ function reset(): void {
   form.password = ''
   form.bio = ''
   form.role = 'engineer'
+  form.workStyle = 'engineer'
   form.skills = ['vue', 'ts']
   form.notifications = true
+  form.compact = false
+  skillSelection.value = ['vue', 'ts']
   submitted.value = false
 }
 </script>
@@ -201,21 +208,62 @@ function reset(): void {
             </YdFormField>
             <div class="grid gap-4 sm:grid-cols-2">
               <YdFormField :label="t('forms.role')">
-                <YdSelect v-model="form.role" :options="roleOptions" :clearable="false" />
+                <template #default="{ id, labelId, describedby, invalid }">
+                  <YdSelect
+                    :id="id"
+                    v-model="form.role"
+                    :options="roleOptions"
+                    :clearable="false"
+                    :invalid="invalid"
+                    :aria-labelledby="labelId"
+                    :aria-describedby="describedby"
+                  />
+                </template>
               </YdFormField>
               <YdFormField :label="t('forms.status')">
-                <YdSelect v-model="status" :options="statusOptions" />
+                <template #default="{ id, labelId, describedby, invalid }">
+                  <YdSelect
+                    :id="id"
+                    v-model="status"
+                    :options="statusOptions"
+                    :invalid="invalid"
+                    :aria-labelledby="labelId"
+                    :aria-describedby="describedby"
+                  />
+                </template>
               </YdFormField>
             </div>
             <YdFormField :label="t('forms.skills')">
-              <YdCheckboxGroup v-model="form.skills" :options="skillOptions" direction="row" />
+              <template #default="{ id, describedby, invalid }">
+                <YdCheckboxGroup
+                  :id="id"
+                  v-model="form.skills"
+                  :options="skillOptions"
+                  :label="t('forms.skills')"
+                  hide-label
+                  direction="row"
+                  :aria-describedby="describedby"
+                  :aria-invalid="invalid ? 'true' : undefined"
+                />
+              </template>
             </YdFormField>
             <YdFormField :label="t('forms.work_style')">
-              <YdRadioGroup v-model="form.role" :options="roleOptions" direction="row" />
+              <template #default="{ id, describedby, invalid }">
+                <YdRadioGroup
+                  :id="id"
+                  v-model="form.workStyle"
+                  :options="roleOptions"
+                  :label="t('forms.work_style')"
+                  hide-label
+                  direction="row"
+                  :aria-describedby="describedby"
+                  :aria-invalid="invalid ? 'true' : undefined"
+                />
+              </template>
             </YdFormField>
             <div class="flex flex-wrap items-center gap-6">
               <YdSwitch v-model="form.notifications" :label="t('forms.notify')" />
-              <YdSwitch v-model="form.notifications" :label="t('forms.compact')" size="sm" />
+              <YdSwitch v-model="form.compact" :label="t('forms.compact')" size="sm" />
             </div>
             <div class="flex items-center gap-2 border-t border-border pt-3">
               <YdButton type="submit" icon="check">{{ t('forms.submit') }}</YdButton>
@@ -230,21 +278,33 @@ function reset(): void {
           <YdCard :title="t('forms.search_title')">
             <div class="flex flex-col gap-4">
               <YdFormField :label="t('forms.city_label')" :hint="t('forms.city_hint')">
-                <YdSearchSelect
-                  v-model="city"
-                  :options="cityOptions"
-                  :search="citySearch"
-                  :placeholder="t('forms.city_placeholder')"
-                />
+                <template #default="{ id, labelId, describedby, invalid }">
+                  <YdSearchSelect
+                    :id="id"
+                    v-model="city"
+                    :options="cityOptions"
+                    :search="citySearch"
+                    :invalid="invalid"
+                    :aria-labelledby="labelId"
+                    :aria-describedby="describedby"
+                    :placeholder="t('forms.city_placeholder')"
+                  />
+                </template>
               </YdFormField>
               <YdFormField :label="t('forms.skills_label')" :hint="t('forms.skills_hint')">
-                <YdSelect
-                  v-model="form.skills"
-                  :options="skillOptions"
-                  multiple
-                  searchable
-                  :placeholder="t('forms.skills_placeholder')"
-                />
+                <template #default="{ id, labelId, describedby, invalid }">
+                  <YdSelect
+                    :id="id"
+                    v-model="skillSelection"
+                    :options="skillOptions"
+                    multiple
+                    searchable
+                    :invalid="invalid"
+                    :aria-labelledby="labelId"
+                    :aria-describedby="describedby"
+                    :placeholder="t('forms.skills_placeholder')"
+                  />
+                </template>
               </YdFormField>
               <div class="rounded-control bg-surface-2 p-3 text-xs text-muted">
                 <p>{{ t('forms.current_selection', { value: city ?? t('forms.none_selected') }) }}</p>
@@ -257,14 +317,39 @@ function reset(): void {
             <div class="flex flex-col gap-4">
               <div class="grid gap-3 sm:grid-cols-2">
                 <YdFormField :label="t('forms.date')">
-                  <YdDatePicker v-model="date" />
+                  <template #default="{ id, labelId, describedby, invalid }">
+                    <YdDatePicker
+                      :id="id"
+                      v-model="date"
+                      :invalid="invalid"
+                      :aria-labelledby="labelId"
+                      :aria-describedby="describedby"
+                    />
+                  </template>
                 </YdFormField>
                 <YdFormField :label="t('forms.time')">
-                  <YdTimePicker v-model="time" with-seconds />
+                  <template #default="{ id, describedby, invalid }">
+                    <YdTimePicker
+                      :id="id"
+                      v-model="time"
+                      with-seconds
+                      :invalid="invalid"
+                      :aria-label="`${t('forms.time')} ${time}`"
+                      :aria-describedby="describedby"
+                    />
+                  </template>
                 </YdFormField>
               </div>
               <YdFormField :label="t('forms.datetime')">
-                <YdInput v-model="dateTime" placeholder="2026-12-18T09:30:00" />
+                <template #default="{ id, describedby, invalid }">
+                  <YdInput
+                    :id="id"
+                    v-model="dateTime"
+                    :invalid="invalid"
+                    :aria-describedby="describedby"
+                    placeholder="2026-12-18T09:30:00"
+                  />
+                </template>
               </YdFormField>
               <YdSlider v-model="slider" :label="t('forms.quota')" :min="0" :max="100" :step="5" />
             </div>

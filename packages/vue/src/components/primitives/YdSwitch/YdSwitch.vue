@@ -38,7 +38,9 @@ const emit = defineEmits<{ change: [checked: boolean] }>()
 const { t } = useYdI18n()
 const autoId = useId()
 const inputId = computed(() => props.id ?? `yd-switch-${autoId}`)
-const accessibleLabel = computed(() => props.ariaLabel || props.label || t('switch.on'))
+const accessibleLabel = computed(
+  () => props.ariaLabel || props.label || (model.value ? t('switch.on') : t('switch.off')),
+)
 
 function onChange(event: Event): void {
   if (props.readonly) {

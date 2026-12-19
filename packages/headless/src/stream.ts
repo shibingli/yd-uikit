@@ -4,6 +4,32 @@
  */
 import { Emitter } from './emitter.js'
 
+/** Maximum buffered bytes for a single SSE event. | 单个 SSE 事件的最大缓冲字节数。 */
+const MAX_SSE_BUFFER = 1024 * 1024
+
+/** Bounded replay window for entry id dedupe. | 条目 id 去重的有界重放窗口。 */
+const MAX_SEEN_IDS = 4096
+
+/** Default handshake/response timeout. | 默认握手/响应超时。 */
+const DEFAULT_CONNECT_TIMEOUT = 30_000
+
+function normalizeConnectTimeout(value: number | undefined): number {
+  if (value === 0) return 0
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+    ? value
+    : DEFAULT_CONNECT_TIMEOUT
+}
+
+class StreamHttpError extends Error {
+  constructor(
+    message: string,
+    readonly retryable: boolean,
+  ) {
+    super(message)
+    this.name = 'StreamHttpError'
+  }
+}
+
 export type YdLogLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal' | (string & {})
 
 export interface YdLogEntry {
@@ -38,6 +64,8 @@ export interface LogStreamOptions {
   maxRetries?: number
   baseDelayMs?: number
   maxDelayMs?: number
+  /** Handshake/response timeout in ms; 0 disables it. Defaults to 30s. | 握手/响应超时（毫秒），0 表示禁用，默认 30 秒。 */
+  connectTimeoutMs?: number
   parse?: YdLogParser
 }
 
@@ -118,7 +146,15 @@ export function defaultLogParser(raw: unknown): YdLogEntry | null {
  */
 export class LogStreamController {
   private readonly options: Required<
-    Pick<LogStreamOptions, 'maxEntries' | 'reconnect' | 'maxRetries' | 'baseDelayMs' | 'maxDelayMs'>
+    Pick<
+      LogStreamOptions,
+      | 'maxEntries'
+      | 'reconnect'
+      | 'maxRetries'
+      | 'baseDelayMs'
+      | 'maxDelayMs'
+      | 'connectTimeoutMs'
+    >
   > &
     LogStreamOptions
   private readonly emitter = new Emitter<LogStreamEvents>()
@@ -127,8 +163,13 @@ export class LogStreamController {
   private statusValue: YdStreamStatus = 'idle'
   private abortController: AbortController | null = null
   private socket: WebSocket | null = null
+  private socketConnectTimer: ReturnType<typeof setTimeout> | null = null
+  private sseConnectTimer: ReturnType<typeof setTimeout> | null = null
   private retryCount = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private lastEventId = ''
+  private readonly seenIds = new Set<string>()
+  private readonly seenIdQueue: string[] = []
   private stopped = true
 
   constructor(options: LogStreamOptions = {}) {
@@ -140,6 +181,7 @@ export class LogStreamController {
       maxRetries: 8,
       baseDelayMs: 500,
       maxDelayMs: 15_000,
+      connectTimeoutMs: DEFAULT_CONNECT_TIMEOUT,
       ...options,
     }
     if (this.options.autoConnect && this.options.url) this.connect()
@@ -173,10 +215,17 @@ export class LogStreamController {
   disconnect(): void {
     this.stopped = true
     this.clearReconnectTimer()
+    this.clearSocketConnectTimer()
+    this.clearSseConnectTimer()
     this.abortController?.abort()
     this.abortController = null
-    this.socket?.close(1000, 'client disconnect')
+    const socket = this.socket
     this.socket = null
+    try {
+      socket?.close(1000, 'client disconnect')
+    } catch {
+      // Ignore close races. | 忽略关闭竞态。
+    }
     if (this.statusValue !== 'closed') this.setStatus('closed')
   }
 
@@ -189,6 +238,8 @@ export class LogStreamController {
   clear(): void {
     this.buffer = []
     this.start = 0
+    this.seenIds.clear()
+    this.seenIdQueue.length = 0
     this.emitter.emit('clear')
     if (this.emitter.hasListeners('entries')) this.emitter.emit('entries', this.entries)
   }
@@ -196,6 +247,10 @@ export class LogStreamController {
   append(entry: YdLogEntry | YdLogEntry[]): void {
     const entries = Array.isArray(entry) ? entry : [entry]
     for (const item of entries) {
+      // Reconnects may replay the same event id; keep the bounded replay window authoritative.
+      // 重连可能重放相同事件 id；以有界重放窗口为准跳过重复条目。
+      if (this.seenIds.has(item.id)) continue
+      this.rememberId(item.id)
       this.buffer.push(item)
       this.emitter.emit('entry', item)
     }
@@ -222,6 +277,14 @@ export class LogStreamController {
     this.emitter.emit('status', status)
   }
 
+  private rememberId(id: string): void {
+    this.seenIds.add(id)
+    this.seenIdQueue.push(id)
+    if (this.seenIdQueue.length <= MAX_SEEN_IDS) return
+    const oldest = this.seenIdQueue.shift()
+    if (oldest !== undefined) this.seenIds.delete(oldest)
+  }
+
   private parse(raw: unknown): void {
     const parser = this.options.parse ?? defaultLogParser
     const result = parser(raw)
@@ -234,21 +297,51 @@ export class LogStreamController {
     const controller = new AbortController()
     this.abortController = controller
     this.setStatus(this.retryCount > 0 ? 'reconnecting' : 'connecting')
+    const connectTimeout = normalizeConnectTimeout(this.options.connectTimeoutMs)
+    let connectTimedOut = false
+    this.clearSseConnectTimer()
+    if (connectTimeout > 0) {
+      this.sseConnectTimer = setTimeout(() => {
+        this.sseConnectTimer = null
+        connectTimedOut = true
+        controller.abort()
+      }, connectTimeout)
+    }
     try {
+      const headers: Record<string, string> = {
+        Accept: 'text/event-stream',
+        ...(this.options.headers ?? {}),
+      }
+      // Resume after the last delivered event when the server supports SSE replay.
+      // 服务端支持 SSE 重放时，从最后已交付事件之后继续。
+      if (
+        this.lastEventId &&
+        !Object.keys(headers).some((key) => key.toLowerCase() === 'last-event-id')
+      ) {
+        headers['Last-Event-ID'] = this.lastEventId
+      }
       const response = await fetch(this.options.url!, {
-        headers: {
-          Accept: 'text/event-stream',
-          ...(this.options.headers ?? {}),
-        },
+        headers,
         credentials: this.options.withCredentials ? 'include' : 'same-origin',
         signal: controller.signal,
         cache: 'no-store',
       })
+      this.clearSseConnectTimer()
+      if (this.abortController !== controller) return
+      if (connectTimedOut) {
+        this.emitter.emit('error', 'SSE connection timed out. | SSE 连接超时。')
+        this.setStatus('error')
+        this.scheduleReconnect()
+        return
+      }
       if (!response.ok || !response.body) {
-        throw new Error(`SSE request failed with ${response.status}`)
+        const status = response.status || 0
+        // Client errors are terminal except for timeout/rate-limit responses.
+        // 除超时/限流外，4xx 客户端错误不再重试。
+        const retryable = status === 0 || status === 408 || status === 429 || status >= 500
+        throw new StreamHttpError(`SSE request failed with ${status}`, retryable)
       }
       this.setStatus('open')
-      this.retryCount = 0
       const reader = response.body.getReader()
       const decoder = new TextDecoder()
       let buffer = ''
@@ -257,11 +350,20 @@ export class LogStreamController {
         if (done) break
         buffer += decoder.decode(value, { stream: true })
         buffer = buffer.replace(/\r\n/g, '\n')
+        if (buffer.length > MAX_SSE_BUFFER) {
+          this.emitter.emit('error', 'SSE event is too large. | SSE 事件过大。')
+          this.setStatus('error')
+          await reader.cancel().catch(() => undefined)
+          controller.abort()
+          return
+        }
         let boundary = buffer.indexOf('\n\n')
         while (boundary !== -1) {
           const chunk = buffer.slice(0, boundary)
           buffer = buffer.slice(boundary + 2)
-          this.dispatchSseChunk(chunk)
+          // Any delivered event proves the stream is healthy; only then reset retries.
+          // 收到任意事件才证明流健康，此时才重置重试计数。
+          if (this.dispatchSseChunk(chunk)) this.retryCount = 0
           boundary = buffer.indexOf('\n\n')
         }
       }
@@ -270,15 +372,26 @@ export class LogStreamController {
         this.scheduleReconnect()
       }
     } catch (error) {
-      if (controller.signal.aborted) return
-      const message = error instanceof Error ? error.message : String(error)
+      this.clearSseConnectTimer()
+      if (this.abortController !== controller) return
+      if (this.abortController === controller) this.abortController = null
+      // A timeout aborted the request, so check it before the generic abort guard.
+      // 超时会中止请求，因此需先于通用中止判断处理。
+      const timedOut = connectTimedOut
+      if (controller.signal.aborted && !timedOut) return
+      const message = timedOut
+        ? 'SSE connection timed out. | SSE 连接超时。'
+        : error instanceof Error
+          ? error.message
+          : String(error)
       this.emitter.emit('error', message)
       this.setStatus('error')
+      if (error instanceof StreamHttpError && !error.retryable) return
       this.scheduleReconnect()
     }
   }
 
-  private dispatchSseChunk(chunk: string): void {
+  private dispatchSseChunk(chunk: string): boolean {
     let eventName = 'message'
     const dataLines: string[] = []
     let id = ''
@@ -292,8 +405,9 @@ export class LogStreamController {
       else if (field === 'data') dataLines.push(value)
       else if (field === 'id') id = value
     }
-    if (this.options.eventName && eventName !== this.options.eventName) return
-    if (dataLines.length === 0) return
+    if (id) this.lastEventId = id
+    if (dataLines.length === 0) return false
+    if (this.options.eventName && eventName !== this.options.eventName) return true
     const data = dataLines.join('\n')
     let parsed: unknown = data
     try {
@@ -305,20 +419,50 @@ export class LogStreamController {
       ;(parsed as Record<string, unknown>).id ??= id
     }
     this.parse(parsed)
+    return true
   }
 
   private connectWebSocket(): void {
     this.clearReconnectTimer()
-    this.socket?.close()
+    this.clearSocketConnectTimer()
+    const previous = this.socket
+    this.socket = null
+    try {
+      previous?.close()
+    } catch {
+      // Ignore close races. | 忽略关闭竞态。
+    }
     this.setStatus(this.retryCount > 0 ? 'reconnecting' : 'connecting')
+    const connectTimeout = normalizeConnectTimeout(this.options.connectTimeoutMs)
     try {
       const socket = new WebSocket(this.options.url!, this.options.protocols)
       this.socket = socket
+      let opened = false
+      let errored = false
+      let timedOut = false
+      if (connectTimeout > 0) {
+        this.socketConnectTimer = setTimeout(() => {
+          this.socketConnectTimer = null
+          if (this.socket !== socket || opened) return
+          timedOut = true
+          try {
+            socket.close()
+          } catch {
+            // Ignore close races. | 忽略关闭竞态。
+          }
+        }, connectTimeout)
+      }
       socket.onopen = () => {
+        if (this.socket !== socket) return
+        opened = true
+        this.clearSocketConnectTimer()
         this.setStatus('open')
-        this.retryCount = 0
       }
       socket.onmessage = (event) => {
+        if (this.socket !== socket) return
+        // Reset retries only after real traffic; an open-then-close loop must still back off.
+        // 仅在收到真实消息后重置重试；打开后立即关闭的循环仍需退避。
+        this.retryCount = 0
         let data: unknown = event.data
         if (typeof data === 'string') {
           try {
@@ -330,19 +474,36 @@ export class LogStreamController {
         this.parse(data)
       }
       socket.onerror = () => {
+        if (this.socket !== socket) return
+        errored = true
         this.emitter.emit('error', 'WebSocket error | WebSocket 错误')
         this.setStatus('error')
       }
       socket.onclose = () => {
+        this.clearSocketConnectTimer()
+        // A stale socket must not clear or reconnect the current connection.
+        // 旧连接不得清空或重连当前连接。
+        if (this.socket !== socket) return
         this.socket = null
         if (this.stopped) {
           this.setStatus('closed')
           return
         }
-        this.setStatus('closed')
+        if (timedOut) {
+          this.emitter.emit('error', 'WebSocket connection timed out. | WebSocket 连接超时。')
+          this.setStatus('error')
+        } else if (!opened && !errored) {
+          // Closing before the handshake completes is a failure, not a normal close.
+          // 握手完成前关闭属于失败，而非正常关闭。
+          this.emitter.emit('error', 'WebSocket closed before opening. | WebSocket 在打开前关闭。')
+          this.setStatus('error')
+        } else if (this.statusValue !== 'error') {
+          this.setStatus('closed')
+        }
         this.scheduleReconnect()
       }
     } catch (error) {
+      this.clearSocketConnectTimer()
       const message = error instanceof Error ? error.message : String(error)
       this.emitter.emit('error', message)
       this.setStatus('error')
@@ -350,8 +511,23 @@ export class LogStreamController {
     }
   }
 
+  private clearSocketConnectTimer(): void {
+    if (this.socketConnectTimer) {
+      clearTimeout(this.socketConnectTimer)
+      this.socketConnectTimer = null
+    }
+  }
+
+  private clearSseConnectTimer(): void {
+    if (this.sseConnectTimer) {
+      clearTimeout(this.sseConnectTimer)
+      this.sseConnectTimer = null
+    }
+  }
+
   private scheduleReconnect(): void {
     if (this.stopped || !this.options.reconnect) return
+    if (this.reconnectTimer) return
     if (this.retryCount >= this.options.maxRetries) {
       this.setStatus('error')
       this.emitter.emit('error', 'Reconnect limit reached. | 已达到重连上限。')
@@ -381,6 +557,9 @@ export class LogStreamController {
     this.disconnect()
     this.buffer = []
     this.start = 0
+    this.seenIds.clear()
+    this.seenIdQueue.length = 0
+    this.lastEventId = ''
     this.emitter.clear()
   }
 }

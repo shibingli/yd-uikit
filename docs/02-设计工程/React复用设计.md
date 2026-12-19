@@ -18,25 +18,28 @@ React 18.3/19 项目复用 YD 设计 Token、`.yd-*` 样式与 headless 行为�
 
 `YdProvider` 提供 i18n/theme/size/localeOptions/teleport/toast；`useYdI18n`、`useYdTheme`、`useToast`、`useYdConfig` 通过 Context + `useSyncExternalStore` 保持对控制器变更的响应。未使用 Provider 时回落到全局控制器。
 
-## 4. 组件对齐矩阵（0.1.0）
+## 4. 组件对齐矩阵（0.2.0）
 
 | 能力 | React | 说明 |
 |---|---|---|
 | Icon/Button/Badge/Avatar/Tag/Spinner/Progress/Skeleton | ✅ | 原生 React |
-| Input/Textarea/FormField/Checkbox/RadioGroup/Switch/Slider/Select/SearchSelect | ✅ | 受控 |
-| Alert/Empty/Error/Loading/StateShell/Card/StatCard | ✅ | 原生 |
-| Dialog/Drawer/ConfirmDialog/Popover/Toast | ✅ | 原生 + headless 焦点/滚动 |
-| Tabs/Pagination/VirtualPagination/VirtualList/Table/VirtualTable | ✅ | 原生 |
+| Input/Textarea/FormField/Checkbox/RadioGroup/CheckboxGroup/Switch/Slider/Select | ✅ | 受控 |
+| SearchSelect | ✅ | 本地过滤 + 异步 `search(query, signal)`、去抖/加载/错误/竞态丢弃 |
+| DatePicker/TimePicker | ✅ | 受控 ISO、min/max、禁用日期、月年/时分秒列、键盘 |
+| Alert/Empty/Error/Loading/StateShell/Card/StatCard/UnauthorizedState | ✅ | 原生 |
+| Dialog/Drawer/ConfirmDialog/Popover/Tooltip/Toast/Message | ✅ | 原生 + headless 焦点/滚动；Message 为 ref imperative 栈 |
+| Tabs/Pagination/VirtualPagination/VirtualList/Table/VirtualTable/Transfer | ✅ | 原生；Transfer 支持过滤/全选/移动与虚拟化 |
+| Wizard/MenuTree/NavMenu/CommandPalette | ✅ | 原生；键盘/ARIA/过滤/焦点管理 |
 | LogViewer/ChatPanel | ✅ | 原生；SSE/WS 使用 headless ChatStream |
 | Layout/AppShell/Page/PageHeader/Breadcrumb/Grid | ✅ | 原生 |
 | Theme/Locale/Tenant/Logout/Copy | ✅ | 原生 |
 | MarkdownEditor | ✅ | 原生 React 编辑器：工具栏、分栏/预览、公式对话框、全屏、快捷键 |
 | MarkdownRenderer/Chat（公式/Mermaid） | ✅ | `@yd-uikit/react/markdown` |
-| WorkflowDesigner | ❌ 0.1.0 | 视觉层 Vue-first；headless 模型/执行可复用 |
+| WorkflowDesigner | ✅ | 原生 React 画布：拖拽/连线/检查器/校验/运行/导入导出/键盘/只读/缩放/平移/迷你地图/自动布局/撤销重做 |
 | A2UI Renderer | ✅ | 基础目录 + Chart 扩展（React `YdChart`） |
-| Chart | ✅ | 原生 React SVG（line/area/bar/pie/sparkline）+ 可访问数据表 |
+| Chart | ✅ | 原生 React SVG + 可访问数据表 + 指针/键盘 tooltip + 窄屏适配 |
 
-未对齐项必须在项目评审中显式确认，不得静默宣称完整对等。当前唯一显式未对齐项为 `WorkflowDesigner`：BaklavaJS 视觉渲染层为 Vue 实现，React 复用 headless 模型/校验/执行，不提供画布设计器。
+React 组件覆盖已对齐；差异仅在实现形态：React WorkflowDesigner 为原生 React 画布（含缩放/平移/迷你地图/自动布局/撤销重做），`YdMessage` 为 ref imperative 消息栈。详见 `React入口说明.md`。
 
 ## 5. 差异与约定
 

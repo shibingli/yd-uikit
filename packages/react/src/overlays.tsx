@@ -5,6 +5,7 @@
 import {
   computePosition,
   createFocusTrap,
+  createOverlayEscapeGuard,
   cx,
   getFocusableElements,
   isTypingTarget,
@@ -413,6 +414,9 @@ export function YdPopover({
 
   useEffect(() => {
     if (!isOpen) return
+    // Escape belongs to the newest overlay; a dialog opened above keeps the popover intact.
+    // Escape 归属最新浮层；其上方打开的对话框不会同时关闭该浮层。
+    const escapeGuard = createOverlayEscapeGuard()
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target
       if (!(target instanceof Node)) return
@@ -421,6 +425,7 @@ export function YdPopover({
     }
     const onKeydown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || latest.current.disabled) return
+      if (!escapeGuard.isTopmost()) return
       event.preventDefault()
       changeOpen(false)
       focusTrigger()
@@ -430,6 +435,7 @@ export function YdPopover({
     window.addEventListener('resize', update)
     window.addEventListener('scroll', update, true)
     return () => {
+      escapeGuard.release()
       document.removeEventListener('pointerdown', onPointerDown, true)
       document.removeEventListener('keydown', onKeydown, true)
       window.removeEventListener('resize', update)

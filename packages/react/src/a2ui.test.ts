@@ -29,6 +29,11 @@ afterEach(async () => {
   }
 })
 
+interface ActionPayload {
+  action: { context: Record<string, unknown> }
+  functionCall?: { call: string; args: Record<string, unknown> }
+}
+
 describe('YdA2uiRenderer safety', () => {
   it('degrades a self-referencing component instead of recursing forever', async () => {
     const store = createA2uiStore()
@@ -42,6 +47,84 @@ describe('YdA2uiRenderer safety', () => {
       createElement(YdA2uiRenderer, { store, messages: [] }),
     )
     expect(container.textContent).toMatch(/cyclic|循环/i)
+  })
+
+  it('validates A2UI theme colour pairs and derives on-primary contrast', async () => {
+    const store = createA2uiStore()
+    store.process({
+      createSurface: {
+        surfaceId: 'themed',
+        theme: {
+          backgroundColor: '#ffffff',
+          foregroundColor: '#f0f0f0',
+          primaryColor: '#000000',
+        },
+        components: [{ id: 'root', component: 'Column' }],
+      },
+    })
+    const container = await mount(createElement(YdA2uiRenderer, { store, messages: [] }))
+    const surface = container.querySelector<HTMLElement>('.yd-a2ui-surface')
+    expect(surface).not.toBeNull()
+    // Low-contrast pair falls back to tokens. | 低对比度组合回退默认 Token。
+    expect(surface?.style.getPropertyValue('--color-background')).toBe('')
+    expect(surface?.style.getPropertyValue('--color-foreground')).toBe('')
+    expect(surface?.style.getPropertyValue('--color-primary')).toBe('#000000')
+    expect(surface?.style.getPropertyValue('--color-on-primary')).toBe('white')
+  })
+
+
+  it('splits ISO values for native date/time inputs', async () => {
+    const store = createA2uiStore()
+    store.process({
+      createSurface: {
+        surfaceId: 'date',
+        components: [
+          {
+            id: 'root',
+            component: 'DateTimeInput',
+            label: 'When',
+            value: '2026-12-18T12:30:00',
+            enableDate: true,
+          },
+        ],
+      },
+    })
+    const container = await mount(createElement(YdA2uiRenderer, { store, messages: [] }))
+    const input = container.querySelector<HTMLInputElement>('input[type="date"]')
+    expect(input).not.toBeNull()
+    expect(input?.value).toBe('2026-12-18')
+  })
+
+  it('filters ChoicePicker options when filterable', async () => {
+    const store = createA2uiStore()
+    store.process({
+      createSurface: {
+        surfaceId: 'choices',
+        components: [
+          {
+            id: 'root',
+            component: 'ChoicePicker',
+            label: 'Pick',
+            variant: 'multipleSelection',
+            filterable: true,
+            options: [
+              { value: 'one', label: 'One' },
+              { value: 'two', label: 'Two' },
+            ],
+          },
+        ],
+      },
+    })
+    const container = await mount(createElement(YdA2uiRenderer, { store, messages: [] }))
+    const input = container.querySelector<HTMLInputElement>('input:not([type="checkbox"])')
+    expect(input).not.toBeNull()
+    expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(2)
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+      setter?.call(input, 'two')
+      input?.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(container.querySelectorAll('input[type="checkbox"]')).toHaveLength(1)
   })
 
   it('does not dispatch actions in readonly mode', async () => {
@@ -68,5 +151,154 @@ describe('YdA2uiRenderer safety', () => {
     expect(button).not.toBeNull()
     await act(async () => button?.click())
     expect(onAction).not.toHaveBeenCalled()
+  })
+
+  it('degrades unknown component types with the shared warning copy', async () => {
+    const store = createA2uiStore()
+    store.process({
+      createSurface: {
+        surfaceId: 'unknown',
+        components: [{ id: 'root', component: 'MysteryWidget' }],
+      },
+    })
+    const container = await mount(createElement(YdA2uiRenderer, { store, messages: [] }))
+    expect(container.textContent).toContain('暂不支持的组件：MysteryWidget')
+  })
+
+  it('emits shared action payloads with resolved functionCall args', async () => {
+    const store = createA2uiStore()
+    store.process({
+      createSurface: {
+        surfaceId: 'actions',
+        dataModel: { user: { name: 'Ada' } },
+        components: [
+          { id: 'root', component: 'Column', children: ['send'] },
+          {
+            id: 'send',
+            component: 'Button',
+            child: 'label',
+            action: {
+              functionCall: {
+                call: 'persist',
+                args: {
+                  name: { '@path': '/user/name' },
+                  nested: { user: { '@path': '/user' } },
+                  list: [{ '@path': '/user/name' }, { literalString: 'tail' }],
+                },
+              },
+            },
+          },
+          { id: 'label', component: 'Text', text: 'Send' },
+        ],
+      },
+    })
+    const onAction = vi.fn()
+    const onFunctionCall = vi.fn()
+    const container = await mount(
+      createElement(YdA2uiRenderer, { store, messages: [], onAction, onFunctionCall }),
+    )
+    const button = container.querySelector('button')
+    await act(async () => button?.click())
+
+    expect(onAction).toHaveBeenCalledTimes(1)
+    expect(onFunctionCall).toHaveBeenCalledTimes(1)
+    const payload = onFunctionCall.mock.calls[0]?.[0] as ActionPayload
+    expect(payload.functionCall).toEqual({
+      call: 'persist',
+      args: {
+        name: 'Ada',
+        nested: { user: { name: 'Ada' } },
+        list: ['Ada', 'tail'],
+      },
+    })
+    expect(store.warnings).toEqual([])
+  })
+
+  it('degrades invalid functionCall and unknown actions visibly without emitting', async () => {
+    const invalidStore = createA2uiStore()
+    invalidStore.process({
+      createSurface: {
+        surfaceId: 'invalid',
+        dataModel: { user: { name: 'Ada' } },
+        components: [
+          {
+            id: 'root',
+            component: 'Button',
+            child: 'label',
+            action: { functionCall: { args: { name: { '@path': '/user/name' } } } },
+          },
+          { id: 'label', component: 'Text', text: 'Send' },
+        ],
+      },
+    })
+    const onInvalidAction = vi.fn()
+    const onInvalidCall = vi.fn()
+    const invalidContainer = await mount(
+      createElement(YdA2uiRenderer, {
+        store: invalidStore,
+        messages: [],
+        onAction: onInvalidAction,
+        onFunctionCall: onInvalidCall,
+      }),
+    )
+    await act(async () => invalidContainer.querySelector('button')?.click())
+    expect(onInvalidAction).not.toHaveBeenCalled()
+    expect(onInvalidCall).not.toHaveBeenCalled()
+    expect(invalidContainer.querySelector('[data-tone="warning"]')).not.toBeNull()
+    expect(invalidContainer.textContent).toContain('操作失败')
+    expect(invalidStore.warnings).toContain('a2ui_invalid_function_call')
+
+    const unknownStore = createA2uiStore()
+    unknownStore.process({
+      createSurface: {
+        surfaceId: 'unknown',
+        components: [
+          {
+            id: 'root',
+            component: 'Button',
+            child: 'label',
+            action: { mystery: true },
+          },
+          { id: 'label', component: 'Text', text: 'Send' },
+        ],
+      },
+    })
+    const onUnknown = vi.fn()
+    const unknownContainer = await mount(
+      createElement(YdA2uiRenderer, {
+        store: unknownStore,
+        messages: [],
+        onAction: onUnknown,
+      }),
+    )
+    await act(async () => unknownContainer.querySelector('button')?.click())
+    expect(onUnknown).not.toHaveBeenCalled()
+    expect(unknownContainer.querySelector('[data-tone="warning"]')).not.toBeNull()
+    expect(unknownStore.warnings).toContain('a2ui_unknown_action')
+  })
+
+  it('shows a visible warning for unsupported @call values', async () => {
+    const store = createA2uiStore()
+    store.process({
+      createSurface: {
+        surfaceId: 'call',
+        components: [{ id: 'root', component: 'Text', text: { '@call': 'now' } }],
+      },
+    })
+    const container = await mount(createElement(YdA2uiRenderer, { store, messages: [] }))
+    expect(container.querySelector('[data-a2ui-warning="unresolved_call"]')).not.toBeNull()
+    expect(store.warnings).toContain('a2ui_unresolved_call')
+  })
+
+  it('shows a localized protocol error and keeps raw details in onError', async () => {
+    const onError = vi.fn()
+    const container = await mount(
+      createElement(YdA2uiRenderer, { messages: [42], onError }),
+    )
+
+    expect(container.textContent).toContain('A2UI 消息无效')
+    expect(container.textContent).not.toContain('A2UI message must be an object')
+    const raw = onError.mock.calls[0]?.[0] as string[] | undefined
+    expect(raw?.join(' ')).toContain('A2UI message must be an object')
   })
 })

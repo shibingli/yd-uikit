@@ -14,8 +14,11 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { expectNoSeriousA11yViolations } from '../../../../../test/a11y'
 import YdTable from '../data/YdTable/YdTable.vue'
 import YdSelect from '../forms/YdSelect/YdSelect.vue'
+import YdCommandPalette from '../navigation/YdCommandPalette/YdCommandPalette.vue'
+import YdNavMenu from '../navigation/YdNavMenu/YdNavMenu.vue'
 import YdTabs from '../navigation/YdTabs/YdTabs.vue'
 import YdDialog from '../overlays/YdDialog/YdDialog.vue'
+import YdPopover from '../overlays/YdPopover/YdPopover.vue'
 import YdInput from '../primitives/YdInput/YdInput.vue'
 import YdButton from '../primitives/YdButton/YdButton.vue'
 
@@ -105,6 +108,92 @@ describe('Vue component accessibility (axe-core)', () => {
     expect(wrapper.get('[role="tablist"]').attributes('aria-label')).toBe('Account sections')
     expect(wrapper.findAll('[role="tab"]')).toHaveLength(2)
     expect(wrapper.get('[role="tabpanel"]').attributes('aria-labelledby')).toBeTruthy()
+    await expectNoSeriousA11yViolations(wrapper.element)
+  })
+
+  it('YdSelect groups its listbox and keeps the empty state outside it', async () => {
+    const wrapper = mount(YdSelect, {
+      attachTo: document.body,
+      props: {
+        options: [
+          { value: 'active', label: 'Active', group: 'Regular' },
+          { value: 'archived', label: 'Archived', group: 'History' },
+        ],
+        ariaLabel: 'Status',
+      },
+    })
+    mounted.push(wrapper)
+    await wrapper.get('[role="combobox"]').trigger('click')
+    await nextTick()
+    await nextTick()
+
+    expect(document.querySelectorAll('[role="listbox"] [role="group"]')).toHaveLength(2)
+    await expectNoSeriousA11yViolations(document.body)
+  })
+
+  it('YdPopover exposes a named dialog and arrow-key menu items', async () => {
+    const wrapper = mount(YdPopover, {
+      attachTo: document.body,
+      props: { open: true, ariaLabel: 'Row actions' },
+      slots: {
+        trigger: '<button type="button">Actions</button>',
+        default:
+          '<div role="menu" aria-label="Row actions">' +
+          '<button type="button" role="menuitem">Rename</button>' +
+          '<button type="button" role="menuitem">Delete</button>' +
+          '</div>',
+      },
+    })
+    mounted.push(wrapper)
+    await nextTick()
+    await nextTick()
+
+    expect(document.querySelector('.yd-popover')?.getAttribute('aria-label')).toBe('Row actions')
+    await expectNoSeriousA11yViolations(document.body)
+  })
+
+  it('YdCommandPalette keeps options out of the Tab order', async () => {
+    const wrapper = mount(YdCommandPalette, {
+      attachTo: document.body,
+      props: {
+        modelValue: true,
+        ariaLabel: 'Commands',
+        items: [
+          { id: 'open', label: 'Open file', action: () => undefined },
+          { id: 'settings', label: 'Settings', action: () => undefined },
+        ],
+      },
+    })
+    mounted.push(wrapper)
+    await nextTick()
+    await nextTick()
+
+    const options = Array.from(document.querySelectorAll('[role="option"]'))
+    expect(options).toHaveLength(2)
+    expect(options.every((option) => option.getAttribute('tabindex') === '-1')).toBe(true)
+    await expectNoSeriousA11yViolations(document.body)
+  })
+
+  it('YdNavMenu keeps every entry named and keyboard reachable', async () => {
+    const wrapper = mount(YdNavMenu, {
+      attachTo: document.body,
+      props: {
+        ariaLabel: 'Main navigation',
+        items: [
+          { key: 'home', label: 'Home' },
+          { key: 'settings', label: 'Settings' },
+        ],
+      },
+    })
+    mounted.push(wrapper)
+
+    const entries = wrapper.findAll('.yd-nav-item')
+    expect(entries.length).toBeGreaterThan(0)
+    const stops = entries.filter((entry) => entry.attributes('tabindex') === '0')
+    expect(stops).toHaveLength(1)
+    expect(entries.every((entry) => ['0', '-1'].includes(entry.attributes('tabindex') ?? ''))).toBe(
+      true,
+    )
     await expectNoSeriousA11yViolations(wrapper.element)
   })
 

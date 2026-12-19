@@ -13,7 +13,7 @@ import {
   type YdThemeMode,
 } from '@yd-uikit/headless'
 import type { YdControlSize } from '@yd-uikit/tokens'
-import { onBeforeUnmount, provide, watch } from 'vue'
+import { onBeforeUnmount, onMounted, provide, watch } from 'vue'
 import {
   buildConfigContext,
   provideYdConfig,
@@ -29,6 +29,7 @@ const props = withDefaults(
     locale?: string
     fallbackLocale?: string
     messages?: YdLocaleMessages
+    detect?: boolean
     themeMode?: YdThemeMode
     density?: YdDensity
     size?: YdControlSize
@@ -43,6 +44,7 @@ const props = withDefaults(
     locale: undefined,
     fallbackLocale: undefined,
     messages: undefined,
+    detect: false,
     themeMode: undefined,
     density: undefined,
     size: 'md',
@@ -53,6 +55,7 @@ const props = withDefaults(
   },
 )
 
+const ownsI18n = !props.i18n
 const ownsTheme = !props.theme
 const i18n =
   props.i18n ??
@@ -61,13 +64,17 @@ const i18n =
     fallbackLocale: props.fallbackLocale,
     messages: props.messages,
     persist: props.persist,
-    detect: true,
+    // Detection is opt-in so SSR and hydration both start from the documented zh-CN default.
+    // 语言检测需显式开启，确保 SSR 与客户端水合都从文档约定的默认 zh-CN 开始。
+    detect: props.detect,
   })
 const theme =
   props.theme ??
   createThemeController({
-    mode: props.themeMode ?? 'system',
-    density: props.density ?? 'comfortable',
+    // Only pass explicit overrides so persisted mode/density remain authoritative.
+    // 仅传递显式覆盖值，使持久化的主题/密度保持最高优先级。
+    ...(props.themeMode !== undefined ? { mode: props.themeMode } : {}),
+    ...(props.density !== undefined ? { density: props.density } : {}),
     persist: props.persist,
   })
 
@@ -84,6 +91,23 @@ watch(
   () => props.locale,
   (value) => {
     if (value) i18n.setLocale(value)
+  },
+  { immediate: true },
+)
+watch(
+  () => props.messages,
+  (value) => {
+    if (!value) return
+    for (const [locale, dictionary] of Object.entries(value)) {
+      i18n.addMessages(locale, dictionary)
+    }
+  },
+  { deep: true, immediate: true },
+)
+watch(
+  () => props.fallbackLocale,
+  (value) => {
+    if (value) i18n.setFallbackLocale(value)
   },
   { immediate: true },
 )
@@ -121,8 +145,14 @@ watch(
   },
 )
 
+onMounted(() => {
+  // Sync only after mount so SSR never mutates the host document. | 仅挂载后同步，避免 SSR 改写宿主文档。
+  i18n.syncDocumentLang()
+})
+
 onBeforeUnmount(() => {
   built.dispose()
+  if (ownsI18n) i18n.destroy()
   if (ownsTheme) theme.destroy()
 })
 

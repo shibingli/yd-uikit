@@ -35,12 +35,23 @@ const props = withDefaults(
 
 const model = defineModel<string>()
 const emit = defineEmits<{ change: [tenant: YdTenant] }>()
-const { t } = useYdI18n()
+const { t, locale } = useYdI18n()
 const query = ref('')
 const current = computed(() => props.tenants.find((tenant) => tenant.value === model.value))
 const filtered = computed(() =>
   filterFuzzy(props.tenants, query.value, (tenant) => [tenant.label, tenant.description ?? '']),
 )
+/*
+ * Keep the visible tenant name inside the trigger's accessible name so
+ * label-content-name-mismatch never hides which tenant is selected.
+ * 让触发按钮的可访问名称包含可见租户名，避免 label-content-name-mismatch 隐藏当前租户。
+ */
+const triggerLabel = computed(() => {
+  const base = props.ariaLabel || t('tenant.switch')
+  const visible = current.value?.label || t('tenant.switch')
+  if (!visible || base.includes(visible)) return base
+  return `${base}${locale.value.startsWith('zh') ? '，' : ', '}${visible}`
+})
 
 watch(
   () => props.variant,
@@ -71,10 +82,10 @@ function choose(tenant: YdTenant): void {
         :data-size="size === 'md' ? undefined : size"
         :data-disabled="disabled ? 'true' : undefined"
         :disabled="disabled"
-        :aria-label="ariaLabel || t('tenant.switch')"
+        :aria-label="triggerLabel"
         v-bind="attrs"
       >
-        <YdAvatar v-if="current" :src="current.avatar" :name="current.label" size="sm" aria-hidden="true" />
+        <YdAvatar v-if="current" :src="current.avatar" icon="building-complex" size="sm" aria-hidden="true" />
         <span class="hidden min-w-0 flex-1 truncate text-left text-sm sm:block" :class="current ? 'text-foreground' : 'text-subtle'">
           {{ current?.label || t('tenant.switch') }}
         </span>

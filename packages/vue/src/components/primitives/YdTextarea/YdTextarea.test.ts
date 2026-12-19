@@ -12,6 +12,30 @@ function mountInProvider(size: YdControlSize) {
   })
 }
 
+describe('YdTextarea attribute forwarding', () => {
+  it('sends aria attributes to the textarea and keeps class on the wrapper', () => {
+    const wrapper = mount(YdTextarea, {
+      props: { modelValue: 'Notes', ariaDescribedby: 'hint-id' },
+      attrs: {
+        'aria-labelledby': 'label-id',
+        'aria-errormessage': 'error-id',
+        class: 'custom-textarea-wrap',
+      },
+    })
+
+    const textarea = wrapper.get('textarea')
+    expect(textarea.attributes('aria-labelledby')).toBe('label-id')
+    expect(textarea.attributes('aria-errormessage')).toBe('error-id')
+    expect(textarea.attributes('aria-describedby')).toBe('hint-id')
+    expect(textarea.classes()).not.toContain('custom-textarea-wrap')
+
+    expect(wrapper.classes()).toContain('custom-textarea-wrap')
+    expect(wrapper.attributes('aria-labelledby')).toBeUndefined()
+
+    wrapper.unmount()
+  })
+})
+
 describe('YdTextarea size', () => {
   it('renders an explicit size on the root wrapper and the textarea', () => {
     const wrapper = mount(YdTextarea, { props: { placeholder: 'Notes', size: 'lg' } })

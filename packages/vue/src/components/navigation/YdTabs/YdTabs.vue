@@ -156,6 +156,9 @@ defineExpose({ select, active: currentKey })
           :aria-disabled="item.disabled ? 'true' : undefined"
           :tabindex="tabbableKey === item.key ? 0 : -1"
           @click="select(item.key)"
+          @keydown.enter.prevent="select(item.key)"
+          @keydown.space.prevent="select(item.key)"
+          @keydown.delete.prevent="item.closable && emit('close', item.key)"
         >
           <YdIcon v-if="item.icon" :name="item.icon" :size="15" decorative />
           <span class="truncate">{{ item.label }}</span>
@@ -165,8 +168,8 @@ defineExpose({ select, active: currentKey })
             type="button"
             class="ml-1 rounded-sm p-0.5 text-subtle"
             :aria-label="t('tabs.close')"
-            tabindex="-1"
             @click.stop="emit('close', item.key)"
+            @keydown.stop
           >
             <YdIcon name="x" :size="12" decorative />
           </button>

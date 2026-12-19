@@ -14,15 +14,20 @@ const props = withDefaults(
     collapsed?: boolean
     activeKey?: string
     expandedKeys: string[]
+    rovingKey?: string
     showIcons?: boolean
     ariaLabel?: string
+    /** Menu role when rendered inside a popover panel. | 浮层面板内的菜单角色。 */
+    itemRole?: 'menuitem'
   }>(),
   {
     level: 0,
     collapsed: false,
     activeKey: undefined,
+    rovingKey: undefined,
     showIcons: true,
     ariaLabel: undefined,
+    itemRole: undefined,
   },
 )
 
@@ -30,6 +35,7 @@ const emit = defineEmits<{
   select: [item: YdNavItem]
   toggle: [key: string]
   'expand-rail': [key: string]
+  'focus-key': [key: string]
 }>()
 
 function isActive(item: YdNavItem): boolean {
@@ -57,6 +63,12 @@ function onLinkClick(item: YdNavItem, event: MouseEvent): void {
   }
   onSelect(item)
 }
+
+// Only the roving entry keeps a Tab stop; disabled rows never take it.
+// 仅漫游项保留 Tab 停靠点；禁用项永不获取。
+function tabIndexFor(item: YdNavItem): number {
+  return props.rovingKey === item.key && !item.disabled ? 0 : -1
+}
 </script>
 
 <template>
@@ -82,9 +94,14 @@ function onLinkClick(item: YdNavItem, event: MouseEvent): void {
           class="yd-nav-item"
           :data-active="isActive(item) ? 'true' : undefined"
           :data-collapsed="collapsed ? 'true' : undefined"
+          :data-nav-key="item.key"
+          :role="itemRole"
           :disabled="item.disabled"
+          :tabindex="tabIndexFor(item)"
           :title="collapsed ? item.label : undefined"
+          :aria-current="isActive(item) ? 'page' : undefined"
           :aria-expanded="collapsed ? undefined : isExpanded(item) ? 'true' : 'false'"
+          @focus="emit('focus-key', item.key)"
           @click="onParentClick(item)"
         >
           <YdIcon v-if="showIcons && item.icon" :name="item.icon" :size="17" decorative class="shrink-0" />
@@ -111,10 +128,13 @@ function onLinkClick(item: YdNavItem, event: MouseEvent): void {
           class="yd-nav-item"
           :data-active="isActive(item) ? 'true' : undefined"
           :data-collapsed="collapsed ? 'true' : undefined"
+          :data-nav-key="item.key"
+          :role="itemRole"
           :aria-current="isActive(item) ? 'page' : undefined"
           :aria-disabled="item.disabled ? 'true' : undefined"
-          :tabindex="item.disabled ? -1 : undefined"
+          :tabindex="tabIndexFor(item)"
           :title="collapsed ? item.label : undefined"
+          @focus="emit('focus-key', item.key)"
           @click="onLinkClick(item, $event)"
         >
           <YdIcon v-if="showIcons && item.icon" :name="item.icon" :size="17" decorative class="shrink-0" />
@@ -133,9 +153,13 @@ function onLinkClick(item: YdNavItem, event: MouseEvent): void {
           class="yd-nav-item"
           :data-active="isActive(item) ? 'true' : undefined"
           :data-collapsed="collapsed ? 'true' : undefined"
+          :data-nav-key="item.key"
+          :role="itemRole"
           :disabled="item.disabled"
+          :tabindex="tabIndexFor(item)"
           :aria-current="isActive(item) ? 'page' : undefined"
           :title="collapsed ? item.label : undefined"
+          @focus="emit('focus-key', item.key)"
           @click="onSelect(item)"
         >
           <YdIcon v-if="showIcons && item.icon" :name="item.icon" :size="17" decorative class="shrink-0" />
@@ -158,10 +182,13 @@ function onLinkClick(item: YdNavItem, event: MouseEvent): void {
             :collapsed="false"
             :active-key="activeKey"
             :expanded-keys="expandedKeys"
+            :roving-key="rovingKey"
             :show-icons="showIcons"
+            :item-role="itemRole"
             @select="emit('select', $event)"
             @toggle="emit('toggle', $event)"
             @expand-rail="emit('expand-rail', $event)"
+            @focus-key="emit('focus-key', $event)"
           />
         </div>
       </template>

@@ -12,6 +12,7 @@ export interface YdIconProps {
   title?: string
   decorative?: boolean
   strokeWidth?: number
+  color?: string
   className?: string
 }
 
@@ -21,6 +22,7 @@ export function YdIcon({
   title,
   decorative = !title,
   strokeWidth,
+  color,
   className,
 }: YdIconProps) {
   const rendered = useMemo(
@@ -30,9 +32,10 @@ export function YdIcon({
         title,
         decorative,
         strokeWidth,
+        color,
         className: undefined,
       }),
-    [name, size, title, decorative, strokeWidth],
+    [name, size, title, decorative, strokeWidth, color],
   )
   if (!rendered) {
     return <span className={cx('yd-icon-missing', className)} aria-hidden="true" data-icon={name} />

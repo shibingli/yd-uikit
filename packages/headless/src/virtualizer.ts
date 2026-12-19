@@ -59,6 +59,8 @@ export class Virtualizer {
   private readonly options: VirtualizerOptions
   private readonly fixedSize: boolean
   private sizes: number[] = []
+  /** Measured sizes keyed by stable row key so prepends keep rows aligned. | 按稳定行键缓存实测尺寸，前插后仍能对齐。 */
+  private readonly measuredByKey = new Map<string | number, number>()
   private starts: number[] | null = null
   private scrollOffsetValue = 0
   private viewportSizeValue = 0
@@ -98,8 +100,23 @@ export class Virtualizer {
     const count = this.options.count
     if (this.sizes.length === count) return
     const next = new Array<number>(count)
-    for (let index = 0; index < count; index += 1) {
-      next[index] = this.sizes[index] ?? this.estimate(index)
+    const getKey = this.options.getKey
+    if (getKey) {
+      // Keyed sizes survive prepends because row identity, not its index, owns the size.
+      // 按行键缓存可承受前插，因为尺寸归属行身份而非索引。
+      const nextByKey = new Map<string | number, number>()
+      for (let index = 0; index < count; index += 1) {
+        const key = getKey(index)
+        const size = this.measuredByKey.get(key) ?? this.estimate(index)
+        next[index] = size
+        nextByKey.set(key, size)
+      }
+      this.measuredByKey.clear()
+      for (const [key, size] of nextByKey) this.measuredByKey.set(key, size)
+    } else {
+      for (let index = 0; index < count; index += 1) {
+        next[index] = this.sizes[index] ?? this.estimate(index)
+      }
     }
     this.sizes = next
     this.starts = null
@@ -132,6 +149,7 @@ export class Virtualizer {
     if (previousFixed !== nextFixed || (!nextFixed && this.options.estimateSize !== previousEstimate)) {
       this.sizes = []
       this.starts = null
+      this.measuredByKey.clear()
     }
     if ((this.options.paddingStart ?? 0) !== previousPaddingStart) this.starts = null
     this.ensureSizes()
@@ -155,11 +173,26 @@ export class Virtualizer {
   /** Measures a variable-size item after render. No-op for the fixed path. */
   measureItem(index: number, size: number): void {
     if (this.fixedSize) return
+    // Ignore unrendered indices so stray measurements cannot extend the backing arrays.
+    // 忽略未渲染索引，避免异常测量扩展底层数组。
+    if (!Number.isInteger(index) || index < 0 || index >= this.options.count) return
     const nextSize = positiveSize(size)
     this.ensureSizes()
     if (this.sizes[index] === nextSize) return
     this.sizes[index] = nextSize
+    const getKey = this.options.getKey
+    if (getKey) this.measuredByKey.set(getKey(index), nextSize)
     this.starts = null
+    this.emit()
+  }
+
+  /** Clears all measurements, falling back to estimates. | 清除所有实测尺寸，回退到估算值。 */
+  resetMeasurements(): void {
+    if (this.fixedSize) return
+    this.sizes = []
+    this.starts = null
+    this.measuredByKey.clear()
+    this.ensureSizes()
     this.emit()
   }
 

@@ -15,6 +15,7 @@ export default defineComponent({
     title: { type: String, default: undefined },
     decorative: { type: Boolean, default: true },
     strokeWidth: { type: Number, default: undefined },
+    color: { type: String, default: undefined },
   },
   setup(props, { attrs }) {
     const rendered = computed(() =>
@@ -23,6 +24,7 @@ export default defineComponent({
         title: props.title,
         decorative: props.decorative || !props.title,
         strokeWidth: props.strokeWidth,
+        color: props.color,
         className: typeof attrs.class === 'string' ? attrs.class : undefined,
       }),
     )

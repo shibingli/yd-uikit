@@ -104,7 +104,12 @@ export function YdLogViewer({
     }
     const disposers = [
       controller.on('entry', onEntry),
-      controller.on('status', setStatus),
+      controller.on('status', (nextStatus) => {
+        setStatus(nextStatus)
+        // A successful reconnect clears the previous error banner.
+        // 重连成功后清除上一次错误横幅。
+        if (nextStatus === 'open') setStreamError('')
+      }),
       controller.on('error', setStreamError),
       controller.on('clear', () => {
         if (frame !== null) {
@@ -210,7 +215,7 @@ export function YdLogViewer({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="yd-badge" data-tone={streamingState ? 'success' : 'neutral'} data-variant="soft">{statusLabel}</span>
           {title && <span className="truncate text-xs font-medium text-foreground">{title}</span>}
-          <span className="yd-numeric text-xs text-subtle">{filtered.length}</span>
+          <span className="yd-numeric text-xs text-subtle">{t('log.count', { count: filtered.length })}</span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
           {searchable && (
@@ -233,7 +238,14 @@ export function YdLogViewer({
         </div>
       </header>
       {streamError && <p className="border-b border-border bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">{streamError}</p>}
-      <div ref={containerRef} className="yd-log-body" role="log" aria-label={ariaLabel || title || t('log.title')} onScroll={handleScroll}>
+      <div
+        ref={containerRef}
+        className="yd-log-body"
+        role="log"
+        tabIndex={0}
+        aria-label={ariaLabel || title || t('log.title')}
+        onScroll={handleScroll}
+      >
         {filtered.length === 0 ? (
           <div className="py-10 text-center text-sm text-subtle" role="status">{t('log.empty')}</div>
         ) : (

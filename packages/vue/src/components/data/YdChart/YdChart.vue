@@ -347,7 +347,7 @@ onBeforeUnmount(() => {
               rx="3"
               :opacity="hoverIndex < 0 || hoverIndex === index ? 1 : 0.45"
             >
-              <title>{{ `${bar.category}: ${format(bar.value)}` }}</title>
+              <title>{{ t('chart.tooltip_value', { label: bar.category, value: format(bar.value) }) }}</title>
             </rect>
           </g>
         </g>
@@ -379,7 +379,7 @@ onBeforeUnmount(() => {
                 stroke="var(--color-surface)"
                 stroke-width="1.5"
               >
-                <title>{{ `${point.category}: ${format(point.value)}` }}</title>
+                <title>{{ t('chart.tooltip_value', { label: point.category, value: format(point.value) }) }}</title>
               </circle>
             </g>
           </g>
@@ -395,7 +395,7 @@ onBeforeUnmount(() => {
             stroke="var(--color-surface)"
             stroke-width="2"
           >
-            <title>{{ `${slice.label}: ${format(slice.value)} (${Math.round(slice.percent * 100)}%)` }}</title>
+            <title>{{ t('chart.tooltip_value', { label: slice.label, value: format(slice.value) }) }} ({{ t('progress.percent', { percent: Math.round(slice.percent * 100) }) }})</title>
           </path>
         </g>
 

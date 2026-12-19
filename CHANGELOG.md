@@ -1,5 +1,35 @@
 # 变更日志
 
+## 0.2.0 — 2026-12-19
+
+本版本完成 0.1.7 后的多轮全仓审计、React 对等补全、工作流引擎/画布、可访问性与浏览器回归。
+
+### 修复
+
+- 通信/状态：日志 WS 旧连接身份守卫与重连幂等；SSE 1 MiB 上限、4xx 失败关闭、`Last-Event-ID` 与有界 id 去重、连接超时；聊天 SSE 无 `event` 默认 delta、显式 `event: message` 整段替换、Anthropic `text_delta`、OpenAI Responses `.done`、Gemini 多 part/finishReason、Anthropic `message_stop`；WS 握手失败清空 pending、连接/空闲超时、done 后关闭不误报；聊天面板外部追加不抢阅读位置，卸载/流配置变化前 flush 缓冲。
+- 虚拟化：按 key 缓存测量值，前插保持行高；新增 `resetMeasurements()`；React hook 稳定 options，避免内联 estimate/getKey 触发重置与 O(n) 重算。
+- 日志/表格：Vue 日志使用单调 `receivedCount`，封顶后仍能显示新行数；React 表格 WeakMap 稳定 rowKey，rowIds/selectedSet/getKey memo；Vue 表格补 `aria-rowindex`；滚动尊重 reduced-motion。
+- 工作流：Stop 只 abort 不收取代次，当前 run 收尾并 emit cancelled；definitions 与 builtin 合并；卸载/模型替换使旧 run 失效；标题本地化；JSON 可选字段校验、按端口基数校验、重复边 error；默认配置深拷贝、构造器按定义指纹缓存；warnings-only/成功态面板、issue 失效、失败原因展示、只读 Save 守卫、导入大小预检与 `import-warning`；删除节点确认；节点 timeout/retries、inputs 数据流、loop 安全表达式迭代、parallel 汇合；节点/连线键盘 roving tabindex 与菜单焦点；非法连接即时回滚并告警。
+- i18n：模块导入不再改写宿主 `<html lang>`；Provider 默认 `detect:false`（zh-CN），新增 detect 选项；修复 issue field/execution messageKey 泄漏；A2UI 错误本地化；英文复数无歧义；Provider 动态 messages/fallbackLocale；Markdown 插入占位词本地化；Switch/Spinner/Input/Pagination/Progress/Chart/Log 计数接线；跨标签 locale 同步；`has()` 回退链一致。
+- UX/可访问性：浮层 Escape 栈（Dialog/Drawer/Popover 仅栈顶响应）、Vue Popover 焦点与方向键、Input/Select/Tabs/Date/Time 键盘可达、aria-* 落真实控件、Select/CommandPalette listbox 语义、触控目标 ≥44px、`:focus-visible`、invalid/disabled/readonly 视觉、A2UI 主题对比度成对校验、Playground 表单绑定与 FormField 关联；NavMenu 严格 roving tabindex、Select 虚拟分组语义、LogViewer wrapLines 虚拟化、MenuTree 增量勾选索引。
+- React 对等：补齐 DatePicker/TimePicker/CheckboxGroup/Wizard/MenuTree/NavMenu/CommandPalette/Transfer/Tooltip/UnauthorizedState/Message 与原生 React WorkflowDesigner（拖拽/连线/检查器/校验/运行/导入导出/键盘/只读/缩放/平移/迷你地图/自动布局/撤销重做）；SearchSelect 支持异步 `search(query, signal)`、去抖/加载/错误/竞态；Chart 支持指针/键盘 tooltip、窄容器适配。
+- A2UI/安全：surfaceId/catalogId 长度与 theme 限额；删除 surface 清理版本表；React A2UI `ChoicePicker.filterable` 与 `DateTimeInput` ISO 拆分对齐 Vue；functionCall args 递归解析、`@call` 显式 warning；图标新增 `color`；Markdown 注册 C 语言；Vue 公式对话框 ID 唯一；工作流删除节点确认。
+- 无障碍/Token：修正 subtle 文本对比度（浅/深色均 ≥4.5:1）；修复 Playwright axe 发现的租户切换、分页首/尾页、日志滚动区、Wizard 进度条、Select/DatePicker 可访问名称与嵌套交互；新增 FormField labelId/aria-labelledby。
+- 质量基础设施：新增 Playwright + @axe-core/playwright 浏览器回归（4 视口无横向滚动 + 5 演示页 axe）并接入 GitHub Actions CI。
+- 文档：React 能力矩阵更新为全量覆盖（WorkflowDesigner 为原生画布（含高级画布交互））；验证报告版本/测试计数/体积更新；新增界面实施说明、React 入口说明、可访问性测试；RTM 补 NFR 行并修正悬空引用；Token/FAQ/按需引入/工作流/A2UI/契约同步。
+
+### 验证
+
+- `pnpm typecheck`、`pnpm lint`、`pnpm test`（87 文件/680 测试）、`pnpm build`、`pnpm verify`（CJS/types/flow ESM/fonts/offline/icons/size）全部通过。
+- `pnpm test:e2e`：9/9 通过（375/683/960/2560 响应式 + 5 个演示页 axe）。
+- `vue-button` 13.7 KB gzip；`vue-core` 46.1 KB（高于 45 KB 目标、低于 50 KB 硬上限并告警）；`react-core` 43.0 KB。
+
+### 已知边界
+
+- 工作流 loop 条件为安全表达式子集，不支持任意 JS/函数调用；timeout ≤600s、retries ≤10、迭代 ≤100。
+- React WorkflowDesigner 视口状态为本地态、迷你地图不绘制连线；`YdMessage` 为 ref imperative 消息栈。
+- Playwright 浏览器 E2E 已纳入 CI；真实屏幕阅读器与视觉截图基线仍人工走查。
+
 ## 0.1.7 — 2026-12-19
 
 再次吸收 icon 反馈，并完成全仓功能、安全、性能与发布缺陷审计后的修复。
@@ -16,7 +46,7 @@
 - React：`YdConfirmDialog` 支持 `closeOnConfirm`（默认关闭）与 `hideCancel`/`onCancel`；`YdTabs` 支持非受控 `defaultActiveKey` 并在回退时同步模型；`YdSelect` 支持分组与只读、禁用时自动关闭；Toast 尊重 `dismissible`；`YdLogViewer` 达到 `maxEntries` 后仍能跟随并计数；StrictMode 下主题控制器可恢复监听。
 - Vue：`YdTimePicker` 的 `min` 边界不再屏蔽整点小时；时/分/秒列支持 roving tabindex 与方向键/Home/End/Enter/Space；`YdTransfer` 过滤后不移动隐藏选中项；命令面板焦点可返回打开者；A2UI runtime 响应 `readonly`/`surfaceId` 变化；Locale/Theme 下拉选择后关闭；DatePicker 输出合法 `role="row"` 结构；Markdown 编辑器支持 Esc 后 Tab 移出；工作流图加载警告与执行日志映射为本地化文案；连线标记 rAF 在卸载时取消。
 - React：新增 `YdVirtualTable` 与 `YdLayout`；`YdProvider` 的 `size` 传播到基础控件；`YdPopover` 打开聚焦、菜单方向键/Home/End 漫游、Esc 关闭并归还焦点；Dialog/Drawer 读取最新关闭策略且不重建陷阱；表格 `rowKey` 支持函数、补 `actionsWidth`/虚拟行 `aria-rowindex`/可点击行名称、分页跳页标签；聊天消息 ref 移出渲染期写入。
-- React 新增 `YdMarkdownEditor`（工具栏、分栏/预览、公式对话框、全屏、撤销/重做、快捷键）与 `YdChart`（line/area/bar/pie/sparkline，可访问数据表），A2UI Chart 扩展改为原生 React 渲染；React 复用矩阵除 Baklava 工作流画布外全部对齐。
+- React 新增 `YdMarkdownEditor`（工具栏、分栏/预览、公式对话框、全屏、撤销/重做、快捷键）与 `YdChart`（line/area/bar/pie/sparkline，可访问数据表），A2UI Chart 扩展改为原生 React 渲染；React 未提供的 Vue 组件（DatePicker/TimePicker/Wizard/MenuTree/NavMenu/CommandPalette/Transfer/CheckboxGroup/Tooltip/UnauthorizedState/Message）在 0.1.7 复用矩阵中显式标注；未发布版本已补齐。
 - React 动态尺寸、定位、栅格与主题变量全部改由 CSSOM 在挂载后写入；SSR 与客户端首帧不再输出 `style` 属性，组件外壳兼容严格 `style-src-attr 'none'`（Markdown/KaTeX 公式内联样式除外）。
 - Vue：表格无显式 `rowKey` 时对象行使用 `WeakMap` 稳定内部 ID；TimePicker 支持 ArrowLeft/Right 跨时/分/秒列；DatePicker 补齐跨行跨列、跨月与禁用日期边界；Checkbox/RadioGroup/Slider/Textarea 输出 `data-size` 并在 Token CSS 中提供 sm/lg 变体；修复 YdChart/DemoOverview 的既有 lint 警告。
 - Markdown：Mermaid 的 encode/decode 增加安全封装，异常图表退化为代码块；SSR 与客户端首次渲染共用确定性占位输出，hydration 后再升级为净化 HTML，消除水合不匹配。

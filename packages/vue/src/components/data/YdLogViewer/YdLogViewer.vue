@@ -9,10 +9,11 @@ import {
   formatTime,
   highlightSegments,
   type LogStreamOptions,
+  type VirtualItem,
   type YdLogEntry,
   type YdLogLevel,
 } from '@yd-uikit/headless'
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue'
 import { useYdI18n } from '../../../config'
 import { useVirtualizer } from '../../../composables/useVirtualizer'
 import { useYdLogStream } from '../../../composables/useLogStream'
@@ -97,17 +98,74 @@ const filtered = computed(() => {
     )
   })
 })
-const virtualEnabled = computed(() => props.virtual && !props.wrapLines)
-const { containerRef, items: virtualItems, totalSize, onScroll, virtualizer } = useVirtualizer({
+/*
+ * Wrapped lines always use the measured window: rendering all 10,000 wrapped rows
+ * would defeat the streaming surface. `virtual=false` still opts out elsewhere.
+ * 换行模式始终使用实测窗口：一次渲染 10,000 条换行行会拖垮流式面板；
+ * 非换行场景仍可用 `virtual=false` 关闭虚拟化。
+ */
+const virtualEnabled = computed(() => props.virtual || props.wrapLines)
+const {
+  containerRef,
+  items: virtualItems,
+  totalSize,
+  onScroll,
+  measureItem,
+  resetMeasurements,
+} = useVirtualizer({
   count: () => (virtualEnabled.value ? filtered.value.length : 0),
-  estimateSize: props.rowHeight,
+  estimateSize: () => props.rowHeight,
   overscan: 8,
+  getKey: (index) => filtered.value[index]?.id ?? index,
 })
 
 watch(
   () => props.rowHeight,
-  (rowHeight) => virtualizer.setOptions({ estimateSize: rowHeight }),
+  () => {
+    // Dropping measurements lets every row follow the new base height estimate.
+    // 清除实测尺寸，使所有行跟随新的基础行高估算。
+    resetMeasurements()
+  },
 )
+
+function measureWrappedRows(): void {
+  if (!virtualEnabled.value || !props.wrapLines) return
+  const rows = containerRef.value?.querySelectorAll<HTMLElement>('.yd-log-row[data-virtual="true"]')
+  if (!rows) return
+  for (const row of rows) {
+    const index = Number(row.dataset.index)
+    // jsdom and detached nodes report zero height; keep the estimate in that case.
+    // jsdom 与脱离文档的节点高度为零，此时保留估算值。
+    if (!Number.isInteger(index) || row.getBoundingClientRect().height <= 0) continue
+    measureItem(index, row)
+  }
+}
+
+onUpdated(() => {
+  if (props.wrapLines) void nextTick(measureWrappedRows)
+})
+
+// Width changes reflow wrapped rows without a component update; re-measure them.
+// 宽度变化会重排换行行但不触发组件更新，需要重新实测。
+let resizeObserver: ResizeObserver | null = null
+watch(
+  containerRef,
+  (element) => {
+    resizeObserver?.disconnect()
+    resizeObserver = null
+    if (!element || !props.wrapLines || typeof ResizeObserver === 'undefined') return
+    resizeObserver = new ResizeObserver(() => {
+      void nextTick(measureWrappedRows)
+    })
+    resizeObserver.observe(element)
+  },
+  { flush: 'post' },
+)
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+})
 const virtualRows = computed(() =>
   virtualItems.value
     .map((item) => ({ item, entry: filtered.value[item.index] }))
@@ -116,6 +174,25 @@ const virtualRows = computed(() =>
     ),
 )
 const listLabel = computed(() => props.ariaLabel || t('log.title'))
+
+function virtualRowStyle(item: VirtualItem): Record<string, string> {
+  const style: Record<string, string> = {
+    position: 'absolute',
+    top: '0',
+    left: '0',
+    right: '0',
+    transform: `translateY(${item.start}px)`,
+  }
+  if (props.wrapLines) {
+    // Let wrapped content define the row height; the measured size feeds offsets.
+    // 由换行内容决定行高，实测尺寸用于计算偏移。
+    style.height = 'auto'
+    style.minHeight = `${props.rowHeight}px`
+  } else {
+    style.height = `${item.size}px`
+  }
+  return style
+}
 const statusLabel = computed(() => {
   if (props.source) {
     const map: Record<string, string> = {
@@ -130,8 +207,13 @@ const statusLabel = computed(() => {
   }
   return resolvedStreaming.value ? t('log.streaming') : t('log.closed')
 })
+const progressCount = computed(() =>
+  // Stream buffers are capped; use the monotonic counter so new lines remain visible.
+  // 流缓冲有上限；使用单调计数保证封顶后仍能显示新增行数。
+  props.source ? stream.receivedCount.value : filtered.value.length,
+)
 const newCount = computed(() =>
-  follow.value ? 0 : Math.max(0, filtered.value.length - pausedAt.value),
+  follow.value ? 0 : Math.max(0, progressCount.value - pausedAt.value),
 )
 
 function rowTime(entry: YdLogEntry): string {
@@ -153,12 +235,22 @@ function handleScroll(event: Event): void {
   const distance = element.scrollHeight - element.scrollTop - element.clientHeight
   if (follow.value && distance > 12) {
     follow.value = false
-    pausedAt.value = filtered.value.length
+    pausedAt.value = progressCount.value
   }
 }
 
 watch(
-  () => filtered.value.length,
+  progressCount,
+  () => {
+    if (follow.value) void nextTick(scrollToBottom)
+  },
+  { flush: 'post' },
+)
+
+// Measured wrapped rows change the total height; keep following the tail.
+// 换行行实测后总高度变化，跟随时继续贴底。
+watch(
+  totalSize,
   () => {
     if (follow.value) void nextTick(scrollToBottom)
   },
@@ -167,6 +259,7 @@ watch(
 
 onMounted(() => {
   if (follow.value) void nextTick(scrollToBottom)
+  void nextTick(measureWrappedRows)
 })
 
 watch(follow, (value) => {
@@ -174,7 +267,7 @@ watch(follow, (value) => {
     pausedAt.value = 0
     void nextTick(scrollToBottom)
   } else {
-    pausedAt.value = filtered.value.length
+    pausedAt.value = progressCount.value
   }
 })
 
@@ -188,6 +281,7 @@ function resume(): void {
 
 function clear(): void {
   if (props.source) stream.clear()
+  pausedAt.value = 0
   emit('clear')
 }
 
@@ -265,15 +359,27 @@ defineExpose({ scrollToBottom, entries: filtered })
     <div v-else-if="filtered.length === 0" class="py-10 text-center text-sm text-subtle" role="status">
       {{ t('log.empty') }}
     </div>
-    <div v-else ref="containerRef" class="yd-log-body" v-yd-style="{ height }" role="log" :aria-label="listLabel" @scroll.passive="handleScroll">
+    <div
+      v-else
+      ref="containerRef"
+      class="yd-log-body"
+      v-yd-style="{ height }"
+      role="log"
+      tabindex="0"
+      :aria-label="listLabel"
+      @scroll.passive="handleScroll"
+    >
       <div v-if="virtualEnabled" class="yd-log-inner" v-yd-style="{ height: `${totalSize}px` }">
         <div
           v-for="row in virtualRows"
           :key="row.entry.id || row.item.index"
           class="yd-log-row"
+          :class="wrapLines ? 'whitespace-pre-wrap' : 'whitespace-nowrap'"
           data-virtual="true"
+          :data-index="row.item.index"
+          :data-wrap="wrapLines ? 'true' : undefined"
           :data-level="row.entry.level"
-          v-yd-style="{ transform: `translateY(${row.item.start}px)`, height: `${row.item.size ?? rowHeight}px` }"
+          v-yd-style="virtualRowStyle(row.item)"
         >
           <span class="yd-log-time">{{ rowTime(row.entry) }}</span>
           <span class="yd-log-level">{{ String(row.entry.level).toUpperCase() }}</span>

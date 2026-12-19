@@ -158,10 +158,10 @@ describe('toolbar actions', () => {
     textarea.focus()
     textarea.setSelectionRange(0, 0)
     await click(toolbarButton(container, '加粗'))
-    expect(textarea.value).toBe('**text**')
+    expect(textarea.value).toBe('**文本**')
     await flushFrame()
     expect(textarea.selectionStart).toBe(2)
-    expect(textarea.selectionEnd).toBe(6)
+    expect(textarea.selectionEnd).toBe(4)
   })
 
   it('wraps selected text instead of the placeholder', async () => {
@@ -197,13 +197,31 @@ describe('toolbar actions', () => {
     const textarea = editorTextarea(container)
     textarea.focus()
     await click(toolbarButton(container, '加粗'))
-    expect(textarea.value).toBe('**text**')
+    expect(textarea.value).toBe('**文本**')
     expect(undoButton.disabled).toBe(false)
     await click(undoButton)
     expect(textarea.value).toBe('')
     expect(redoButton.disabled).toBe(false)
     await click(redoButton)
-    expect(textarea.value).toBe('**text**')
+    expect(textarea.value).toBe('**文本**')
+  })
+
+  it('inserts localized placeholders for code, links and images without a selection', async () => {
+    const cases: Array<[string, string]> = [
+      ['行内代码', '`代码`'],
+      ['链接', '[链接](https://)'],
+      ['图片', '![图片](https://)'],
+    ]
+    for (const [label, expected] of cases) {
+      const container = await mount(
+        createElement(YdMarkdownEditor, { defaultValue: '', showCount: false }),
+      )
+      const textarea = editorTextarea(container)
+      textarea.focus()
+      textarea.setSelectionRange(0, 0)
+      await click(toolbarButton(container, label))
+      expect(textarea.value).toBe(expected)
+    }
   })
 })
 
@@ -219,20 +237,20 @@ describe('keyboard shortcuts', () => {
 
     const bold = await pressKey(textarea, { key: 'b', ctrlKey: true })
     expect(bold.defaultPrevented).toBe(true)
-    expect(textarea.value).toBe('**text**')
+    expect(textarea.value).toBe('**文本**')
     await flushFrame()
 
     await click(toolbarButton(container, '撤销'))
     expect(textarea.value).toBe('')
     await pressKey(textarea, { key: 'i', metaKey: true })
-    expect(textarea.value).toBe('*text*')
+    expect(textarea.value).toBe('*文本*')
     await flushFrame()
 
     await pressKey(textarea, { key: 'k', ctrlKey: true })
-    expect(textarea.value).toBe('*[text](https://)*')
+    expect(textarea.value).toBe('*[文本](https://)*')
 
     await pressKey(textarea, { key: 'Enter', ctrlKey: true })
-    expect(onSubmit).toHaveBeenLastCalledWith('*[text](https://)*')
+    expect(onSubmit).toHaveBeenLastCalledWith('*[文本](https://)*')
   })
 
   it('indents on Tab until Escape releases the editor', async () => {

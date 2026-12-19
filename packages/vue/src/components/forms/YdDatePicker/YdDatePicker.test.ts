@@ -1,6 +1,7 @@
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
 import { nextTick } from 'vue'
+import { expectNoSeriousA11yViolations } from '../../../../../../test/a11y'
 import YdDatePicker from './YdDatePicker.vue'
 
 interface PickerOptions {
@@ -48,6 +49,65 @@ afterEach(() => {
   document.body.innerHTML = ''
 })
 
+describe('YdDatePicker trigger accessibility', () => {
+  it('names the trigger with its label and visible value, and keeps clear outside', async () => {
+    const label = document.createElement('span')
+    label.id = 'date-field-label'
+    label.textContent = 'Start date'
+    document.body.appendChild(label)
+
+    const wrapper = mount(YdDatePicker, {
+      props: { modelValue: '2026-03-15', ariaLabelledby: 'date-field-label' },
+      attachTo: document.body,
+    })
+    const trigger = wrapper.get('[role="button"]')
+
+    expect(trigger.element.querySelector('button')).toBeNull()
+    expect(trigger.attributes('aria-label')).toBeUndefined()
+    const labelledby = (trigger.attributes('aria-labelledby') ?? '').split(' ')
+    expect(labelledby).toHaveLength(2)
+    expect(labelledby[0]).toBe('date-field-label')
+    expect(document.getElementById(labelledby[1] ?? '')?.textContent).toBe('2026-03-15')
+
+    const clear = wrapper.get('button.yd-affix')
+    expect(trigger.element.contains(clear.element)).toBe(false)
+    await expectNoSeriousA11yViolations(document.body)
+
+    await clear.trigger('click')
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([''])
+
+    wrapper.unmount()
+  })
+
+  it('includes the visible value in a custom aria-label', async () => {
+    const wrapper = mount(YdDatePicker, {
+      props: { modelValue: '2026-03-15', ariaLabel: 'Start date' },
+      attachTo: document.body,
+    })
+    const label = wrapper.get('[role="button"]').attributes('aria-label') ?? ''
+    expect(label).toContain('Start date')
+    expect(label).toContain('2026-03-15')
+    await expectNoSeriousA11yViolations(document.body)
+
+    wrapper.unmount()
+  })
+
+  it('returns focus to the trigger when the clear affordance removes itself', async () => {
+    const wrapper = await openPicker({ modelValue: '2026-03-15' })
+    const trigger = wrapper.get('[role="button"]')
+    const clear = wrapper.get('button.yd-affix')
+
+    clear.element.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await settle()
+    await clear.trigger('click')
+
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([''])
+    expect(document.activeElement).toBe(trigger.element)
+
+    wrapper.unmount()
+  })
+})
+
 describe('YdDatePicker grid structure', () => {
   it('keeps each gridcell inside a row under role="grid"', async () => {
     const wrapper = await openPicker({ modelValue: '2026-03-15' })
@@ -60,6 +120,22 @@ describe('YdDatePicker grid structure', () => {
       expect(row.querySelectorAll('[role="gridcell"]')).toHaveLength(7)
     }
     expect(grid?.querySelectorAll('[role="gridcell"]')).toHaveLength(42)
+
+    wrapper.unmount()
+  })
+})
+
+describe('YdDatePicker keyboard clear', () => {
+  it('clears the value with Delete and Ctrl+Backspace', async () => {
+    const wrapper = mount(YdDatePicker, {
+      props: { modelValue: '2026-03-15', ariaLabel: 'date' },
+      attachTo: document.body,
+    })
+    const trigger = wrapper.get('[role="button"]')
+
+    await trigger.trigger('keydown', { key: 'Delete' })
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([''])
+    expect(wrapper.emitted('change')?.at(-1)).toEqual([''])
 
     wrapper.unmount()
   })

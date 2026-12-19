@@ -19,7 +19,7 @@
 - `{'@path':'/user/name'}` 或 `{path:'/user/name'}`；相对路径以当前 `scope` 为基准。
 - 模板子项 `{componentId, path}`：按数据数组展开，每项 `scope = path/index`，键唯一。
 - 动态值支持 `literalString/literalNumber/literalBoolean/literal` 与普通字面量。
-- 函数调用 `{'@call':...}` 不执行，渲染器可扩展；基础目录以外能力显式告警。
+- 函数调用 `{'@call':...}` 永不执行；解析为 `undefined` 并通过 `A2UI_WARNING_CODES.a2ui_unresolved_call` 显式上报，Vue/React 渲染可见降级提示。`functionCall.args` 会按当前数据模型递归解析（`@path`/literal/嵌套对象/数组），只回传不执行；无 `call`/`name` 或未知动作产生 `a2ui_invalid_function_call`/`a2ui_unknown_action` 警告。基础目录以外组件按未知组件降级并显示提示。
 
 ## 4. 基础目录映射
 
@@ -35,16 +35,17 @@
 | Button | YdButton（default/primary/borderless） |
 | TextField | YdInput/YdTextarea（shortText/longText/number/obscured） |
 | CheckBox | YdCheckbox |
-| ChoicePicker | YdCheckboxGroup/YdRadioGroup/chips（multipleSelection/mutuallyExclusive/filterable） |
+| ChoicePicker | YdCheckboxGroup/YdRadioGroup/chips（multipleSelection/mutuallyExclusive/filterable；Vue/React 均支持过滤） |
 | Slider | YdSlider（min/max/steps） |
-| DateTimeInput | YdDatePicker + YdTimePicker（Vue）/原生日期时间（React） |
+| DateTimeInput | YdDatePicker + YdTimePicker（Vue）/原生 date/time（React）；两者均拆分 ISO 值 |
 | **Chart（扩展）** | YdChart（line/bar/area/pie/sparkline） |
 
 ## 5. 动作
 
 - v1：`{event:{name,userMessage?,context:{key:DynamicValue}}}` 或 `{functionCall:...}`。
 - v0.8：`{name,context:[{key,value}]}` 归一化。
-- 回传：`{version:'1.0',action:{name,surfaceId,sourceComponentId,timestamp,context}}`。
+- 回传：`{version:'1.0',action:{name,surfaceId,sourceComponentId,timestamp,context,args?}}`；`args` 已递归解析。
+- `A2uiProcessResult.warnings`、`A2uiStore.warnings`/`clearWarnings()` 暴露协议告警；`collectA2uiValueWarnings` 可在渲染前收集 `@call`。
 - 上下文值在派发时按当前数据模型解析；动作不得触发任意脚本。
 
 ## 6. 运行时架构

@@ -37,4 +37,49 @@ describe('useVirtualizer', () => {
     await act(async () => root.unmount())
     container.remove()
   })
+
+  it('applies a changed numeric estimate and resets measurements', async () => {
+    function Probe({ estimate }: { estimate: number }) {
+      const { totalSize } = useVirtualizer({ count: 10, estimateSize: estimate })
+      return createElement('div', { 'data-total': totalSize })
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    await act(async () => root.render(createElement(Probe, { estimate: 20 })))
+    expect(container.firstElementChild?.getAttribute('data-total')).toBe('200')
+    await act(async () => root.render(createElement(Probe, { estimate: 30 })))
+    expect(container.firstElementChild?.getAttribute('data-total')).toBe('300')
+    await act(async () => root.unmount())
+    container.remove()
+  })
+
+  it('keeps inline estimator identities from resetting until an explicit reset', async () => {
+    let reset: (() => void) | null = null
+    function Probe({ count, step }: { count: number; step: number }) {
+      const { totalSize, resetMeasurements } = useVirtualizer({
+        count,
+        estimateSize: () => step,
+      })
+      reset = resetMeasurements
+      return createElement('div', { 'data-total': totalSize })
+    }
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+    await act(async () => root.render(createElement(Probe, { count: 3, step: 20 })))
+    expect(container.firstElementChild?.getAttribute('data-total')).toBe('60')
+
+    // A new inline callback identity must not wipe existing rows.
+    // 新的内联回调引用不得清空已有行。
+    await act(async () => root.render(createElement(Probe, { count: 5, step: 30 })))
+    expect(container.firstElementChild?.getAttribute('data-total')).toBe('120')
+
+    await act(async () => {
+      reset?.()
+    })
+    expect(container.firstElementChild?.getAttribute('data-total')).toBe('150')
+    await act(async () => root.unmount())
+    container.remove()
+  })
 })

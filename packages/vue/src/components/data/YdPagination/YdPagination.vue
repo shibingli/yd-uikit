@@ -46,7 +46,7 @@ const emit = defineEmits<{
   change: [page: number]
   'page-size-change': [size: number]
 }>()
-const { t } = useYdI18n()
+const { t, locale } = useYdI18n()
 const autoId = useId()
 const jump = ref('')
 
@@ -79,6 +79,19 @@ const sizeOptions = computed(() =>
 )
 const jumpEnabled = computed(
   () => resolvedPageCount.value > 7 && !props.disabled && props.mode === 'standard',
+)
+// First/last labels repeat the visible target page so the accessible name matches the content.
+// 首/尾页标签重复可见目标页码，使可访问名称与内容一致。
+const pageLabelSeparator = computed(() => (locale.value.startsWith('zh') ? '，' : ', '))
+const firstLabel = computed(() =>
+  resolvedPageCount.value > 0
+    ? `${t('pagination.first')}${pageLabelSeparator.value}1`
+    : t('pagination.first'),
+)
+const lastLabel = computed(() =>
+  resolvedPageCount.value > 0
+    ? `${t('pagination.last')}${pageLabelSeparator.value}${resolvedPageCount.value}`
+    : t('pagination.last'),
 )
 
 watch(
@@ -147,7 +160,7 @@ function submitJump(): void {
         v-if="showFirstLast"
         type="button"
         class="yd-page-btn"
-        :aria-label="t('pagination.first')"
+        :aria-label="firstLabel"
         :disabled="disabled || currentPage <= 1"
         @click="goTo(1)"
       >
@@ -189,7 +202,7 @@ function submitJump(): void {
         v-if="showFirstLast"
         type="button"
         class="yd-page-btn"
-        :aria-label="t('pagination.last')"
+        :aria-label="lastLabel"
         :disabled="disabled || currentPage >= resolvedPageCount"
         @click="goTo(resolvedPageCount)"
       >

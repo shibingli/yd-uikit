@@ -2,7 +2,12 @@
  * Vue adapter around the headless virtualizer.
  * 无头虚拟滚动器的 Vue 适配。
  */
-import { createVirtualizer, type VirtualItem, type VirtualizerOptions } from '@yd-uikit/headless'
+import {
+  createVirtualizer,
+  prefersReducedMotion,
+  type VirtualItem,
+  type VirtualizerOptions,
+} from '@yd-uikit/headless'
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Ref } from 'vue'
 
 export interface UseVirtualizerOptions extends Omit<VirtualizerOptions, 'count'> {
@@ -17,6 +22,8 @@ export function useVirtualizer(options: UseVirtualizerOptions): {
   onScroll: (event: Event) => void
   scrollToIndex: (index: number, align?: 'start' | 'center' | 'end' | 'auto') => void
   measureItem: (index: number, element: Element | null) => void
+  /** Clears measured rows after prepends or estimate changes. | 前插或估算变化后清除已测量行。 */
+  resetMeasurements: () => void
   refresh: () => void
 } {
   const containerRef = ref<HTMLElement | null>(null)
@@ -67,8 +74,9 @@ export function useVirtualizer(options: UseVirtualizerOptions): {
     const el = containerRef.value
     if (!el) return
     const offset = virtualizer.getScrollOffsetForIndex(index, { align })
-    if (virtualizer.horizontal) el.scrollTo({ left: offset, behavior: 'smooth' })
-    else el.scrollTo({ top: offset, behavior: 'smooth' })
+    const behavior = prefersReducedMotion() ? 'auto' : 'smooth'
+    if (virtualizer.horizontal) el.scrollTo({ left: offset, behavior })
+    else el.scrollTo({ top: offset, behavior })
   }
 
   function measureItem(index: number, element: Element | null): void {
@@ -77,6 +85,13 @@ export function useVirtualizer(options: UseVirtualizerOptions): {
       ? element.getBoundingClientRect().width
       : element.getBoundingClientRect().height
     virtualizer.measureItem(index, size)
+    refresh()
+  }
+
+  function resetMeasurements(): void {
+    // Explicit path for callers that prepend rows or replace an estimate callback.
+    // 为前插行或替换估算回调的调用方提供显式重置路径。
+    virtualizer.resetMeasurements()
     refresh()
   }
 
@@ -147,6 +162,7 @@ export function useVirtualizer(options: UseVirtualizerOptions): {
     onScroll,
     scrollToIndex,
     measureItem,
+    resetMeasurements,
     refresh,
   }
 }

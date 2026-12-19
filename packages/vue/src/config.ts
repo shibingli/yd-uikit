@@ -38,6 +38,8 @@ export interface YdConfigContext {
   size: Ref<YdControlSize>
   localeOptions: Ref<YdLocaleOption[]>
   teleportTo: Ref<string | HTMLElement | undefined>
+  /** Increments on locale or dictionary changes so translations re-render. | 语言或词表变化时递增，驱动译文重新渲染。 */
+  revision: Ref<number>
 }
 
 export const YD_CONFIG_KEY: InjectionKey<YdConfigContext> = Symbol('yd-uikit-config')
@@ -52,6 +54,7 @@ export function buildConfigContext(
   } = {},
 ): { context: YdConfigContext; dispose: () => void } {
   const locale = shallowRef(i18n.locale)
+  const revision = shallowRef(i18n.revision)
   const themeSnapshot = theme.snapshot
   const themeMode = shallowRef<YdThemeMode>(themeSnapshot.mode)
   const resolvedTheme = shallowRef<YdResolvedTheme>(themeSnapshot.resolved)
@@ -67,6 +70,7 @@ export function buildConfigContext(
 
   const unsubscribeI18n = i18n.subscribe((next) => {
     locale.value = next
+    revision.value = i18n.revision
   })
   const unsubscribeTheme = theme.subscribe((snapshot) => {
     themeMode.value = snapshot.mode
@@ -84,6 +88,7 @@ export function buildConfigContext(
     size,
     localeOptions,
     teleportTo,
+    revision,
   }
   return {
     context,
@@ -124,8 +129,9 @@ export interface YdI18nApi {
 export function useYdI18n(): YdI18nApi {
   const config = useYdConfig()
   const t: YdI18nApi['t'] = (key, params) => {
-    // Reading the ref registers a dependency. | 读取 ref 以建立响应式依赖。
+    // Reading the refs registers dependencies. | 读取 ref 以建立响应式依赖。
     void config.locale.value
+    void config.revision.value
     return config.i18n.t(key, params)
   }
   return {

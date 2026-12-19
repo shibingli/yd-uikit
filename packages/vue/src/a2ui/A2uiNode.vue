@@ -5,6 +5,8 @@ import { vYdStyle } from '@/directives/ydStyle'
  * 递归 A2UI 基础目录渲染器。未知组件显式失败，而不是静默丢弃。
  */
 import {
+  A2UI_WARNING_CODES,
+  collectA2uiValueWarnings,
   joinA2uiPath,
   mapA2uiIcon,
   resolveA2uiNumber,
@@ -79,6 +81,12 @@ const accessibility = computed<Record<string, unknown>>(() => {
     ? (value as Record<string, unknown>)
     : {}
 })
+// Unsupported @call values never execute; surface one visible degradation notice instead
+// of silently rendering an empty value.
+// 不支持的 @call 值永不执行；渲染一条可见降级提示，而不是静默渲染空值。
+const unresolvedCall = computed(() =>
+  collectA2uiValueWarnings(nodeProps.value).includes(A2UI_WARNING_CODES.unresolvedCall),
+)
 const accessLabel = computed(() =>
   typeof accessibility.value.label === 'string' ? accessibility.value.label : undefined,
 )
@@ -387,6 +395,9 @@ const chartType = computed<'line' | 'bar' | 'area' | 'pie' | 'sparkline'>(() => 
     :data-a2ui-type="nodeType"
     :data-a2ui-id="nodeId"
   >
+    <div v-if="unresolvedCall" data-a2ui-warning="unresolved_call" class="mb-2">
+      <YdAlert tone="warning" :title="t('a2ui.unresolved_call')" />
+    </div>
     <template v-if="recursionBlocked">
       <YdAlert tone="warning" :title="t('a2ui.recursion_blocked')" />
     </template>

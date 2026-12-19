@@ -37,7 +37,7 @@ const props = withDefaults(
 const page = defineModel<number>({ default: 1 })
 const pageSize = defineModel<number>('pageSize', { default: 50 })
 const emit = defineEmits<{ change: [page: number]; 'page-size-change': [size: number] }>()
-const { t } = useYdI18n()
+const { t, locale } = useYdI18n()
 const autoId = useId()
 const jump = ref('')
 
@@ -62,6 +62,19 @@ const range = computed(() => {
 })
 const sizeOptions = computed(() =>
   props.pageSizes.map((size) => ({ value: size, label: t('pagination.page_size', { size }) })),
+)
+// The first/last buttons show their target number, so the name must repeat it.
+// 首尾页按钮直接显示目标页码，可访问名称必须重复该页码。
+const pageLabelSeparator = computed(() => (locale.value.startsWith('zh') ? '，' : ', '))
+const firstLabel = computed(() =>
+  pageCount.value > 0
+    ? `${t('pagination.first')}${pageLabelSeparator.value}1`
+    : t('pagination.first'),
+)
+const lastLabel = computed(() =>
+  pageCount.value > 0
+    ? `${t('pagination.last')}${pageLabelSeparator.value}${pageCount.value}`
+    : t('pagination.last'),
 )
 
 watch(pageCount, (count) => {
@@ -112,7 +125,7 @@ function onSizeChange(value: unknown): void {
       v-if="showLeading"
       type="button"
       class="yd-page-btn"
-      :aria-label="t('pagination.first')"
+      :aria-label="firstLabel"
       :disabled="disabled"
       @click="goTo(1)"
     >
@@ -136,7 +149,7 @@ function onSizeChange(value: unknown): void {
       v-if="showTrailing"
       type="button"
       class="yd-page-btn"
-      :aria-label="t('pagination.last')"
+      :aria-label="lastLabel"
       :disabled="disabled"
       @click="goTo(pageCount)"
     >
