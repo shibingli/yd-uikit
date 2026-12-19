@@ -29,7 +29,8 @@ export function YdAlert({
   /** Request ID for support correlation; never contains user data. | 用于支持排查的请求 ID，不含用户数据。 */
   requestId?: string
   onDismiss?: () => void
-  children: ReactNode
+  /** Optional body; a title-only alert is valid. | 正文可选；仅标题的提示合法。 */
+  children?: ReactNode
   className?: string
 }) {
   const { t } = useYdI18n()
@@ -58,7 +59,9 @@ export function YdAlert({
       />
       <div className="min-w-0 flex-1">
         {title && <p className="font-semibold">{title}</p>}
-        <div className={title ? 'mt-0.5 text-muted' : undefined}>{children}</div>
+        {children ? (
+          <div className={title ? 'mt-0.5 text-muted' : undefined}>{children}</div>
+        ) : null}
         {(code || requestId) && (
           <p className="yd-numeric mt-1 text-[11px] text-subtle">
             {code}

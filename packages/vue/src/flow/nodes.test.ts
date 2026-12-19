@@ -100,6 +100,20 @@ describe('workflow Baklava conversion', () => {
     expect(agentProjection?.config.nested).toEqual({ value: 2 })
   })
 
+  it('preserves graph id, name and metadata across conversion', () => {
+    const editor = new Editor()
+    registerWorkflowNodeTypes(editor, BUILTIN_WORKFLOW_NODES)
+    const viewModel = viewModelFor(editor)
+    const source = sampleGraph()
+    source.metadata = { owner: 'team', tags: ['a'] }
+    applyWorkflowToBaklava(viewModel, source, BUILTIN_WORKFLOW_NODES, (definition) => definition.type)
+
+    const projected = graphToWorkflow(viewModel)
+    expect(projected.id).toBe('test')
+    expect(projected.name).toBe('Test')
+    expect(projected.metadata).toEqual({ owner: 'team', tags: ['a'] })
+  })
+
   it('returns independent config clones even when serialization is cached', () => {
     const editor = new Editor()
     registerWorkflowNodeTypes(editor, BUILTIN_WORKFLOW_NODES)

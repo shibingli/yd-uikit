@@ -10,6 +10,7 @@ import {
   type VirtualItem,
 } from '@yd-uikit/headless'
 import {
+  Fragment,
   cloneElement,
   forwardRef,
   isValidElement,
@@ -27,10 +28,15 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { YdIcon } from './icon'
-import { useYdConfig, useYdI18n } from './provider'
+import { useYdConfig, useYdI18n, useYdSize } from './provider'
+import {
+  applyYdStyle,
+  useYdDomStyle,
+  useYdIsomorphicLayoutEffect,
+  type YdStyleMap,
+} from './style'
 import {
   SELECT_VIRTUAL_DESCRIPTION_ROW_HEIGHT,
-  SELECT_VIRTUAL_LIST_PADDING,
   SELECT_VIRTUAL_SINGLE_ROW_HEIGHT,
   SELECT_VIRTUAL_THRESHOLD,
   SELECT_VIRTUAL_TOUCH_ROW_HEIGHT,
@@ -68,7 +74,7 @@ export const YdButton = forwardRef<HTMLButtonElement, YdButtonProps>(function Yd
   {
     variant = 'solid',
     tone = 'primary',
-    size = 'md',
+    size,
     icon,
     iconOnly = false,
     loading = false,
@@ -83,6 +89,7 @@ export const YdButton = forwardRef<HTMLButtonElement, YdButtonProps>(function Yd
   ref,
 ) {
   const isIconOnly = iconOnly || (!children && Boolean(icon))
+  const resolvedSize = useYdSize(size)
   return (
     <button
       {...rest}
@@ -91,7 +98,7 @@ export const YdButton = forwardRef<HTMLButtonElement, YdButtonProps>(function Yd
       className={cx('yd-btn', className)}
       data-variant={variant}
       data-tone={tone}
-      data-size={size}
+      data-size={resolvedSize}
       data-icon-only={isIconOnly ? 'true' : undefined}
       data-block={block ? 'true' : undefined}
       data-loading={loading ? 'true' : undefined}
@@ -107,9 +114,9 @@ export const YdButton = forwardRef<HTMLButtonElement, YdButtonProps>(function Yd
       }}
     >
       {loading ? (
-        <YdSpinner size={iconSize(size)} decorative />
+        <YdSpinner size={iconSize(resolvedSize)} decorative />
       ) : icon ? (
-        <YdIcon name={icon} size={iconSize(size)} decorative />
+        <YdIcon name={icon} size={iconSize(resolvedSize)} decorative />
       ) : null}
       {!isIconOnly && children}
     </button>
@@ -117,7 +124,7 @@ export const YdButton = forwardRef<HTMLButtonElement, YdButtonProps>(function Yd
 })
 
 export function YdSpinner({
-  size = 16,
+  size,
   label,
   decorative = false,
 }: {
@@ -126,11 +133,15 @@ export function YdSpinner({
   decorative?: boolean
 }) {
   const { t } = useYdI18n()
-  const px = typeof size === 'number' ? `${size}px` : size
+  // An omitted pixel size follows the provider size. | 未指定像素尺寸时跟随 Provider 尺寸。
+  const resolvedSize = size ?? iconSize(useYdSize())
+  const px = typeof resolvedSize === 'number' ? `${resolvedSize}px` : resolvedSize
+  const spinnerRef = useRef<HTMLSpanElement>(null)
+  useYdDomStyle(spinnerRef, { width: px, height: px })
   return (
     <span
+      ref={spinnerRef}
       className="yd-spinner"
-      style={{ width: px, height: px }}
       role={decorative ? undefined : 'status'}
       aria-label={decorative ? undefined : label || t('common.loading')}
       aria-hidden={decorative || undefined}
@@ -291,6 +302,8 @@ export function YdProgress({
 }) {
   const { t } = useYdI18n()
   const percent = max > 0 ? Math.min(100, Math.max(0, (value / max) * 100)) : 0
+  const barRef = useRef<HTMLDivElement>(null)
+  useYdDomStyle(barRef, indeterminate ? null : { width: `${percent}%` })
   return (
     <div className="flex w-full flex-col gap-1">
       {(label || showValue) && (
@@ -311,13 +324,16 @@ export function YdProgress({
         aria-valuenow={indeterminate ? undefined : value}
         aria-valuetext={indeterminate ? t('progress.indeterminate') : `${Math.round(percent)}%`}
       >
-        <div
-          className="yd-progress-bar"
-          style={indeterminate ? undefined : { width: `${percent}%` }}
-        />
+        <div ref={barRef} className="yd-progress-bar" />
       </div>
     </div>
   )
+}
+
+function YdSkeletonLine({ style }: { style: YdStyleMap }) {
+  const lineRef = useRef<HTMLSpanElement>(null)
+  useYdDomStyle(lineRef, style)
+  return <span ref={lineRef} className="yd-skeleton" />
 }
 
 export function YdSkeleton({
@@ -332,7 +348,7 @@ export function YdSkeleton({
   circle?: boolean
 }) {
   const toSize = (value: string | number) => (typeof value === 'number' ? `${value}px` : value)
-  const style = {
+  const style: YdStyleMap = {
     width: circle ? toSize(height) : toSize(width),
     height: toSize(height),
     borderRadius: circle ? '50%' : undefined,
@@ -340,9 +356,8 @@ export function YdSkeleton({
   return (
     <div className={lines > 1 ? 'flex flex-col gap-2' : undefined} aria-hidden="true">
       {Array.from({ length: Math.max(1, lines) }, (_, index) => (
-        <span
+        <YdSkeletonLine
           key={index}
-          className="yd-skeleton"
           style={index === lines - 1 && lines > 1 ? { ...style, width: '65%' } : style}
         />
       ))}
@@ -373,7 +388,7 @@ export const YdInput = forwardRef<HTMLInputElement, YdInputProps>(function YdInp
   {
     value,
     onChange,
-    size = 'md',
+    size,
     invalid = false,
     clearable = false,
     showPasswordToggle = false,
@@ -395,6 +410,7 @@ export const YdInput = forwardRef<HTMLInputElement, YdInputProps>(function YdInp
   ref,
 ) {
   const { t } = useYdI18n()
+  const resolvedSize = useYdSize(size)
   const autoId = useId()
   const inputId = id ?? `yd-input-${autoId}`
   const describedBy = ariaDescribedby ?? rawDescribedBy
@@ -405,7 +421,7 @@ export const YdInput = forwardRef<HTMLInputElement, YdInputProps>(function YdInp
   return (
     <div
       className="yd-input-shell"
-      data-size={size === 'md' ? undefined : size}
+      data-size={resolvedSize === 'md' ? undefined : resolvedSize}
       data-invalid={invalid ? 'true' : undefined}
       data-disabled={disabled ? 'true' : undefined}
       data-readonly={readOnly ? 'true' : undefined}
@@ -423,8 +439,13 @@ export const YdInput = forwardRef<HTMLInputElement, YdInputProps>(function YdInp
         maxLength={maxLength}
         aria-label={ariaLabel}
         aria-invalid={invalid || undefined}
+        aria-readonly={readOnly || undefined}
         aria-describedby={describedBy}
-        onChange={(event) => onChange?.(event.target.value)}
+        onChange={(event) => {
+          // Programmatic edits must not surface while disabled or read-only. | 禁用或只读时不上报程序化修改。
+          if (disabled || readOnly) return
+          onChange?.(event.target.value)
+        }}
       />
       {loading && <YdSpinner size={14} decorative />}
       {canClear && (
@@ -462,6 +483,7 @@ export const YdInput = forwardRef<HTMLInputElement, YdInputProps>(function YdInp
 export interface YdTextareaProps extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange'> {
   value?: string
   onChange?: (value: string) => void
+  size?: YdSize
   invalid?: boolean
   autoResize?: boolean
   maxRows?: number
@@ -474,7 +496,10 @@ export const YdTextarea = forwardRef<HTMLTextAreaElement, YdTextareaProps>(funct
   {
     value = '',
     onChange,
+    size,
     invalid = false,
+    disabled,
+    readOnly,
     autoResize = false,
     maxRows = 12,
     showCounter = false,
@@ -490,6 +515,7 @@ export const YdTextarea = forwardRef<HTMLTextAreaElement, YdTextareaProps>(funct
   ref,
 ) {
   const { t } = useYdI18n()
+  const resolvedSize = useYdSize(size)
   const autoId = useId()
   const describedBy = ariaDescribedby ?? rawDescribedBy
   const localRef = useRef<HTMLTextAreaElement | null>(null)
@@ -516,11 +542,19 @@ export const YdTextarea = forwardRef<HTMLTextAreaElement, YdTextareaProps>(funct
         rows={rows}
         value={value}
         maxLength={maxLength}
+        disabled={disabled}
+        readOnly={readOnly}
         aria-label={ariaLabel}
         aria-invalid={invalid || undefined}
+        aria-readonly={readOnly || undefined}
         aria-describedby={describedBy}
+        data-size={resolvedSize}
         data-invalid={invalid ? 'true' : undefined}
-        onChange={(event) => onChange?.(event.target.value)}
+        onChange={(event) => {
+          // Programmatic edits must not surface while disabled or read-only. | 禁用或只读时不上报程序化修改。
+          if (disabled || readOnly) return
+          onChange?.(event.target.value)
+        }}
       />
       {showCounter && maxLength !== undefined && (
         <div className="flex justify-end">
@@ -600,6 +634,8 @@ export const YdCheckbox = forwardRef<
     hideLabel?: boolean
     indeterminate?: boolean
     disabled?: boolean
+    readonly?: boolean
+    size?: YdSize
     id?: string
     name?: string
     ariaLabel?: string
@@ -613,6 +649,8 @@ export const YdCheckbox = forwardRef<
     hideLabel = false,
     indeterminate = false,
     disabled,
+    readonly = false,
+    size,
     id,
     name,
     ariaLabel,
@@ -620,6 +658,7 @@ export const YdCheckbox = forwardRef<
   },
   ref,
 ) {
+  const resolvedSize = useYdSize(size)
   const autoId = useId()
   const inputId = id ?? `yd-checkbox-${autoId}`
   const localRef = useRef<HTMLInputElement | null>(null)
@@ -633,7 +672,13 @@ export const YdCheckbox = forwardRef<
     if (localRef.current) localRef.current.indeterminate = indeterminate
   }, [indeterminate])
   return (
-    <label className={cx('yd-check', disabled && 'opacity-60')} data-disabled={disabled || undefined} htmlFor={inputId}>
+    <label
+      className={cx('yd-check', (disabled || readonly) && 'opacity-60')}
+      data-size={resolvedSize}
+      data-disabled={disabled || readonly || undefined}
+      data-readonly={readonly || undefined}
+      htmlFor={inputId}
+    >
       <input
         ref={setRef}
         id={inputId}
@@ -643,7 +688,16 @@ export const YdCheckbox = forwardRef<
         disabled={disabled}
         aria-label={hideLabel ? ariaLabel || label : undefined}
         aria-describedby={describedBy}
-        onChange={(event) => onChange?.(event.target.checked)}
+        aria-readonly={readonly || undefined}
+        onClick={(event) => {
+          // A read-only checkbox accepts focus but never toggles. | 只读复选框可聚焦但不可切换。
+          if (disabled || readonly) event.preventDefault()
+        }}
+        onChange={(event) => {
+          // React restores the controlled checked state after a blocked change. | 被拦截的修改由 React 恢复受控选中态。
+          if (disabled || readonly) return
+          onChange?.(event.target.checked)
+        }}
       />
       <span className="yd-check-box" aria-hidden="true">
         {indeterminate ? <YdIcon name="minus" size={12} decorative /> : <YdIcon name="check" size={12} decorative />}
@@ -661,6 +715,8 @@ export function YdRadioGroup<T extends string | number>({
   name,
   direction = 'column',
   disabled = false,
+  readonly = false,
+  size,
 }: {
   options: Array<{ value: T; label: string; description?: string; disabled?: boolean }>
   value?: T
@@ -669,19 +725,27 @@ export function YdRadioGroup<T extends string | number>({
   name?: string
   direction?: 'row' | 'column'
   disabled?: boolean
+  readonly?: boolean
+  size?: YdSize
 }) {
   const autoId = useId()
+  const resolvedSize = useYdSize(size)
   const groupName = name ?? `yd-radio-${autoId}`
   return (
-    <fieldset className="m-0 min-w-0 border-0 p-0" disabled={disabled}>
+    <fieldset
+      className="m-0 min-w-0 border-0 p-0"
+      disabled={disabled}
+      data-size={resolvedSize}
+      data-readonly={readonly || undefined}
+    >
       {label && <legend className="yd-label mb-2">{label}</legend>}
-      <div className={direction === 'row' ? 'flex flex-wrap gap-2' : 'flex flex-col gap-2'} role="radiogroup" aria-label={label}>
+      <div className={direction === 'row' ? 'flex flex-wrap gap-2' : 'flex flex-col gap-2'} role="radiogroup" aria-label={label} aria-readonly={readonly || undefined}>
         {options.map((option) => (
           <label
             key={String(option.value)}
             className="yd-check"
             htmlFor={`${groupName}-${String(option.value)}`}
-            data-disabled={option.disabled || disabled || undefined}
+            data-disabled={option.disabled || disabled || readonly || undefined}
           >
             <input
               id={`${groupName}-${String(option.value)}`}
@@ -689,7 +753,15 @@ export function YdRadioGroup<T extends string | number>({
               name={groupName}
               checked={value === option.value}
               disabled={disabled || option.disabled}
-              onChange={() => onChange?.(option.value)}
+              aria-readonly={readonly || undefined}
+              onClick={(event) => {
+                // A read-only group keeps focus but never changes values. | 只读单选组可聚焦但不可改变值。
+                if (disabled || readonly || option.disabled) event.preventDefault()
+              }}
+              onChange={() => {
+                if (disabled || readonly || option.disabled) return
+                onChange?.(option.value)
+              }}
             />
             <span className="yd-check-box yd-radio-box" aria-hidden="true">
               <span className="yd-radio-dot" />
@@ -711,7 +783,8 @@ export function YdSwitch({
   label = '',
   hideLabel = false,
   disabled = false,
-  size = 'md',
+  readonly = false,
+  size,
   id,
   name,
   ariaLabel,
@@ -721,15 +794,25 @@ export function YdSwitch({
   label?: string
   hideLabel?: boolean
   disabled?: boolean
+  readonly?: boolean
   size?: 'sm' | 'md'
   id?: string
   name?: string
   ariaLabel?: string
 }) {
   const autoId = useId()
+  // The provider sizes map onto the two supported switch visuals. | Provider 尺寸映射到开关的两种视觉尺寸。
+  const providerSize = useYdSize()
+  const resolvedSize = size ?? (providerSize === 'xs' || providerSize === 'sm' ? 'sm' : 'md')
   const inputId = id ?? `yd-switch-${autoId}`
   return (
-    <label className="yd-switch-label" data-size={size} data-disabled={disabled || undefined} htmlFor={inputId}>
+    <label
+      className="yd-switch-label"
+      data-size={resolvedSize}
+      data-disabled={disabled || readonly || undefined}
+      data-readonly={readonly || undefined}
+      htmlFor={inputId}
+    >
       <input
         id={inputId}
         type="checkbox"
@@ -738,7 +821,16 @@ export function YdSwitch({
         checked={checked}
         disabled={disabled}
         aria-label={hideLabel ? ariaLabel || label : ariaLabel}
-        onChange={(event) => onChange?.(event.target.checked)}
+        aria-readonly={readonly || undefined}
+        onClick={(event) => {
+          // A read-only switch keeps focus but never toggles. | 只读开关可聚焦但不可切换。
+          if (disabled || readonly) event.preventDefault()
+        }}
+        onChange={(event) => {
+          // React restores the controlled checked state after a blocked change. | 被拦截的修改由 React 恢复受控选中态。
+          if (disabled || readonly) return
+          onChange?.(event.target.checked)
+        }}
       />
       <span className="yd-switch" aria-hidden="true">
         <span className="yd-switch-knob" />
@@ -757,6 +849,8 @@ export function YdSlider({
   label,
   showValue = true,
   disabled = false,
+  readonly = false,
+  size,
   id,
   name,
 }: {
@@ -768,11 +862,14 @@ export function YdSlider({
   label?: string
   showValue?: boolean
   disabled?: boolean
+  readonly?: boolean
+  size?: YdSize
   id?: string
   name?: string
 }) {
   const autoId = useId()
   const { t } = useYdI18n()
+  const resolvedSize = useYdSize(size)
   const inputId = id ?? `yd-slider-${autoId}`
   const displayValue = Math.min(max, Math.max(min, Number.isFinite(value) ? value : min))
   return (
@@ -797,8 +894,19 @@ export function YdSlider({
         step={step}
         value={displayValue}
         disabled={disabled}
+        readOnly={readonly}
+        data-size={resolvedSize}
+        data-readonly={readonly || undefined}
         aria-label={label || t('slider.label')}
-        onChange={(event) => onChange?.(Number(event.target.value))}
+        aria-readonly={readonly || undefined}
+        onChange={(event) => {
+          // Keep the visual thumb at the controlled value while read-only. | 只读时让滑块保持受控值。
+          if (disabled || readonly) {
+            event.currentTarget.value = String(displayValue)
+            return
+          }
+          onChange?.(Number(event.target.value))
+        }}
       />
     </div>
   )
@@ -816,6 +924,7 @@ export interface YdSelectProps {
   multiple?: boolean
   searchable?: boolean
   disabled?: boolean
+  readonly?: boolean
   invalid?: boolean
   clearable?: boolean
   loading?: boolean
@@ -837,10 +946,11 @@ export function YdSelect({
   multiple = false,
   searchable = false,
   disabled = false,
+  readonly = false,
   invalid = false,
   clearable = true,
   loading = false,
-  size = 'md',
+  size,
   id,
   name,
   ariaLabel,
@@ -851,6 +961,7 @@ export function YdSelect({
 }: YdSelectProps) {
   const { t } = useYdI18n()
   const config = useYdConfig()
+  const resolvedSize = useYdSize(size)
   const describedBy = ariaDescribedby ?? rawDescribedBy
   const autoId = useId()
   const selectId = id ?? `yd-select-${autoId}`
@@ -883,6 +994,24 @@ export function YdSelect({
       },
   )
   const displayOptions = baseOptions
+  type SelectRow =
+    | { kind: 'group'; label: string; key: string }
+    | { kind: 'option'; option: YdSelectOption; index: number; key: string }
+  const rows = useMemo<SelectRow[]>(() => {
+    const result: SelectRow[] = []
+    let lastGroup: string | undefined
+    displayOptions.forEach((option, index) => {
+      if (option.group && option.group !== lastGroup) {
+        result.push({ kind: 'group', label: option.group, key: `group:${option.group}` })
+      }
+      lastGroup = option.group
+      result.push({ kind: 'option', option, index, key: `option:${String(option.value)}` })
+    })
+    return result
+  }, [displayOptions])
+  const activeRowIndex = rows.findIndex(
+    (row) => row.kind === 'option' && row.index === active,
+  )
   const activeOption = displayOptions[active]
   const firstEnabledIndex = () => displayOptions.findIndex((option) => !option.disabled)
   /*
@@ -901,11 +1030,21 @@ export function YdSelect({
     return coarsePointer ? SELECT_VIRTUAL_TOUCH_ROW_HEIGHT : SELECT_VIRTUAL_SINGLE_ROW_HEIGHT
   }, [coarsePointer, displayOptions, virtualized])
   const virtual = useSelectVirtualizer({
-    count: virtualized ? displayOptions.length : 0,
+    count: virtualized ? rows.length : 0,
     rowHeight: virtualRowHeight,
-    activeIndex: active,
+    activeIndex: activeRowIndex,
     open: open && virtualized,
   })
+  useYdDomStyle(
+    panelRef,
+    position ? { left: `${position.x}px`, top: `${position.y}px` } : null,
+  )
+  // The virtual window supplies its own row spacing, so the list inset is removed.
+  // 虚拟窗口自带行间距，因此移除列表上下内边距。
+  useYdDomStyle(
+    virtual.containerRef,
+    virtualized ? { paddingTop: '0px', paddingBottom: '0px' } : null,
+  )
 
   useEffect(() => {
     if (!open) {
@@ -931,11 +1070,11 @@ export function YdSelect({
   useEffect(() => {
     if (!open || active < 0) return
     if (virtualized) {
-      virtual.scrollToIndex(active)
+      if (activeRowIndex >= 0) virtual.scrollToIndex(activeRowIndex)
       return
     }
     document.getElementById(optionId(active))?.scrollIntoView?.({ block: 'nearest' })
-  }, [active, displayOptions, open, virtualized, virtual.scrollToIndex])
+  }, [active, activeRowIndex, displayOptions, open, virtualized, virtual.scrollToIndex])
 
   const updatePosition = () => {
     const trigger = triggerRef.current
@@ -956,8 +1095,19 @@ export function YdSelect({
   }
 
   useEffect(() => {
+    if (!open || (!disabled && !readonly)) return
+    setOpen(false)
+    triggerRef.current?.focus()
+  }, [disabled, readonly, open])
+
+  useYdIsomorphicLayoutEffect(() => {
+    // Measure and place the panel before paint so opening never flashes at 0,0.
+    // 在绘制前测量并定位，避免打开时在 0,0 处闪烁。
+    if (open) updatePosition()
+  }, [open])
+
+  useEffect(() => {
     if (!open) return
-    updatePosition()
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target
       if (!(target instanceof Node)) return
@@ -984,7 +1134,7 @@ export function YdSelect({
   }, [open])
 
   const commit = (option: YdSelectOption) => {
-    if (option.disabled || disabled) return
+    if (option.disabled || disabled || readonly) return
     if (multiple) {
       const set = new Set(selectedValues)
       if (set.has(option.value)) set.delete(option.value)
@@ -1013,6 +1163,7 @@ export function YdSelect({
 
   const onKeydown = (event: ReactKeyboardEvent) => {
     if (disabled) return
+    if (readonly && event.key !== 'Tab' && event.key !== 'Escape') return
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
       if (!open) setOpen(true)
@@ -1088,19 +1239,22 @@ export function YdSelect({
         aria-setsize={virtualized ? displayOptions.length : undefined}
         aria-posinset={virtualized ? index + 1 : undefined}
         data-active={active === index || undefined}
-        style={
-          virtualItem
-            ? {
-                position: 'absolute',
-                top: virtualItem.start + SELECT_VIRTUAL_LIST_PADDING,
-                left: 0,
-                right: 0,
-                height: virtualRowHeight,
-                minHeight: virtualRowHeight,
-                boxSizing: 'border-box',
-                overflow: 'hidden',
-              }
-            : undefined
+        ref={(node) =>
+          applyYdStyle(
+            node,
+            virtualItem
+              ? {
+                  position: 'absolute',
+                  top: `${virtualItem.start}px`,
+                  left: '0',
+                  right: '0',
+                  height: `${virtualRowHeight}px`,
+                  minHeight: `${virtualRowHeight}px`,
+                  boxSizing: 'border-box',
+                  overflow: 'hidden',
+                }
+              : null,
+          )
         }
         onMouseEnter={() => {
           if (!option.disabled) setActive(index)
@@ -1126,9 +1280,10 @@ export function YdSelect({
         ref={triggerRef}
         id={selectId}
         className="yd-input-shell yd-select-trigger"
-        data-size={size === 'md' ? undefined : size}
+        data-size={resolvedSize === 'md' ? undefined : resolvedSize}
         data-invalid={invalid || undefined}
         data-disabled={disabled || undefined}
+        data-readonly={readonly || undefined}
         data-open={open || undefined}
         role="combobox"
         tabIndex={disabled ? -1 : 0}
@@ -1140,8 +1295,9 @@ export function YdSelect({
         aria-describedby={describedBy}
         aria-invalid={invalid || undefined}
         aria-disabled={disabled || undefined}
+        aria-readonly={readonly || undefined}
         onClick={() => {
-          if (!disabled) setOpen((value) => !value)
+          if (!disabled && !readonly) setOpen((value) => !value)
         }}
         onKeyDown={onKeydown}
       >
@@ -1157,6 +1313,8 @@ export function YdSelect({
                   tabIndex={-1}
                   onClick={(event) => {
                     event.stopPropagation()
+                    // Read-only and disabled selects never mutate tags. | 只读或禁用选择器不得修改标签。
+                    if (disabled || readonly) return
                     onChange?.(selectedValues.filter((item) => item !== option.value))
                   }}
                 >
@@ -1172,7 +1330,7 @@ export function YdSelect({
           </span>
         )}
         {loading && <YdSpinner size={14} decorative />}
-        {clearable && selectedValues.length > 0 && !disabled && (
+        {clearable && selectedValues.length > 0 && !disabled && !readonly && (
           <button
             type="button"
             className="yd-affix rounded-sm p-0.5"
@@ -1195,7 +1353,6 @@ export function YdSelect({
           <div
             ref={panelRef}
             className="yd-popover yd-select-popover"
-            style={{ left: position?.x, top: position?.y }}
           >
             {(searchable || multiple) && (
               <div className="yd-select-search">
@@ -1220,27 +1377,60 @@ export function YdSelect({
               </div>
             )}
             <div
-              ref={virtualized ? virtual.containerRef : undefined}
+              ref={virtual.containerRef}
               id={listboxId}
               className="yd-select-options"
               role="listbox"
               aria-multiselectable={multiple || undefined}
               aria-label={ariaLabel || t('select.placeholder')}
-              style={virtualized ? { paddingTop: 0, paddingBottom: 0 } : undefined}
               onScroll={virtualized ? virtual.onScroll : undefined}
             >
               {virtualized ? (
                 <div
                   data-yd-select-virtual="true"
-                  style={{ position: 'relative', width: '100%', height: virtual.totalSize }}
+                  ref={(node) =>
+                    applyYdStyle(node, {
+                      position: 'relative',
+                      width: '100%',
+                      height: `${virtual.totalSize}px`,
+                    })
+                  }
                 >
                   {virtual.items.map((item) => {
-                    const option = displayOptions[item.index]
-                    return option ? renderOption(option, item.index, item) : null
+                    const row = rows[item.index]
+                    if (!row) return null
+                    if (row.kind === 'group') {
+                      return (
+                        <div
+                          key={row.key}
+                          className="yd-menu-label"
+                          ref={(node) =>
+                            applyYdStyle(node, {
+                              position: 'absolute',
+                              top: `${item.start}px`,
+                              left: '0',
+                              right: '0',
+                              height: `${item.size}px`,
+                              margin: '0',
+                              overflow: 'hidden',
+                            })
+                          }
+                        >
+                          {row.label}
+                        </div>
+                      )
+                    }
+                    return <Fragment key={row.key}>{renderOption(row.option, row.index, item)}</Fragment>
                   })}
                 </div>
               ) : (
-                displayOptions.map((option, index) => renderOption(option, index))
+                rows.map((row) =>
+                  row.kind === 'group' ? (
+                    <div key={row.key} className="yd-menu-label">{row.label}</div>
+                  ) : (
+                    <Fragment key={row.key}>{renderOption(row.option, row.index)}</Fragment>
+                  ),
+                )
               )}
               {displayOptions.length === 0 && (
                 <div className="px-3 py-6 text-center text-sm text-subtle">

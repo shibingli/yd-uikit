@@ -103,12 +103,14 @@ export function YdProvider({
   )
   const ownsTheme = useRef(!externalTheme)
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // StrictMode runs cleanup then re-runs this effect; revive restores media/storage listeners.
+    // StrictMode 会先清理再重跑该副作用；revive 恢复媒体查询与存储监听。
+    theme.revive()
+    return () => {
       if (ownsTheme.current) theme.destroy()
-    },
-    [theme],
-  )
+    }
+  }, [theme])
 
   useEffect(() => {
     if (locale) i18n.setLocale(locale)
@@ -209,8 +211,13 @@ export function useYdTheme(): {
   }
 }
 
-export function useYdSize(): YdControlSize {
-  return useYdConfig().size
+/**
+ * Resolves a control size: an explicit override wins, otherwise the provider size (default `md`).
+ * 解析控件尺寸：显式覆盖优先，否则使用 Provider 尺寸（默认 `md`）。
+ */
+export function useYdSize(override?: YdControlSize): YdControlSize {
+  const { size } = useYdConfig()
+  return override ?? size
 }
 
 // ---------------------------------------------------------------------------
@@ -284,7 +291,13 @@ function ToastProvider({ children, withViewport }: { children: ReactNode; withVi
     (options: Omit<YdToastItem, 'id'> & { id?: string }) => {
       toastSequence += 1
       const id = options.id ?? `yd-toast-${Date.now().toString(36)}-${toastSequence}`
-      const item: YdToastItem = { ...options, id }
+      // Normalize defaults so the viewport can rely on stable values. | 统一默认值，便于视口稳定判断。
+      const item: YdToastItem = {
+        ...options,
+        id,
+        tone: options.tone ?? 'info',
+        dismissible: options.dismissible ?? true,
+      }
       setToasts((list) => {
         const index = list.findIndex((toast) => toast.id === id)
         if (index >= 0) return list.map((toast, position) => (position === index ? item : toast))
@@ -444,14 +457,16 @@ export function YdToastViewport() {
               </button>
             )}
           </div>
-          <button
-            type="button"
-            className="rounded-sm p-0.5 text-subtle"
-            aria-label={t('toast.close')}
-            onClick={() => dismiss(toast.id)}
-          >
-            <YdIcon name="x" size={14} decorative />
-          </button>
+          {toast.dismissible !== false && (
+            <button
+              type="button"
+              className="rounded-sm p-0.5 text-subtle"
+              aria-label={t('toast.close')}
+              onClick={() => dismiss(toast.id)}
+            >
+              <YdIcon name="x" size={14} decorative />
+            </button>
+          )}
         </div>
       ))}
     </div>,

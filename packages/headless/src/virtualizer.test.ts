@@ -47,6 +47,25 @@ describe('virtualizer', () => {
     expect(virtualizer.getOffsetForIndex(1)).toBe(20)
     virtualizer.setOptions({ paddingStart: 5 })
     expect(virtualizer.getOffsetForIndex(1)).toBe(25)
+    // Scroll offsets share the padded coordinate space and must not add padding twice.
+    // 滚动偏移与含内边距的坐标一致，不得重复叠加内边距。
+    expect(virtualizer.getScrollOffsetForIndex(1, { align: 'start' })).toBe(25)
+    virtualizer.setViewportSize(100)
+    expect(virtualizer.getVirtualItems()[0].start).toBe(5)
+  })
+
+  it('normalises invalid fixed sizes and counts', () => {
+    const virtualizer = createVirtualizer({ count: -3, estimateSize: 0 })
+    expect(virtualizer.count).toBe(0)
+    expect(virtualizer.getTotalSize()).toBe(0)
+    expect(virtualizer.getVirtualItems()).toEqual([])
+
+    virtualizer.setOptions({ count: 5, estimateSize: Number.NaN })
+    expect(virtualizer.getSizeForIndex(0)).toBe(1)
+    expect(virtualizer.getTotalSize()).toBe(5)
+    virtualizer.setOptions({ count: 5, estimateSize: -10 })
+    expect(virtualizer.getSizeForIndex(0)).toBe(1)
+    expect(virtualizer.getVirtualItems().every((item) => item.start >= 0)).toBe(true)
   })
 
   it('computes scroll offsets for alignment', () => {

@@ -429,13 +429,13 @@ onBeforeUnmount(() => {
       <thead>
         <tr>
           <th scope="col">{{ t('chart.axis_x') }}</th>
-          <th v-for="series in series" :key="series.key" scope="col">{{ series.label }}</th>
+          <th v-for="seriesItem in series" :key="seriesItem.key" scope="col">{{ seriesItem.label }}</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="(category, index) in categories" :key="`${category}-${index}`">
           <th scope="row">{{ category }}</th>
-          <td v-for="series in series" :key="series.key">{{ format(series.values[index] ?? 0) }}</td>
+          <td v-for="seriesItem in series" :key="seriesItem.key">{{ format(seriesItem.values[index] ?? 0) }}</td>
         </tr>
       </tbody>
     </table>

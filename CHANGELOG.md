@@ -1,5 +1,44 @@
 # 变更日志
 
+## 0.1.7 — 2026-12-19
+
+再次吸收 icon 反馈，并完成全仓功能、安全、性能与发布缺陷审计后的修复。
+
+### 修复
+
+- `YdWorkflowDesigner` 只读模式真正不可变：保留节点/连线选中与属性查看，禁用拖拽、端口连线、改宽、菜单、导入与 Baklava 编辑快捷键；只读图不再回写 `modelValue`/`change`。补全 vendor 主题恢复 `pointer-events` 的覆盖规则。
+- `node-select` 按节点实例而非 ID 比较，缺失/复用 ID 的模型仍逐个上报；外部模型重载会清除失效选中与 JSON 草稿缓存；可编辑模式不再重复执行撤销/删除快捷键。
+- 工作流执行按调用方 `definitions` 解析分支端口；未知类型/端口、悬空边、环路、必填缺失均阻断运行；无入边的非根节点不再执行；Webhook 与 Start 统一作为根节点校验；重复节点/边 ID 报错；导入保留图 id/name/metadata。
+- 工作流运行使用令牌隔离并发 run，Stop 后旧 run 不会清空新 run 的 AbortController。
+- `YdVirtualList`（Vue/React）新增 `active-change`/`onActiveChange`，挂载即交付 `{ index, id, item }`，活动项失效时交付 `null`；React 补齐 `itemKey`、`onScroll` 与 `ref` 命令式 `scrollToIndex`/`scrollToBottom`/`scrollTop`/`getItemId`/`getActiveDescendantId`；普通列表不再输出 listbox 专用 `aria-setsize`/`aria-posinset`。
+- A2UI 对消息数、组件数、字符串、深度、模板展开与数据节点设置硬上限；循环/超深组件图降级为可见警示；React 只读模式不再派发动作；React 补齐 surface 主题与媒体 URL 白名单。
+- 聊天引用与附件仅渲染 http(s)/同源相对链接，`javascript:`/`data:` 等降级为纯文本；React 补齐引用列表；SSE 收到 `[DONE]` 后取消读取且只发送一次 `done`；WebSocket 连接中发送改为有序排队，避免重建连接与丢消息；流地址/请求头变化时重建控制器并复位状态。
+- React：`YdConfirmDialog` 支持 `closeOnConfirm`（默认关闭）与 `hideCancel`/`onCancel`；`YdTabs` 支持非受控 `defaultActiveKey` 并在回退时同步模型；`YdSelect` 支持分组与只读、禁用时自动关闭；Toast 尊重 `dismissible`；`YdLogViewer` 达到 `maxEntries` 后仍能跟随并计数；StrictMode 下主题控制器可恢复监听。
+- Vue：`YdTimePicker` 的 `min` 边界不再屏蔽整点小时；时/分/秒列支持 roving tabindex 与方向键/Home/End/Enter/Space；`YdTransfer` 过滤后不移动隐藏选中项；命令面板焦点可返回打开者；A2UI runtime 响应 `readonly`/`surfaceId` 变化；Locale/Theme 下拉选择后关闭；DatePicker 输出合法 `role="row"` 结构；Markdown 编辑器支持 Esc 后 Tab 移出；工作流图加载警告与执行日志映射为本地化文案；连线标记 rAF 在卸载时取消。
+- React：新增 `YdVirtualTable` 与 `YdLayout`；`YdProvider` 的 `size` 传播到基础控件；`YdPopover` 打开聚焦、菜单方向键/Home/End 漫游、Esc 关闭并归还焦点；Dialog/Drawer 读取最新关闭策略且不重建陷阱；表格 `rowKey` 支持函数、补 `actionsWidth`/虚拟行 `aria-rowindex`/可点击行名称、分页跳页标签；聊天消息 ref 移出渲染期写入。
+- React 新增 `YdMarkdownEditor`（工具栏、分栏/预览、公式对话框、全屏、撤销/重做、快捷键）与 `YdChart`（line/area/bar/pie/sparkline，可访问数据表），A2UI Chart 扩展改为原生 React 渲染；React 复用矩阵除 Baklava 工作流画布外全部对齐。
+- React 动态尺寸、定位、栅格与主题变量全部改由 CSSOM 在挂载后写入；SSR 与客户端首帧不再输出 `style` 属性，组件外壳兼容严格 `style-src-attr 'none'`（Markdown/KaTeX 公式内联样式除外）。
+- Vue：表格无显式 `rowKey` 时对象行使用 `WeakMap` 稳定内部 ID；TimePicker 支持 ArrowLeft/Right 跨时/分/秒列；DatePicker 补齐跨行跨列、跨月与禁用日期边界；Checkbox/RadioGroup/Slider/Textarea 输出 `data-size` 并在 Token CSS 中提供 sm/lg 变体；修复 YdChart/DemoOverview 的既有 lint 警告。
+- Markdown：Mermaid 的 encode/decode 增加安全封装，异常图表退化为代码块；SSR 与客户端首次渲染共用确定性占位输出，hydration 后再升级为净化 HTML，消除水合不匹配。
+- Markdown/KaTeX 严格 CSP：插入前将 `style` 属性迁移为 `data-yd-style`、抽取 `<style>` 块；挂载后通过 CSSOM 与 `adoptedStyleSheets` 恢复 KaTeX 排版和 Mermaid 图表样式。KaTeX/Markdown 不再触发 CSP inline style 告警；Mermaid 库内部临时节点告警不影响最终样式。
+- 虚拟滚动器统一固定/可变高度的内边距坐标，修正 `scrollToIndex` 重复叠加；非法行高/数量归一化，避免 NaN/空白列表。
+
+### 安全与发布
+
+- `verify:offline` 不再预先删除允许域名，新增 fetch/beacon/WebSocket 等遥测端点与内联处理器检测，并要求全部构建目录存在且实际扫描资产。
+- `verify:icons` 双向校验清单与子集（允许别名父图标），递归扫描全部发布资产；`verify:fonts` 扫描全部发布 CSS；`verify:flow-esm` 通过临时消费目录按包名导入 core/flow/a2ui/markdown/resolver。
+- `@yd-uikit/icons` 构建前清理 `dist` 并排除测试文件；图标渲染器内置，运行时不再依赖 `@iconify/utils`；各发布包附带 `THIRD-PARTY-NOTICES.md`，根声明补充 KaTeX/Lucide/BaklavaJS/Iconify 完整许可证文本。
+- `verify:size` 为 vue-button/react-core 增加硬上限；Vue/React Markdown 在 SSR 下统一使用占位输出，水合后升级。
+- 全部发布包增加 CJS 产物与 `require` 导出条件：headless/icons/tokens 输出 `dist/cjs`，Vue/React 输出 `.cjs` 入口；`flow.cjs` 内联 BaklavaJS 依赖，CJS 消费不再触发 ESM-only require 失败。新增 `verify:cjs` 门禁覆盖 11 个入口。
+- 体积优化：中英词表改为共享键表 + 按序值串；最小离线图标渲染器下沉到 `@yd-uikit/icons`，Vue/React 共用，`@iconify/utils` 转为仅测试 devDependency。`vue-core` 降至 44.2 KB gzip、`react-core` 40.6 KB、`vue-button` 13.6 KB。
+- 新增本地真实 WebSocket 集成测试（`ws`，仅 devDependency）与 axe-core 结构可访问性测试（Vue/React 各 6 个核心组件）；测试中发现的结构/ARIA 问题已修复。
+- Vue peer 依赖提升为 `^3.5.0`（使用 `useId` 等 3.5 API）；文档更新 ESM/CJS 双格式、React SSR 的 CSSOM 方案与 Markdown/KaTeX 的 CSP 注意事项。
+
+### 验证
+
+- `pnpm typecheck`、`pnpm lint`、`pnpm test`（341 个单元测试）通过；新增本地真实 WebSocket 集成与 axe-core 结构可访问性测试。
+- Vue/React/演练场构建、`verify:offline`、`verify:icons`、`verify:fonts`、`verify:flow-esm`、`verify:cjs`、`verify:types` 通过；`vue-core` 44.2 KB gzip（目标 ≤45 KB），`react-core` 40.6 KB，`vue-button` 13.6 KB。
+
 ## 0.1.6 — 2026-12-18
 
 修复工作流子入口在 Node ESM 下的导入失败。

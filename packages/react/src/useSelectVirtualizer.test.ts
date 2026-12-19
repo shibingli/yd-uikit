@@ -95,7 +95,8 @@ describe('useSelectVirtualizer', () => {
     const active = rendered.find((row) => row.getAttribute('data-index') === '4999')
     expect(active).toBeDefined()
     expect(Number(active?.getAttribute('data-start'))).toBe(
-      4999 * (SELECT_VIRTUAL_SINGLE_ROW_HEIGHT + SELECT_VIRTUAL_ROW_GAP),
+      SELECT_VIRTUAL_LIST_PADDING +
+        4999 * (SELECT_VIRTUAL_SINGLE_ROW_HEIGHT + SELECT_VIRTUAL_ROW_GAP),
     )
     await act(async () => root.unmount())
     container.remove()
@@ -126,7 +127,9 @@ describe('useSelectVirtualizer', () => {
   it('uses a taller stride when rows carry descriptions', async () => {
     const { container, root } = await mount(createElement(Probe, { count: 5000, rowHeight: 48 }))
     const rendered = rows(container)
-    expect(Number(rendered[1].getAttribute('data-start'))).toBe(50)
+    expect(Number(rendered[1].getAttribute('data-start'))).toBe(
+      SELECT_VIRTUAL_LIST_PADDING + 50,
+    )
     expect(Number(rendered[0].getAttribute('data-size'))).toBe(50)
     await act(async () => root.unmount())
     container.remove()

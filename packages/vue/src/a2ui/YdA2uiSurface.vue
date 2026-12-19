@@ -30,23 +30,30 @@ const emit = defineEmits<{
   'function-call': [payload: unknown]
 }>()
 const { t } = useYdI18n()
-const localStore = props.store ?? createA2uiStore()
-const version = ref(localStore.getSurfaceVersion(props.surfaceId))
+const fallbackStore = createA2uiStore()
+const store = computed(() => props.store ?? fallbackStore)
+const version = ref(store.value.getSurfaceVersion(props.surfaceId))
 let unsubscribe: (() => void) | null = null
 
-onMounted(() => {
-  unsubscribe = localStore.subscribe(() => {
-    version.value = localStore.getSurfaceVersion(props.surfaceId)
+function subscribe(): void {
+  unsubscribe?.()
+  const current = store.value
+  version.value = current.getSurfaceVersion(props.surfaceId)
+  unsubscribe = current.subscribe(() => {
+    version.value = current.getSurfaceVersion(props.surfaceId)
   })
-})
+}
 
+onMounted(subscribe)
+watch([store, () => props.surfaceId], subscribe)
 onBeforeUnmount(() => {
   unsubscribe?.()
+  unsubscribe = null
 })
 
 const surface = computed(() => {
   void version.value
-  return localStore.getSurface(props.surfaceId)
+  return store.value.getSurface(props.surfaceId)
 })
 const rootId = computed(() => surface.value?.rootId ?? 'root')
 const hasRoot = computed(() => Boolean(surface.value?.components.has(rootId.value)))
@@ -80,15 +87,21 @@ const surfaceStyle = computed(() => {
 })
 
 const runtime: A2uiRuntime = {
-  store: localStore,
-  surfaceId: props.surfaceId,
+  get store() {
+    return store.value
+  },
+  get surfaceId() {
+    return props.surfaceId
+  },
+  get readonly() {
+    return props.readonly
+  },
   version,
   localValues: reactive({}),
   activeTabs: reactive({}),
   modals: reactive({}),
-  readonly: props.readonly,
   dispatch(sourceId, action, scope) {
-    const payload = localStore.buildAction(props.surfaceId, sourceId, action, scope)
+    const payload = store.value.buildAction(props.surfaceId, sourceId, action, scope)
     if (payload) {
       emit('action', payload)
       if ('functionCall' in payload) emit('function-call', payload)
@@ -97,20 +110,13 @@ const runtime: A2uiRuntime = {
   },
   setData(path, value) {
     if (props.readonly) return
-    localStore.setData(props.surfaceId, path, value)
+    store.value.setData(props.surfaceId, path, value)
   },
 }
 
 provide(A2UI_RUNTIME, runtime)
 
-watch(
-  () => props.readonly,
-  (value) => {
-    runtime.readonly = value
-  },
-)
-
-defineExpose({ store: localStore, surface, version })
+defineExpose({ store, surface, version })
 </script>
 
 <template>

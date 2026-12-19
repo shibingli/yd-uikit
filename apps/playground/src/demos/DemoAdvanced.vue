@@ -18,6 +18,7 @@ import {
   createWorkflowEdge,
   createWorkflowNode,
   type YdWorkflowGraph,
+  type YdWorkflowNode,
   type YdWorkflowRunResult,
 } from '@yd-uikit/vue/flow'
 import { YdA2uiRenderer, createA2uiStore } from '@yd-uikit/vue/a2ui'
@@ -307,6 +308,12 @@ const workflowModel = ref<YdWorkflowGraph>({
     createWorkflowEdge(approval.id, 'rejected', end.id, 'in'),
   ],
 })
+const selectedWorkflow = ref<YdWorkflowNode | null>(null)
+
+function onWorkflowSelect(node: YdWorkflowNode | null): void {
+  selectedWorkflow.value = node
+}
+
 const workflowNodeIds: Record<WorkflowNodeKey, string> = {
   start: start.id,
   agent: agent.id,
@@ -539,7 +546,20 @@ function insertFormula(): void {
     </YdRow>
 
     <YdCard :title="t('advanced.workflow_title')" :description="t('advanced.workflow_desc')">
-      <YdWorkflowDesigner v-model="workflowModel" height="40rem" @run="onWorkflowRun" />
+      <YdWorkflowDesigner
+        v-model="workflowModel"
+        height="40rem"
+        @node-select="onWorkflowSelect"
+        @run="onWorkflowRun"
+      />
+      <p class="mt-2 text-xs text-subtle">
+        {{ selectedWorkflow
+          ? t('advanced.workflow_selected', {
+              title: selectedWorkflow.title,
+              id: selectedWorkflow.id,
+            })
+          : t('advanced.workflow_selected_empty') }}
+      </p>
     </YdCard>
 
     <YdCard :title="t('advanced.run_result_title')">

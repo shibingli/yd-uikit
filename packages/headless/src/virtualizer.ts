@@ -30,6 +30,27 @@ export interface ScrollToIndexOptions {
 
 type Listener = () => void
 
+function positiveSize(value: unknown, fallback = 1): number {
+  const size = typeof value === 'number' ? value : Number.NaN
+  return Number.isFinite(size) && size > 0 ? size : fallback
+}
+
+function nonNegative(value: unknown, fallback = 0): number {
+  const size = typeof value === 'number' ? value : Number.NaN
+  return Number.isFinite(size) && size >= 0 ? size : fallback
+}
+
+function normalizeOptions(options: VirtualizerOptions): void {
+  options.count = Math.max(0, Math.floor(nonNegative(options.count)))
+  if (typeof options.estimateSize === 'number') {
+    options.estimateSize = positiveSize(options.estimateSize)
+  }
+  options.overscan = Math.max(0, Math.floor(nonNegative(options.overscan, 4)))
+  options.paddingStart = nonNegative(options.paddingStart)
+  options.paddingEnd = nonNegative(options.paddingEnd)
+  options.scrollMargin = nonNegative(options.scrollMargin)
+}
+
 /**
  * Maintains scroll state and exposes only the visible range. Components own DOM scrolling.
  * 维护滚动状态并仅暴露可见范围；组件负责实际 DOM 滚动。
@@ -44,6 +65,7 @@ export class Virtualizer {
   private listeners = new Set<Listener>()
 
   constructor(options: VirtualizerOptions) {
+    normalizeOptions(options)
     this.options = options
     this.fixedSize = typeof options.estimateSize === 'number'
     if (!this.fixedSize) this.ensureSizes()
@@ -67,8 +89,8 @@ export class Virtualizer {
 
   private estimate(index: number): number {
     const estimator = this.options.estimateSize
-    if (typeof estimator === 'number') return estimator
-    return Math.max(1, estimator(index))
+    if (typeof estimator === 'number') return positiveSize(estimator)
+    return positiveSize(estimator(index))
   }
 
   private ensureSizes(): void {
@@ -103,6 +125,7 @@ export class Virtualizer {
     const previousPaddingStart = this.options.paddingStart ?? 0
     const previousFixed = typeof previousEstimate === 'number'
     Object.assign(this.options, next)
+    normalizeOptions(this.options)
     const nextFixed = typeof this.options.estimateSize === 'number'
     // Preserve measured rows across append/prepend; only reset when the estimator changes.
     // 追加/前插时保留已测量行；仅在估算策略变化时重置。
@@ -132,7 +155,7 @@ export class Virtualizer {
   /** Measures a variable-size item after render. No-op for the fixed path. */
   measureItem(index: number, size: number): void {
     if (this.fixedSize) return
-    const nextSize = Math.max(1, size)
+    const nextSize = positiveSize(size)
     this.ensureSizes()
     if (this.sizes[index] === nextSize) return
     this.sizes[index] = nextSize
@@ -149,8 +172,9 @@ export class Virtualizer {
   }
 
   getOffsetForIndex(index: number): number {
-    if (index <= 0) return 0
-    if (this.fixedSize) return index * (this.options.estimateSize as number)
+    const paddingStart = this.options.paddingStart ?? 0
+    if (index <= 0) return paddingStart
+    if (this.fixedSize) return paddingStart + index * (this.options.estimateSize as number)
     const starts = this.ensureStarts()
     return starts[Math.min(index, starts.length - 1)] ?? 0
   }
@@ -164,7 +188,11 @@ export class Virtualizer {
   private findStartIndex(offset: number): number {
     if (this.fixedSize) {
       const size = this.options.estimateSize as number
-      return Math.max(0, Math.min(this.options.count - 1, Math.floor(offset / size)))
+      const paddingStart = this.options.paddingStart ?? 0
+      return Math.max(
+        0,
+        Math.min(this.options.count - 1, Math.floor((offset - paddingStart) / size)),
+      )
     }
     const starts = this.ensureStarts()
     let low = 0
@@ -184,9 +212,10 @@ export class Virtualizer {
 
   getVirtualItems(): VirtualItem[] {
     if (this.options.count === 0) return []
-    const paddingStart = this.options.paddingStart ?? 0
     const overscan = this.options.overscan ?? 4
-    const scroll = Math.max(0, this.scrollOffsetValue - paddingStart)
+    // Item offsets and scroll offsets share the same coordinate space (including padding).
+    // 行偏移与滚动偏移使用同一坐标空间（含内边距）。
+    const scroll = Math.max(0, this.scrollOffsetValue)
     const viewport = this.viewportSizeValue || 1
     const startIndex = this.findStartIndex(scroll)
     const items: VirtualItem[] = []
@@ -227,8 +256,7 @@ export class Virtualizer {
   /** Returns the scroll offset that brings an index into view. */
   getScrollOffsetForIndex(index: number, options: ScrollToIndexOptions = {}): number {
     const align = options.align ?? 'auto'
-    const paddingStart = this.options.paddingStart ?? 0
-    const itemStart = this.getOffsetForIndex(index) + paddingStart
+    const itemStart = this.getOffsetForIndex(index)
     const itemEnd = itemStart + this.getSizeForIndex(index)
     const viewStart = this.scrollOffsetValue
     const viewEnd = viewStart + this.viewportSizeValue

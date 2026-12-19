@@ -423,6 +423,8 @@ const zhCN = {
   'advanced.workflow_title': '工作流编排',
   'advanced.workflow_desc':
     '节点面板、画布、属性检查、结构校验、自动布局、JSON 导入导出与模拟执行。',
+  'advanced.workflow_selected': '当前选中：{title}（{id}）',
+  'advanced.workflow_selected_empty': '点击节点查看 node-select 事件。',
   'advanced.run_result_title': '运行结果',
   'advanced.send_sample': '发送示例消息',
   'advanced.send_sample_text': '请演示按需引入',
@@ -923,6 +925,8 @@ const enUS: Record<PlaygroundMessageKey, string> = {
   'advanced.workflow_title': 'Workflow orchestration',
   'advanced.workflow_desc':
     'Node palette, canvas, inspector, structural validation, auto layout, JSON import/export, and simulated execution.',
+  'advanced.workflow_selected': 'Selected: {title} ({id})',
+  'advanced.workflow_selected_empty': 'Click a node to inspect the node-select event.',
   'advanced.run_result_title': 'Run results',
   'advanced.send_sample': 'Send sample message',
   'advanced.send_sample_text': 'Show tree-shaking, please',

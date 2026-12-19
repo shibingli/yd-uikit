@@ -1,6 +1,6 @@
 {
   "name": "@yd-uikit/headless",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Framework-neutral behaviour for YD-UIKit (virtualizer, i18n, theme, streams, A2UI, workflow)",
   "license": "Apache-2.0",
   "type": "module",
@@ -8,21 +8,24 @@
   "files": [
     "dist",
     "LICENSE",
-    "NOTICE"
+    "NOTICE",
+    "THIRD-PARTY-NOTICES.md"
   ],
-  "main": "./dist/index.js",
+  "main": "./dist/cjs/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "require": "./dist/cjs/index.js"
     },
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.cjs.json && node ../../scripts/write-cjs-package.mjs dist/cjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node -e \"console.log('headless: run root pnpm test')\""
+    "test": "node -e \"console.log('headless: run root pnpm test')\"",
+    "prepack": "node ../../scripts/copy-notices.mjs"
   }
 }

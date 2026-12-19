@@ -1,589 +1,557 @@
 /*
- * Simplified Chinese dictionary. Keys are English snake_case; values are single-language.
- * 简体中文词表。键使用英文 snake_case；值仅包含单一语言。
+ * Simplified Chinese dictionary.
+ * Values align by index with YD_MESSAGE_KEYS in messages.ts; do not reorder entries.
+ * 简体中文词表。
+ * 值顺序与 messages.ts 中的 YD_MESSAGE_KEYS 一一对应，请勿调整顺序。
  */
-export const zhCN = {
-  // Common | 通用
-  'common.loading': '加载中…',
-  'common.retry': '重试',
-  'common.cancel': '取消',
-  'common.confirm': '确认',
-  'common.save': '保存',
-  'common.close': '关闭',
-  'common.clear': '清除',
-  'common.search': '搜索',
-  'common.no_results': '暂无结果',
-  'common.optional': '可选',
-  'common.required': '必填',
-  'common.select': '请选择',
-  'common.selected': '已选择',
-  'common.all': '全部',
-  'common.none': '无',
-  'common.more': '更多',
-  'common.actions': '操作',
-  'common.apply': '应用',
-  'common.reset': '重置',
-  'common.back': '上一步',
-  'common.next': '下一步',
-  'common.finish': '完成',
-  'common.previous': '上一步',
-  'common.open': '打开',
-  'common.copy': '复制',
-  'common.copied': '已复制',
-  'common.copy_failed': '复制失败',
-  'common.download': '下载',
-  'common.upload': '上传',
-  'common.today': '今天',
-  'common.now': '现在',
-  'common.empty_value': '—',
-  'common.unknown': '未知',
-  'common.dismiss': '关闭提示',
-  'common.expand': '展开',
-  'common.collapse': '收起',
-  'common.enabled': '已启用',
-  'common.disabled': '已停用',
-  'common.readonly': '只读',
-  'common.error': '错误',
-  'common.success': '成功',
-  'common.warning': '警告',
-  'common.info': '提示',
-  'common.page': '页',
-  'common.total': '共 {count} 条',
-  'common.count': '{count} 项',
-  'common.minutes': '分钟',
-  'common.seconds': '秒',
-  'common.hours': '小时',
-  'common.days': '天',
-  'common.character_count': '{count}/{max}',
-  'common.operation_succeeded': '操作成功',
-  'common.operation_failed': '操作失败',
-  'common.required_hint': '此项为必填项',
-  'common.keyboard_hint': '使用方向键导航，回车键确认',
+import { YD_MESSAGE_KEYS } from './messages.js'
 
-  // States | 状态
-  'state.empty_title': '暂无数据',
-  'state.empty_description': '当前没有可显示的内容。',
-  'state.error_title': '加载失败',
-  'state.error_description': '请稍后重试，或联系管理员。',
-  'state.unauthorized_title': '无访问权限',
-  'state.unauthorized_description': '你的账号没有查看此内容的权限。',
-  'state.partial_title': '部分数据不可用',
-  'state.partial_description': '已显示可用数据，部分来源未能加载。',
-  'state.loading': '正在加载…',
-  'state.no_data': '暂无数据',
+const SEP = "\u0001"
+const values = "加载中…\u0001重试\u0001取消\u0001确认\u0001保存\u0001关闭\u0001清除\u0001搜索\u0001暂无结果\u0001可选\u0001必填\u0001请选择\u0001已选择\u0001全部\u0001无\u0001更多\u0001操作\u0001应用\u0001重置\u0001上一步\u0001下一步\u0001完成\u0001上一步\u0001打开\u0001复制\u0001已复制\u0001复制失败\u0001下载\u0001上传\u0001今天\u0001现在\u0001—\u0001未知\u0001关闭提示\u0001展开\u0001收起\u0001已启用\u0001已停用\u0001只读\u0001错误\u0001成功\u0001警告\u0001提示\u0001页\u0001共 {count} 条\u0001{count} 项\u0001分钟\u0001秒\u0001小时\u0001天\u0001{count}/{max}\u0001操作成功\u0001操作失败\u0001此项为必填项\u0001使用方向键导航，回车键确认\u0001暂无数据\u0001当前没有可显示的内容。\u0001加载失败\u0001请稍后重试，或联系管理员。\u0001无访问权限\u0001你的账号没有查看此内容的权限。\u0001部分数据不可用\u0001已显示可用数据，部分来源未能加载。\u0001正在加载…\u0001暂无数据\u0001请输入\u0001搜索…\u0001清除输入\u0001显示密码\u0001隐藏密码\u0001输入内容无效\u0001已达到最大长度\u0001请选择\u0001输入以检索…\u0001暂无可选项\u0001正在加载选项…\u0001清除选择\u0001可多选\u0001移除 {label}\u0001已选 {count} 项\u0001创建「{value}」\u0001开\u0001关\u0001全选\u0001部分选中\u0001单选组\u0001选择时间\u0001时\u0001分\u0001秒\u0001现在\u0001时间格式无效\u0001上午\u0001下午\u0001选择日期\u0001今天\u0001清除日期\u0001上个月\u0001下个月\u0001选择月份\u0001选择年份\u0001日期\u0001分页\u0001上一页\u0001下一页\u0001第一页\u0001最后一页\u0001第 {page} 页\u0001跳至\u0001共 {total} 条\u0001{size} 条/页\u0001每页条数\u0001当前第 {page} 页，共 {pageCount} 页\u0001第 {start}–{end} 条，共 {total} 条\u0001页码\u0001{page}/{pageCount}\u0001数据表格\u0001选择全部行\u0001选择此行\u0001升序排列\u0001降序排列\u0001清除排序\u0001暂无记录\u0001调整筛选条件或新增记录后重试。\u0001正在加载表格…\u0001序号\u0001列设置\u0001显示或隐藏列\u0001调整列宽\u0001已启用虚拟滚动，共 {count} 行\u0001请至少选择一列\u0001展开行\u0001收起行\u0001共 {count} 行\u0001已选 {count} 行\u0001取消选择\u0001固定表头\u0001日志输出\u0001实时\u0001已结束\u0001自动跟随\u0001已暂停跟随\u0001清空日志\u0001共 {count} 行\u0001暂无日志\u0001筛选日志…\u0001日志级别\u0001全部级别\u0001滚动到底部\u0001导出日志\u0001重新连接\u0001已连接\u0001已断开\u0001正在连接…\u0001日志流错误\u0001自动换行\u0001时间\u0001内容\u0001跳到最新\u0001{count} 条新日志\u0001第 {step} 步\u0001第 {step} 步，共 {total} 步\u0001下一步\u0001上一步\u0001完成\u0001跳过\u0001可选步骤\u0001已完成\u0001此步骤需要修正\u0001完成 {percent}%\u0001步骤向导\u0001面包屑导航\u0001应用布局\u0001打开侧栏\u0001关闭侧栏\u0001跳至主要内容\u0001更多标签\u0001关闭标签\u0001标签列表\u0001标签页\u0001展开\u0001收起\u0001正在加载…\u0001暂无节点\u0001搜索节点…\u0001选择节点\u0001勾选\u0001取消勾选\u0001部分勾选\u0001第 {level} 层\u0001树形菜单\u0001主导航\u0001收起导航\u0001展开导航\u0001展开菜单\u0001关闭菜单\u0001当前页面\u0001导航组\u0001菜单\u0001更多操作\u0001子菜单\u0001暂无菜单项\u0001关闭对话框\u0001对话框\u0001关闭抽屉\u0001抽屉\u0001关闭浮层\u0001浮层\u0001提示\u0001确认操作\u0001此操作无法撤销，是否继续？\u0001复制文本\u0001复制图片\u0001复制\u0001复制成功\u0001复制失败\u0001下载副本\u0001语言\u0001简体中文\u0001English\u0001切换语言\u0001当前语言：{locale}\u0001主题\u0001浅色\u0001深色\u0001跟随系统\u0001切换主题\u0001当前主题：{theme}\u0001退出登录\u0001确认退出登录\u0001退出后需要重新登录才能继续使用。\u0001退出登录\u0001租户\u0001切换租户\u0001搜索租户…\u0001暂无可用租户\u0001当前租户\u0001正在加载租户…\u0001待选列表\u0001已选列表\u0001搜索待选项…\u0001搜索已选项…\u0001添加\u0001全部添加\u0001移除\u0001全部移除\u0001暂无数据\u0001已选 {count} 项\u0001穿梭选择\u0001Markdown 编辑器\u0001预览\u0001编辑\u0001分栏\u0001全屏\u0001退出全屏\u0001加粗\u0001斜体\u0001删除线\u0001标题\u0001引用\u0001行内代码\u0001代码块\u0001链接\u0001图片\u0001无序列表\u0001有序列表\u0001表格\u0001Tab 缩进，Esc 后 Tab 移出\u0001公式\u0001行内公式\u0001块级公式\u0001分割线\u0001撤销\u0001重做\u0001{count} 词\u0001{count} 字符\u0001输入 Markdown，支持公式与表格…\u0001预览将显示在这里\u0001已移除不安全内容\u0001图片地址\u0001链接地址\u0001输入 LaTeX，例如 E=mc^2\u0001编辑工具栏\u0001渲染预览\u0001复制代码\u0001复制图表源码\u0001导出 SVG\u0001已复制\u0001导出失败\u0001图表\u0001暂无图表数据\u0001图例\u0001{label}：{value}\u0001横轴\u0001纵轴\u0001数据系列\u0001正在加载图表…\u0001进度\u0001处理中\u0001{percent}%\u0001已完成\u0001输入命令或搜索…\u0001没有匹配的命令\u0001方向键导航，回车执行，Esc 关闭\u0001导航\u0001执行\u0001关闭命令面板\u0001关闭通知\u0001工作流编排\u0001节点面板\u0001工作流画布\u0001节点属性\u0001节点\u0001连线\u0001校验\u0001校验通过\u0001校验未通过\u0001{count} 个错误\u0001{count} 个警告\u0001放大\u0001缩小\u0001适应画布\u0001重置缩放\u0001撤销\u0001重做\u0001自动布局\u0001保存\u0001加载\u0001运行\u0001停止\u0001运行中\u0001成功\u0001失败\u0001空闲\u0001已跳过\u0001选择一个节点查看属性\u0001未选择节点\u0001节点标题\u0001节点类型\u0001节点配置\u0001删除\u0001复制节点\u0001重命名\u0001添加节点\u0001拖拽节点到画布，或点击节点添加\u0001工作流存在环路，无法执行\u0001节点「{name}」未与任何节点连接\u0001缺少开始节点\u0001缺少结束节点\u0001不支持的节点类型：{type}\u0001此连接不符合端口约束\u0001拖动端口进行连线\u0001工作流结构有效\u0001当前为只读模式\u0001执行日志\u0001工作流开始执行\u0001工作流执行完成\u0001工作流执行失败：{message}\u0001节点「{name}」执行完成\u0001搜索节点…\u0001触发器\u0001动作\u0001逻辑\u0001智能体\u0001人工\u0001输入输出\u0001导入 JSON\u0001导出 JSON\u0001JSON 格式无效\u0001请完善节点配置\u0001连线\u0001连线属性\u0001箭头样式\u0001无箭头\u0001单向箭头\u0001双向箭头\u0001数据流动画\u0001以刻度虚线动态显示数据流向\u0001删除连线\u0001选择一条连线查看属性\u0001迷你地图\u0001快捷键\u0001帮助\u0001滚轮缩放，拖拽平移，Delete 删除选中项\u0001状态\u0001耗时\u0001尝试次数\u0001重试节点\u0001跳过节点\u0001停止执行\u0001确认删除选中的 {count} 个节点？\u0001有未保存的更改\u0001模板\u0001画布为空\u0001从左侧节点面板拖入节点开始编排\u0001并行\u0001条件\u0001循环\u0001开始\u0001结束\u0001智能体\u0001工具调用\u0001人工审批\u0001等待\u0001Webhook\u0001数据转换\u0001输入\u0001输出\u0001必填\u0001选择节点后可编辑参数\u0001已导出工作流 JSON\u0001已导入工作流\u0001存在校验错误，无法运行\u0001是\u0001否\u0001分支 A\u0001分支 B\u0001通过\u0001驳回\u0001自定义节点\u0001名称\u0001参数（JSON）\u0001表达式\u0001循环条件\u0001最大迭代次数\u0001智能体\u0001提示词\u0001模型\u0001温度\u0001工具\u0001参数（JSON）\u0001超时（秒）\u0001重试次数\u0001审批角色\u0001审批说明\u0001等待时长（毫秒）\u0001地址\u0001请求方法\u0001工作流缺少开始节点\u0001工作流只能有一个开始节点\u0001工作流缺少结束节点\u0001未知节点类型：{type}\u0001节点「{node}」缺少必填配置：{field}\u0001节点「{node}」的 {field} 不是有效 JSON\u0001节点类型 {type} 最多允许 {max} 个实例\u0001连线引用了不存在的节点\u0001节点不能连接到自身\u0001存在重复连线\u0001节点 ID 重复：{id}\u0001连线 ID 重复：{id}\u0001连线引用了不存在的端口\u0001端口数据类型不兼容\u0001该输入端口最多允许 {max} 条连线\u0001节点没有输出连线\u0001节点没有输入连线\u0001节点「{name}」从开始节点不可达\u0001工作流存在环路\u0001AI 会话\u0001开始新的对话\u0001提出问题、上传资料，或选择下面的建议开始。\u0001输入消息，Enter 发送，Shift+Enter 换行…\u0001发送\u0001停止生成\u0001重新生成\u0001复制消息\u0001已复制消息\u0001回答有帮助\u0001回答没有帮助\u0001添加附件\u0001移除附件 {name}\u0001你\u0001AI 助手\u0001系统\u0001工具\u0001正在思考…\u0001深度思考\u0001已开启深度思考\u0001已关闭深度思考\u0001正在深度思考…\u0001正在生成…\u0001滚动到最新消息\u0001建议问题\u0001清空会话\u0001新建会话\u0001支持文本、图片与 PDF\u0001AI 可能会出错，请核对重要信息。\u0001消息生成失败\u0001重试\u0001{count} 条消息\u0001删除消息\u0001编辑消息\u0001保存修改\u0001取消编辑\u0001思考过程\u0001引用来源\u0001附件\u0001Enter 发送，Shift+Enter 换行\u0001Enter 发送\u0001停止生成\u0001请输入消息后再发送\u0001模型\u0001Token 用量\u0001A2UI 界面\u0001正在渲染界面…\u0001等待智能体生成界面\u0001智能体创建界面后将在此显示。\u0001A2UI 消息无效\u0001暂不支持的组件：{type}\u0001操作失败，请重试\u0001提交\u0001取消\u0001必填\u0001可选\u0001请选择\u0001搜索…\u0001暂无选项\u0001日期\u0001时间\u0001是\u0001否\u0001滑块\u0001系列 {index}\u0001滑块\u0001移除\u0001请求 ID：{id}\u0001智能体提供的图片\u0001关闭弹窗\u0001选项卡\u0001选项\u0001文本输入\u0001复选框\u0001按钮\u0001列表\u0001卡片\u0001分割线\u0001音频\u0001视频\u0001组件引用存在循环或层级过深，已停止渲染。".split(SEP)
 
-  // Inputs | 输入
-  'input.placeholder': '请输入',
-  'input.search_placeholder': '搜索…',
-  'input.clear': '清除输入',
-  'input.show_password': '显示密码',
-  'input.hide_password': '隐藏密码',
-  'input.invalid': '输入内容无效',
-  'input.maxlength_reached': '已达到最大长度',
+type ZhCNMessages = {
+  readonly "common.loading": "加载中…"
+  readonly "common.retry": "重试"
+  readonly "common.cancel": "取消"
+  readonly "common.confirm": "确认"
+  readonly "common.save": "保存"
+  readonly "common.close": "关闭"
+  readonly "common.clear": "清除"
+  readonly "common.search": "搜索"
+  readonly "common.no_results": "暂无结果"
+  readonly "common.optional": "可选"
+  readonly "common.required": "必填"
+  readonly "common.select": "请选择"
+  readonly "common.selected": "已选择"
+  readonly "common.all": "全部"
+  readonly "common.none": "无"
+  readonly "common.more": "更多"
+  readonly "common.actions": "操作"
+  readonly "common.apply": "应用"
+  readonly "common.reset": "重置"
+  readonly "common.back": "上一步"
+  readonly "common.next": "下一步"
+  readonly "common.finish": "完成"
+  readonly "common.previous": "上一步"
+  readonly "common.open": "打开"
+  readonly "common.copy": "复制"
+  readonly "common.copied": "已复制"
+  readonly "common.copy_failed": "复制失败"
+  readonly "common.download": "下载"
+  readonly "common.upload": "上传"
+  readonly "common.today": "今天"
+  readonly "common.now": "现在"
+  readonly "common.empty_value": "—"
+  readonly "common.unknown": "未知"
+  readonly "common.dismiss": "关闭提示"
+  readonly "common.expand": "展开"
+  readonly "common.collapse": "收起"
+  readonly "common.enabled": "已启用"
+  readonly "common.disabled": "已停用"
+  readonly "common.readonly": "只读"
+  readonly "common.error": "错误"
+  readonly "common.success": "成功"
+  readonly "common.warning": "警告"
+  readonly "common.info": "提示"
+  readonly "common.page": "页"
+  readonly "common.total": "共 {count} 条"
+  readonly "common.count": "{count} 项"
+  readonly "common.minutes": "分钟"
+  readonly "common.seconds": "秒"
+  readonly "common.hours": "小时"
+  readonly "common.days": "天"
+  readonly "common.character_count": "{count}/{max}"
+  readonly "common.operation_succeeded": "操作成功"
+  readonly "common.operation_failed": "操作失败"
+  readonly "common.required_hint": "此项为必填项"
+  readonly "common.keyboard_hint": "使用方向键导航，回车键确认"
+  readonly "state.empty_title": "暂无数据"
+  readonly "state.empty_description": "当前没有可显示的内容。"
+  readonly "state.error_title": "加载失败"
+  readonly "state.error_description": "请稍后重试，或联系管理员。"
+  readonly "state.unauthorized_title": "无访问权限"
+  readonly "state.unauthorized_description": "你的账号没有查看此内容的权限。"
+  readonly "state.partial_title": "部分数据不可用"
+  readonly "state.partial_description": "已显示可用数据，部分来源未能加载。"
+  readonly "state.loading": "正在加载…"
+  readonly "state.no_data": "暂无数据"
+  readonly "input.placeholder": "请输入"
+  readonly "input.search_placeholder": "搜索…"
+  readonly "input.clear": "清除输入"
+  readonly "input.show_password": "显示密码"
+  readonly "input.hide_password": "隐藏密码"
+  readonly "input.invalid": "输入内容无效"
+  readonly "input.maxlength_reached": "已达到最大长度"
+  readonly "select.placeholder": "请选择"
+  readonly "select.search_placeholder": "输入以检索…"
+  readonly "select.no_options": "暂无可选项"
+  readonly "select.loading": "正在加载选项…"
+  readonly "select.clear": "清除选择"
+  readonly "select.multiple": "可多选"
+  readonly "select.remove": "移除 {label}"
+  readonly "select.selected_count": "已选 {count} 项"
+  readonly "select.create": "创建「{value}」"
+  readonly "switch.on": "开"
+  readonly "switch.off": "关"
+  readonly "checkbox.select_all": "全选"
+  readonly "checkbox.indeterminate": "部分选中"
+  readonly "radio.group": "单选组"
+  readonly "time.placeholder": "选择时间"
+  readonly "time.hour": "时"
+  readonly "time.minute": "分"
+  readonly "time.second": "秒"
+  readonly "time.now": "现在"
+  readonly "time.invalid": "时间格式无效"
+  readonly "time.meridiem_am": "上午"
+  readonly "time.meridiem_pm": "下午"
+  readonly "date.placeholder": "选择日期"
+  readonly "date.today": "今天"
+  readonly "date.clear": "清除日期"
+  readonly "date.previous_month": "上个月"
+  readonly "date.next_month": "下个月"
+  readonly "date.choose_month": "选择月份"
+  readonly "date.choose_year": "选择年份"
+  readonly "date.label": "日期"
+  readonly "pagination.label": "分页"
+  readonly "pagination.previous": "上一页"
+  readonly "pagination.next": "下一页"
+  readonly "pagination.first": "第一页"
+  readonly "pagination.last": "最后一页"
+  readonly "pagination.page": "第 {page} 页"
+  readonly "pagination.goto": "跳至"
+  readonly "pagination.total": "共 {total} 条"
+  readonly "pagination.page_size": "{size} 条/页"
+  readonly "pagination.items_per_page": "每页条数"
+  readonly "pagination.current": "当前第 {page} 页，共 {pageCount} 页"
+  readonly "pagination.range": "第 {start}–{end} 条，共 {total} 条"
+  readonly "pagination.jump_placeholder": "页码"
+  readonly "pagination.simple": "{page}/{pageCount}"
+  readonly "table.caption": "数据表格"
+  readonly "table.select_all": "选择全部行"
+  readonly "table.select_row": "选择此行"
+  readonly "table.sort_asc": "升序排列"
+  readonly "table.sort_desc": "降序排列"
+  readonly "table.clear_sort": "清除排序"
+  readonly "table.empty_title": "暂无记录"
+  readonly "table.empty_description": "调整筛选条件或新增记录后重试。"
+  readonly "table.loading": "正在加载表格…"
+  readonly "table.row_number": "序号"
+  readonly "table.column_settings": "列设置"
+  readonly "table.toggle_columns": "显示或隐藏列"
+  readonly "table.resize_column": "调整列宽"
+  readonly "table.virtual_hint": "已启用虚拟滚动，共 {count} 行"
+  readonly "table.no_columns": "请至少选择一列"
+  readonly "table.expand_row": "展开行"
+  readonly "table.collapse_row": "收起行"
+  readonly "table.total_rows": "共 {count} 行"
+  readonly "table.selected_rows": "已选 {count} 行"
+  readonly "table.clear_selection": "取消选择"
+  readonly "table.sticky_header": "固定表头"
+  readonly "log.title": "日志输出"
+  readonly "log.streaming": "实时"
+  readonly "log.closed": "已结束"
+  readonly "log.follow": "自动跟随"
+  readonly "log.paused": "已暂停跟随"
+  readonly "log.clear": "清空日志"
+  readonly "log.count": "共 {count} 行"
+  readonly "log.empty": "暂无日志"
+  readonly "log.search": "筛选日志…"
+  readonly "log.level": "日志级别"
+  readonly "log.level_all": "全部级别"
+  readonly "log.auto_scroll": "滚动到底部"
+  readonly "log.export": "导出日志"
+  readonly "log.reconnect": "重新连接"
+  readonly "log.connected": "已连接"
+  readonly "log.disconnected": "已断开"
+  readonly "log.connecting": "正在连接…"
+  readonly "log.error": "日志流错误"
+  readonly "log.wrap": "自动换行"
+  readonly "log.timestamp": "时间"
+  readonly "log.message": "内容"
+  readonly "log.jump_to_latest": "跳到最新"
+  readonly "log.new_lines": "{count} 条新日志"
+  readonly "wizard.step": "第 {step} 步"
+  readonly "wizard.of": "第 {step} 步，共 {total} 步"
+  readonly "wizard.next": "下一步"
+  readonly "wizard.back": "上一步"
+  readonly "wizard.finish": "完成"
+  readonly "wizard.skip": "跳过"
+  readonly "wizard.optional": "可选步骤"
+  readonly "wizard.completed": "已完成"
+  readonly "wizard.error": "此步骤需要修正"
+  readonly "wizard.progress": "完成 {percent}%"
+  readonly "wizard.label": "步骤向导"
+  readonly "breadcrumb.label": "面包屑导航"
+  readonly "layout.label": "应用布局"
+  readonly "layout.open_sidebar": "打开侧栏"
+  readonly "layout.close_sidebar": "关闭侧栏"
+  readonly "layout.skip_to_content": "跳至主要内容"
+  readonly "tabs.more": "更多标签"
+  readonly "tabs.close": "关闭标签"
+  readonly "tabs.list": "标签列表"
+  readonly "tabs.label": "标签页"
+  readonly "tree.expand": "展开"
+  readonly "tree.collapse": "收起"
+  readonly "tree.loading": "正在加载…"
+  readonly "tree.empty": "暂无节点"
+  readonly "tree.search": "搜索节点…"
+  readonly "tree.select": "选择节点"
+  readonly "tree.check": "勾选"
+  readonly "tree.uncheck": "取消勾选"
+  readonly "tree.indeterminate": "部分勾选"
+  readonly "tree.level": "第 {level} 层"
+  readonly "tree.label": "树形菜单"
+  readonly "nav.label": "主导航"
+  readonly "nav.collapse": "收起导航"
+  readonly "nav.expand": "展开导航"
+  readonly "nav.open": "展开菜单"
+  readonly "nav.close": "关闭菜单"
+  readonly "nav.current": "当前页面"
+  readonly "nav.group": "导航组"
+  readonly "menu.label": "菜单"
+  readonly "menu.more": "更多操作"
+  readonly "menu.submenu": "子菜单"
+  readonly "menu.empty": "暂无菜单项"
+  readonly "dialog.close": "关闭对话框"
+  readonly "dialog.title": "对话框"
+  readonly "drawer.close": "关闭抽屉"
+  readonly "drawer.title": "抽屉"
+  readonly "popover.close": "关闭浮层"
+  readonly "popover.label": "浮层"
+  readonly "tooltip.label": "提示"
+  readonly "confirm.title": "确认操作"
+  readonly "confirm.description": "此操作无法撤销，是否继续？"
+  readonly "copy.text": "复制文本"
+  readonly "copy.image": "复制图片"
+  readonly "copy.copy": "复制"
+  readonly "copy.success": "复制成功"
+  readonly "copy.failed": "复制失败"
+  readonly "copy.download": "下载副本"
+  readonly "locale.label": "语言"
+  readonly "locale.zh_cn": "简体中文"
+  readonly "locale.en_us": "English"
+  readonly "locale.switch": "切换语言"
+  readonly "locale.current": "当前语言：{locale}"
+  readonly "theme.label": "主题"
+  readonly "theme.light": "浅色"
+  readonly "theme.dark": "深色"
+  readonly "theme.system": "跟随系统"
+  readonly "theme.switch": "切换主题"
+  readonly "theme.current": "当前主题：{theme}"
+  readonly "logout.label": "退出登录"
+  readonly "logout.confirm_title": "确认退出登录"
+  readonly "logout.confirm_description": "退出后需要重新登录才能继续使用。"
+  readonly "logout.confirm": "退出登录"
+  readonly "tenant.label": "租户"
+  readonly "tenant.switch": "切换租户"
+  readonly "tenant.search": "搜索租户…"
+  readonly "tenant.empty": "暂无可用租户"
+  readonly "tenant.current": "当前租户"
+  readonly "tenant.loading": "正在加载租户…"
+  readonly "transfer.source": "待选列表"
+  readonly "transfer.target": "已选列表"
+  readonly "transfer.search_source": "搜索待选项…"
+  readonly "transfer.search_target": "搜索已选项…"
+  readonly "transfer.add": "添加"
+  readonly "transfer.add_all": "全部添加"
+  readonly "transfer.remove": "移除"
+  readonly "transfer.remove_all": "全部移除"
+  readonly "transfer.empty": "暂无数据"
+  readonly "transfer.selected": "已选 {count} 项"
+  readonly "transfer.label": "穿梭选择"
+  readonly "markdown.editor": "Markdown 编辑器"
+  readonly "markdown.preview": "预览"
+  readonly "markdown.edit": "编辑"
+  readonly "markdown.split": "分栏"
+  readonly "markdown.fullscreen": "全屏"
+  readonly "markdown.exit_fullscreen": "退出全屏"
+  readonly "markdown.bold": "加粗"
+  readonly "markdown.italic": "斜体"
+  readonly "markdown.strikethrough": "删除线"
+  readonly "markdown.heading": "标题"
+  readonly "markdown.quote": "引用"
+  readonly "markdown.code": "行内代码"
+  readonly "markdown.code_block": "代码块"
+  readonly "markdown.link": "链接"
+  readonly "markdown.image": "图片"
+  readonly "markdown.list": "无序列表"
+  readonly "markdown.ordered_list": "有序列表"
+  readonly "markdown.table": "表格"
+  readonly "markdown.tab_hint": "Tab 缩进，Esc 后 Tab 移出"
+  readonly "markdown.formula": "公式"
+  readonly "markdown.formula_inline": "行内公式"
+  readonly "markdown.formula_block": "块级公式"
+  readonly "markdown.horizontal_rule": "分割线"
+  readonly "markdown.undo": "撤销"
+  readonly "markdown.redo": "重做"
+  readonly "markdown.words": "{count} 词"
+  readonly "markdown.characters": "{count} 字符"
+  readonly "markdown.placeholder": "输入 Markdown，支持公式与表格…"
+  readonly "markdown.empty_preview": "预览将显示在这里"
+  readonly "markdown.unsafe_content": "已移除不安全内容"
+  readonly "markdown.image_url": "图片地址"
+  readonly "markdown.link_url": "链接地址"
+  readonly "markdown.formula_placeholder": "输入 LaTeX，例如 E=mc^2"
+  readonly "markdown.toolbar": "编辑工具栏"
+  readonly "markdown.preview_aria": "渲染预览"
+  readonly "markdown.copy_code": "复制代码"
+  readonly "markdown.copy_diagram": "复制图表源码"
+  readonly "markdown.export_diagram": "导出 SVG"
+  readonly "markdown.copied": "已复制"
+  readonly "markdown.export_failed": "导出失败"
+  readonly "chart.label": "图表"
+  readonly "chart.no_data": "暂无图表数据"
+  readonly "chart.legend": "图例"
+  readonly "chart.tooltip_value": "{label}：{value}"
+  readonly "chart.axis_x": "横轴"
+  readonly "chart.axis_y": "纵轴"
+  readonly "chart.series": "数据系列"
+  readonly "chart.loading": "正在加载图表…"
+  readonly "progress.label": "进度"
+  readonly "progress.indeterminate": "处理中"
+  readonly "progress.percent": "{percent}%"
+  readonly "progress.complete": "已完成"
+  readonly "command.placeholder": "输入命令或搜索…"
+  readonly "command.empty": "没有匹配的命令"
+  readonly "command.hint": "方向键导航，回车执行，Esc 关闭"
+  readonly "command.navigate": "导航"
+  readonly "command.select": "执行"
+  readonly "command.close": "关闭命令面板"
+  readonly "toast.close": "关闭通知"
+  readonly "flow.title": "工作流编排"
+  readonly "flow.palette": "节点面板"
+  readonly "flow.canvas": "工作流画布"
+  readonly "flow.inspector": "节点属性"
+  readonly "flow.nodes": "节点"
+  readonly "flow.edges": "连线"
+  readonly "flow.validate": "校验"
+  readonly "flow.valid": "校验通过"
+  readonly "flow.invalid": "校验未通过"
+  readonly "flow.errors": "{count} 个错误"
+  readonly "flow.warnings": "{count} 个警告"
+  readonly "flow.zoom_in": "放大"
+  readonly "flow.zoom_out": "缩小"
+  readonly "flow.fit": "适应画布"
+  readonly "flow.reset_zoom": "重置缩放"
+  readonly "flow.undo": "撤销"
+  readonly "flow.redo": "重做"
+  readonly "flow.auto_layout": "自动布局"
+  readonly "flow.save": "保存"
+  readonly "flow.load": "加载"
+  readonly "flow.run": "运行"
+  readonly "flow.stop": "停止"
+  readonly "flow.running": "运行中"
+  readonly "flow.success": "成功"
+  readonly "flow.failed": "失败"
+  readonly "flow.idle": "空闲"
+  readonly "flow.skipped": "已跳过"
+  readonly "flow.select_node": "选择一个节点查看属性"
+  readonly "flow.no_selection": "未选择节点"
+  readonly "flow.node_title": "节点标题"
+  readonly "flow.node_type": "节点类型"
+  readonly "flow.node_config": "节点配置"
+  readonly "flow.delete": "删除"
+  readonly "flow.duplicate": "复制节点"
+  readonly "flow.rename": "重命名"
+  readonly "flow.add_node": "添加节点"
+  readonly "flow.drop_hint": "拖拽节点到画布，或点击节点添加"
+  readonly "flow.cycle_error": "工作流存在环路，无法执行"
+  readonly "flow.orphan_warning": "节点「{name}」未与任何节点连接"
+  readonly "flow.missing_start": "缺少开始节点"
+  readonly "flow.missing_end": "缺少结束节点"
+  readonly "flow.unsupported_node": "不支持的节点类型：{type}"
+  readonly "flow.connection_invalid": "此连接不符合端口约束"
+  readonly "flow.connection_hint": "拖动端口进行连线"
+  readonly "flow.validation_passed": "工作流结构有效"
+  readonly "flow.readonly": "当前为只读模式"
+  readonly "flow.execution_log": "执行日志"
+  readonly "flow.execution_started": "工作流开始执行"
+  readonly "flow.execution_finished": "工作流执行完成"
+  readonly "flow.execution_failed": "工作流执行失败：{message}"
+  readonly "flow.step_completed": "节点「{name}」执行完成"
+  readonly "flow.palette_search": "搜索节点…"
+  readonly "flow.category_trigger": "触发器"
+  readonly "flow.category_action": "动作"
+  readonly "flow.category_logic": "逻辑"
+  readonly "flow.category_ai": "智能体"
+  readonly "flow.category_human": "人工"
+  readonly "flow.category_io": "输入输出"
+  readonly "flow.import_json": "导入 JSON"
+  readonly "flow.export_json": "导出 JSON"
+  readonly "flow.invalid_json": "JSON 格式无效"
+  readonly "flow.node_config_required": "请完善节点配置"
+  readonly "flow.edge_label": "连线"
+  readonly "flow.edge_properties": "连线属性"
+  readonly "flow.arrow_mode": "箭头样式"
+  readonly "flow.arrow_none": "无箭头"
+  readonly "flow.arrow_end": "单向箭头"
+  readonly "flow.arrow_both": "双向箭头"
+  readonly "flow.animated": "数据流动画"
+  readonly "flow.animated_hint": "以刻度虚线动态显示数据流向"
+  readonly "flow.delete_edge": "删除连线"
+  readonly "flow.no_edge_selected": "选择一条连线查看属性"
+  readonly "flow.minimap": "迷你地图"
+  readonly "flow.shortcuts": "快捷键"
+  readonly "flow.help": "帮助"
+  readonly "flow.canvas_hint": "滚轮缩放，拖拽平移，Delete 删除选中项"
+  readonly "flow.status": "状态"
+  readonly "flow.duration": "耗时"
+  readonly "flow.attempts": "尝试次数"
+  readonly "flow.retry_node": "重试节点"
+  readonly "flow.skip_node": "跳过节点"
+  readonly "flow.stop_execution": "停止执行"
+  readonly "flow.confirm_delete": "确认删除选中的 {count} 个节点？"
+  readonly "flow.unsaved": "有未保存的更改"
+  readonly "flow.template": "模板"
+  readonly "flow.empty_graph": "画布为空"
+  readonly "flow.empty_graph_hint": "从左侧节点面板拖入节点开始编排"
+  readonly "flow.parallel": "并行"
+  readonly "flow.condition": "条件"
+  readonly "flow.loop": "循环"
+  readonly "flow.start": "开始"
+  readonly "flow.end": "结束"
+  readonly "flow.agent": "智能体"
+  readonly "flow.tool": "工具调用"
+  readonly "flow.approval": "人工审批"
+  readonly "flow.delay": "等待"
+  readonly "flow.webhook": "Webhook"
+  readonly "flow.transform": "数据转换"
+  readonly "flow.inputs": "输入"
+  readonly "flow.outputs": "输出"
+  readonly "flow.required_port": "必填"
+  readonly "flow.inspector_empty": "选择节点后可编辑参数"
+  readonly "flow.exported": "已导出工作流 JSON"
+  readonly "flow.imported": "已导入工作流"
+  readonly "flow.run_disabled": "存在校验错误，无法运行"
+  readonly "flow.true": "是"
+  readonly "flow.false": "否"
+  readonly "flow.branch_a": "分支 A"
+  readonly "flow.branch_b": "分支 B"
+  readonly "flow.approved": "通过"
+  readonly "flow.rejected": "驳回"
+  readonly "flow.custom": "自定义节点"
+  readonly "flow.config_name": "名称"
+  readonly "flow.config_params": "参数（JSON）"
+  readonly "flow.config_expression": "表达式"
+  readonly "flow.config_condition": "循环条件"
+  readonly "flow.config_max_iterations": "最大迭代次数"
+  readonly "flow.config_agent": "智能体"
+  readonly "flow.config_prompt": "提示词"
+  readonly "flow.config_model": "模型"
+  readonly "flow.config_temperature": "温度"
+  readonly "flow.config_tool": "工具"
+  readonly "flow.config_args": "参数（JSON）"
+  readonly "flow.config_timeout": "超时（秒）"
+  readonly "flow.config_retries": "重试次数"
+  readonly "flow.config_approver": "审批角色"
+  readonly "flow.config_instructions": "审批说明"
+  readonly "flow.config_duration": "等待时长（毫秒）"
+  readonly "flow.config_url": "地址"
+  readonly "flow.config_method": "请求方法"
+  readonly "flow.issue_no_start": "工作流缺少开始节点"
+  readonly "flow.issue_multiple_start": "工作流只能有一个开始节点"
+  readonly "flow.issue_no_end": "工作流缺少结束节点"
+  readonly "flow.issue_unknown_type": "未知节点类型：{type}"
+  readonly "flow.issue_missing_config": "节点「{node}」缺少必填配置：{field}"
+  readonly "flow.issue_invalid_json": "节点「{node}」的 {field} 不是有效 JSON"
+  readonly "flow.issue_max_instances": "节点类型 {type} 最多允许 {max} 个实例"
+  readonly "flow.issue_bad_edge": "连线引用了不存在的节点"
+  readonly "flow.issue_self_loop": "节点不能连接到自身"
+  readonly "flow.issue_duplicate_edge": "存在重复连线"
+  readonly "flow.issue_duplicate_node_id": "节点 ID 重复：{id}"
+  readonly "flow.issue_duplicate_edge_id": "连线 ID 重复：{id}"
+  readonly "flow.issue_unknown_port": "连线引用了不存在的端口"
+  readonly "flow.issue_port_type": "端口数据类型不兼容"
+  readonly "flow.issue_cardinality": "该输入端口最多允许 {max} 条连线"
+  readonly "flow.issue_no_outgoing": "节点没有输出连线"
+  readonly "flow.issue_no_incoming": "节点没有输入连线"
+  readonly "flow.issue_unreachable": "节点「{name}」从开始节点不可达"
+  readonly "flow.issue_cycle": "工作流存在环路"
+  readonly "chat.label": "AI 会话"
+  readonly "chat.empty_title": "开始新的对话"
+  readonly "chat.empty_description": "提出问题、上传资料，或选择下面的建议开始。"
+  readonly "chat.placeholder": "输入消息，Enter 发送，Shift+Enter 换行…"
+  readonly "chat.send": "发送"
+  readonly "chat.stop": "停止生成"
+  readonly "chat.regenerate": "重新生成"
+  readonly "chat.copy": "复制消息"
+  readonly "chat.copied": "已复制消息"
+  readonly "chat.feedback_helpful": "回答有帮助"
+  readonly "chat.feedback_not_helpful": "回答没有帮助"
+  readonly "chat.attach": "添加附件"
+  readonly "chat.remove_attachment": "移除附件 {name}"
+  readonly "chat.you": "你"
+  readonly "chat.assistant": "AI 助手"
+  readonly "chat.system": "系统"
+  readonly "chat.tool": "工具"
+  readonly "chat.thinking": "正在思考…"
+  readonly "chat.thinking_toggle": "深度思考"
+  readonly "chat.thinking_on": "已开启深度思考"
+  readonly "chat.thinking_off": "已关闭深度思考"
+  readonly "chat.reasoning_streaming": "正在深度思考…"
+  readonly "chat.streaming": "正在生成…"
+  readonly "chat.scroll_to_bottom": "滚动到最新消息"
+  readonly "chat.suggestions": "建议问题"
+  readonly "chat.clear": "清空会话"
+  readonly "chat.new_conversation": "新建会话"
+  readonly "chat.upload_hint": "支持文本、图片与 PDF"
+  readonly "chat.input_hint": "AI 可能会出错，请核对重要信息。"
+  readonly "chat.error": "消息生成失败"
+  readonly "chat.retry": "重试"
+  readonly "chat.message_count": "{count} 条消息"
+  readonly "chat.delete": "删除消息"
+  readonly "chat.edit": "编辑消息"
+  readonly "chat.save_edit": "保存修改"
+  readonly "chat.cancel_edit": "取消编辑"
+  readonly "chat.reasoning": "思考过程"
+  readonly "chat.citations": "引用来源"
+  readonly "chat.attachments": "附件"
+  readonly "chat.send_hint": "Enter 发送，Shift+Enter 换行"
+  readonly "chat.send_hint_single": "Enter 发送"
+  readonly "chat.stop_generating": "停止生成"
+  readonly "chat.empty_prompt": "请输入消息后再发送"
+  readonly "chat.model": "模型"
+  readonly "chat.token_usage": "Token 用量"
+  readonly "a2ui.surface": "A2UI 界面"
+  readonly "a2ui.loading": "正在渲染界面…"
+  readonly "a2ui.empty": "等待智能体生成界面"
+  readonly "a2ui.empty_description": "智能体创建界面后将在此显示。"
+  readonly "a2ui.invalid_message": "A2UI 消息无效"
+  readonly "a2ui.unsupported_component": "暂不支持的组件：{type}"
+  readonly "a2ui.action_failed": "操作失败，请重试"
+  readonly "a2ui.submit": "提交"
+  readonly "a2ui.cancel": "取消"
+  readonly "a2ui.required": "必填"
+  readonly "a2ui.optional": "可选"
+  readonly "a2ui.select_placeholder": "请选择"
+  readonly "a2ui.search": "搜索…"
+  readonly "a2ui.no_options": "暂无选项"
+  readonly "a2ui.date": "日期"
+  readonly "a2ui.time": "时间"
+  readonly "a2ui.yes": "是"
+  readonly "a2ui.no": "否"
+  readonly "a2ui.slider": "滑块"
+  readonly "a2ui.series": "系列 {index}"
+  readonly "slider.label": "滑块"
+  readonly "common.remove": "移除"
+  readonly "state.request_id": "请求 ID：{id}"
+  readonly "a2ui.image_alt": "智能体提供的图片"
+  readonly "a2ui.modal_close": "关闭弹窗"
+  readonly "a2ui.tabs": "选项卡"
+  readonly "a2ui.choice": "选项"
+  readonly "a2ui.text_field": "文本输入"
+  readonly "a2ui.checkbox": "复选框"
+  readonly "a2ui.button": "按钮"
+  readonly "a2ui.list": "列表"
+  readonly "a2ui.card": "卡片"
+  readonly "a2ui.divider": "分割线"
+  readonly "a2ui.audio": "音频"
+  readonly "a2ui.video": "视频"
+  readonly "a2ui.recursion_blocked": "组件引用存在循环或层级过深，已停止渲染。"
+}
 
-  // Select | 选择器
-  'select.placeholder': '请选择',
-  'select.search_placeholder': '输入以检索…',
-  'select.no_options': '暂无可选项',
-  'select.loading': '正在加载选项…',
-  'select.clear': '清除选择',
-  'select.multiple': '可多选',
-  'select.remove': '移除 {label}',
-  'select.selected_count': '已选 {count} 项',
-  'select.create': '创建「{value}」',
-
-  // Toggle controls | 开关控件
-  'switch.on': '开',
-  'switch.off': '关',
-  'checkbox.select_all': '全选',
-  'checkbox.indeterminate': '部分选中',
-  'radio.group': '单选组',
-
-  // Time and date | 时间与日期
-  'time.placeholder': '选择时间',
-  'time.hour': '时',
-  'time.minute': '分',
-  'time.second': '秒',
-  'time.now': '现在',
-  'time.invalid': '时间格式无效',
-  'time.meridiem_am': '上午',
-  'time.meridiem_pm': '下午',
-  'date.placeholder': '选择日期',
-  'date.today': '今天',
-  'date.clear': '清除日期',
-  'date.previous_month': '上个月',
-  'date.next_month': '下个月',
-  'date.choose_month': '选择月份',
-  'date.choose_year': '选择年份',
-  'date.label': '日期',
-
-  // Pagination | 分页
-  'pagination.label': '分页',
-  'pagination.previous': '上一页',
-  'pagination.next': '下一页',
-  'pagination.first': '第一页',
-  'pagination.last': '最后一页',
-  'pagination.page': '第 {page} 页',
-  'pagination.goto': '跳至',
-  'pagination.total': '共 {total} 条',
-  'pagination.page_size': '{size} 条/页',
-  'pagination.items_per_page': '每页条数',
-  'pagination.current': '当前第 {page} 页，共 {pageCount} 页',
-  'pagination.range': '第 {start}–{end} 条，共 {total} 条',
-  'pagination.jump_placeholder': '页码',
-  'pagination.simple': '{page}/{pageCount}',
-
-  // Table | 表格
-  'table.caption': '数据表格',
-  'table.select_all': '选择全部行',
-  'table.select_row': '选择此行',
-  'table.sort_asc': '升序排列',
-  'table.sort_desc': '降序排列',
-  'table.clear_sort': '清除排序',
-  'table.empty_title': '暂无记录',
-  'table.empty_description': '调整筛选条件或新增记录后重试。',
-  'table.loading': '正在加载表格…',
-  'table.row_number': '序号',
-  'table.column_settings': '列设置',
-  'table.toggle_columns': '显示或隐藏列',
-  'table.resize_column': '调整列宽',
-  'table.virtual_hint': '已启用虚拟滚动，共 {count} 行',
-  'table.no_columns': '请至少选择一列',
-  'table.expand_row': '展开行',
-  'table.collapse_row': '收起行',
-  'table.total_rows': '共 {count} 行',
-  'table.selected_rows': '已选 {count} 行',
-  'table.clear_selection': '取消选择',
-  'table.sticky_header': '固定表头',
-
-  // Log viewer | 日志
-  'log.title': '日志输出',
-  'log.streaming': '实时',
-  'log.closed': '已结束',
-  'log.follow': '自动跟随',
-  'log.paused': '已暂停跟随',
-  'log.clear': '清空日志',
-  'log.count': '共 {count} 行',
-  'log.empty': '暂无日志',
-  'log.search': '筛选日志…',
-  'log.level': '日志级别',
-  'log.level_all': '全部级别',
-  'log.auto_scroll': '滚动到底部',
-  'log.export': '导出日志',
-  'log.reconnect': '重新连接',
-  'log.connected': '已连接',
-  'log.disconnected': '已断开',
-  'log.connecting': '正在连接…',
-  'log.error': '日志流错误',
-  'log.wrap': '自动换行',
-  'log.timestamp': '时间',
-  'log.message': '内容',
-  'log.jump_to_latest': '跳到最新',
-  'log.new_lines': '{count} 条新日志',
-
-  // Wizard | 向导
-  'wizard.step': '第 {step} 步',
-  'wizard.of': '第 {step} 步，共 {total} 步',
-  'wizard.next': '下一步',
-  'wizard.back': '上一步',
-  'wizard.finish': '完成',
-  'wizard.skip': '跳过',
-  'wizard.optional': '可选步骤',
-  'wizard.completed': '已完成',
-  'wizard.error': '此步骤需要修正',
-  'wizard.progress': '完成 {percent}%',
-  'wizard.label': '步骤向导',
-
-  // Tabs | 标签页
-  'breadcrumb.label': '面包屑导航',
-  'layout.label': '应用布局',
-  'layout.open_sidebar': '打开侧栏',
-  'layout.close_sidebar': '关闭侧栏',
-  'layout.skip_to_content': '跳至主要内容',
-  'tabs.more': '更多标签',
-  'tabs.close': '关闭标签',
-  'tabs.list': '标签列表',
-  'tabs.label': '标签页',
-
-  // Tree and menu | 树与菜单
-  'tree.expand': '展开',
-  'tree.collapse': '收起',
-  'tree.loading': '正在加载…',
-  'tree.empty': '暂无节点',
-  'tree.search': '搜索节点…',
-  'tree.select': '选择节点',
-  'tree.check': '勾选',
-  'tree.uncheck': '取消勾选',
-  'tree.indeterminate': '部分勾选',
-  'tree.level': '第 {level} 层',
-  'tree.label': '树形菜单',
-  'nav.label': '主导航',
-  'nav.collapse': '收起导航',
-  'nav.expand': '展开导航',
-  'nav.open': '展开菜单',
-  'nav.close': '关闭菜单',
-  'nav.current': '当前页面',
-  'nav.group': '导航组',
-  'menu.label': '菜单',
-  'menu.more': '更多操作',
-  'menu.submenu': '子菜单',
-  'menu.empty': '暂无菜单项',
-
-  // Overlays | 浮层
-  'dialog.close': '关闭对话框',
-  'dialog.title': '对话框',
-  'drawer.close': '关闭抽屉',
-  'drawer.title': '抽屉',
-  'popover.close': '关闭浮层',
-  'popover.label': '浮层',
-  'tooltip.label': '提示',
-  'confirm.title': '确认操作',
-  'confirm.description': '此操作无法撤销，是否继续？',
-
-  // Copy | 复制
-  'copy.text': '复制文本',
-  'copy.image': '复制图片',
-  'copy.copy': '复制',
-  'copy.success': '复制成功',
-  'copy.failed': '复制失败',
-  'copy.download': '下载副本',
-
-  // Locale, theme, logout and tenant | 语言、主题、退出与租户
-  'locale.label': '语言',
-  'locale.zh_cn': '简体中文',
-  'locale.en_us': 'English',
-  'locale.switch': '切换语言',
-  'locale.current': '当前语言：{locale}',
-  'theme.label': '主题',
-  'theme.light': '浅色',
-  'theme.dark': '深色',
-  'theme.system': '跟随系统',
-  'theme.switch': '切换主题',
-  'theme.current': '当前主题：{theme}',
-  'logout.label': '退出登录',
-  'logout.confirm_title': '确认退出登录',
-  'logout.confirm_description': '退出后需要重新登录才能继续使用。',
-  'logout.confirm': '退出登录',
-  'tenant.label': '租户',
-  'tenant.switch': '切换租户',
-  'tenant.search': '搜索租户…',
-  'tenant.empty': '暂无可用租户',
-  'tenant.current': '当前租户',
-  'tenant.loading': '正在加载租户…',
-
-  // Transfer | 穿梭框
-  'transfer.source': '待选列表',
-  'transfer.target': '已选列表',
-  'transfer.search_source': '搜索待选项…',
-  'transfer.search_target': '搜索已选项…',
-  'transfer.add': '添加',
-  'transfer.add_all': '全部添加',
-  'transfer.remove': '移除',
-  'transfer.remove_all': '全部移除',
-  'transfer.empty': '暂无数据',
-  'transfer.selected': '已选 {count} 项',
-  'transfer.label': '穿梭选择',
-
-  // Markdown editor | Markdown 编辑器
-  'markdown.editor': 'Markdown 编辑器',
-  'markdown.preview': '预览',
-  'markdown.edit': '编辑',
-  'markdown.split': '分栏',
-  'markdown.fullscreen': '全屏',
-  'markdown.exit_fullscreen': '退出全屏',
-  'markdown.bold': '加粗',
-  'markdown.italic': '斜体',
-  'markdown.strikethrough': '删除线',
-  'markdown.heading': '标题',
-  'markdown.quote': '引用',
-  'markdown.code': '行内代码',
-  'markdown.code_block': '代码块',
-  'markdown.link': '链接',
-  'markdown.image': '图片',
-  'markdown.list': '无序列表',
-  'markdown.ordered_list': '有序列表',
-  'markdown.table': '表格',
-  'markdown.formula': '公式',
-  'markdown.formula_inline': '行内公式',
-  'markdown.formula_block': '块级公式',
-  'markdown.horizontal_rule': '分割线',
-  'markdown.undo': '撤销',
-  'markdown.redo': '重做',
-  'markdown.words': '{count} 词',
-  'markdown.characters': '{count} 字符',
-  'markdown.placeholder': '输入 Markdown，支持公式与表格…',
-  'markdown.empty_preview': '预览将显示在这里',
-  'markdown.unsafe_content': '已移除不安全内容',
-  'markdown.image_url': '图片地址',
-  'markdown.link_url': '链接地址',
-  'markdown.formula_placeholder': '输入 LaTeX，例如 E=mc^2',
-  'markdown.toolbar': '编辑工具栏',
-  'markdown.preview_aria': '渲染预览',
-  'markdown.copy_code': '复制代码',
-  'markdown.copy_diagram': '复制图表源码',
-  'markdown.export_diagram': '导出 SVG',
-  'markdown.copied': '已复制',
-  'markdown.export_failed': '导出失败',
-
-  // Charts | 图表
-  'chart.label': '图表',
-  'chart.no_data': '暂无图表数据',
-  'chart.legend': '图例',
-  'chart.tooltip_value': '{label}：{value}',
-  'chart.axis_x': '横轴',
-  'chart.axis_y': '纵轴',
-  'chart.series': '数据系列',
-  'chart.loading': '正在加载图表…',
-
-  // Progress | 进度
-  'progress.label': '进度',
-  'progress.indeterminate': '处理中',
-  'progress.percent': '{percent}%',
-  'progress.complete': '已完成',
-
-  // Command palette | 命令面板
-  'command.placeholder': '输入命令或搜索…',
-  'command.empty': '没有匹配的命令',
-  'command.hint': '方向键导航，回车执行，Esc 关闭',
-  'command.navigate': '导航',
-  'command.select': '执行',
-  'command.close': '关闭命令面板',
-
-  // Toast | 轻提示
-  'toast.close': '关闭通知',
-
-  // Workflow designer | 工作流编排
-  'flow.title': '工作流编排',
-  'flow.palette': '节点面板',
-  'flow.canvas': '工作流画布',
-  'flow.inspector': '节点属性',
-  'flow.nodes': '节点',
-  'flow.edges': '连线',
-  'flow.validate': '校验',
-  'flow.valid': '校验通过',
-  'flow.invalid': '校验未通过',
-  'flow.errors': '{count} 个错误',
-  'flow.warnings': '{count} 个警告',
-  'flow.zoom_in': '放大',
-  'flow.zoom_out': '缩小',
-  'flow.fit': '适应画布',
-  'flow.reset_zoom': '重置缩放',
-  'flow.undo': '撤销',
-  'flow.redo': '重做',
-  'flow.auto_layout': '自动布局',
-  'flow.save': '保存',
-  'flow.load': '加载',
-  'flow.run': '运行',
-  'flow.stop': '停止',
-  'flow.running': '运行中',
-  'flow.success': '成功',
-  'flow.failed': '失败',
-  'flow.idle': '空闲',
-  'flow.skipped': '已跳过',
-  'flow.select_node': '选择一个节点查看属性',
-  'flow.no_selection': '未选择节点',
-  'flow.node_title': '节点标题',
-  'flow.node_type': '节点类型',
-  'flow.node_config': '节点配置',
-  'flow.delete': '删除',
-  'flow.duplicate': '复制节点',
-  'flow.rename': '重命名',
-  'flow.add_node': '添加节点',
-  'flow.drop_hint': '拖拽节点到画布，或点击节点添加',
-  'flow.cycle_error': '工作流存在环路，无法执行',
-  'flow.orphan_warning': '节点「{name}」未与任何节点连接',
-  'flow.missing_start': '缺少开始节点',
-  'flow.missing_end': '缺少结束节点',
-  'flow.unsupported_node': '不支持的节点类型：{type}',
-  'flow.connection_invalid': '此连接不符合端口约束',
-  'flow.connection_hint': '拖动端口进行连线',
-  'flow.validation_passed': '工作流结构有效',
-  'flow.readonly': '当前为只读模式',
-  'flow.execution_log': '执行日志',
-  'flow.execution_started': '工作流开始执行',
-  'flow.execution_finished': '工作流执行完成',
-  'flow.execution_failed': '工作流执行失败：{message}',
-  'flow.step_completed': '节点「{name}」执行完成',
-  'flow.palette_search': '搜索节点…',
-  'flow.category_trigger': '触发器',
-  'flow.category_action': '动作',
-  'flow.category_logic': '逻辑',
-  'flow.category_ai': '智能体',
-  'flow.category_human': '人工',
-  'flow.category_io': '输入输出',
-  'flow.import_json': '导入 JSON',
-  'flow.export_json': '导出 JSON',
-  'flow.invalid_json': 'JSON 格式无效',
-  'flow.node_config_required': '请完善节点配置',
-  'flow.edge_label': '连线',
-  'flow.edge_properties': '连线属性',
-  'flow.arrow_mode': '箭头样式',
-  'flow.arrow_none': '无箭头',
-  'flow.arrow_end': '单向箭头',
-  'flow.arrow_both': '双向箭头',
-  'flow.animated': '数据流动画',
-  'flow.animated_hint': '以刻度虚线动态显示数据流向',
-  'flow.delete_edge': '删除连线',
-  'flow.no_edge_selected': '选择一条连线查看属性',
-  'flow.minimap': '迷你地图',
-  'flow.shortcuts': '快捷键',
-  'flow.help': '帮助',
-  'flow.canvas_hint': '滚轮缩放，拖拽平移，Delete 删除选中项',
-  'flow.status': '状态',
-  'flow.duration': '耗时',
-  'flow.attempts': '尝试次数',
-  'flow.retry_node': '重试节点',
-  'flow.skip_node': '跳过节点',
-  'flow.stop_execution': '停止执行',
-  'flow.confirm_delete': '确认删除选中的 {count} 个节点？',
-  'flow.unsaved': '有未保存的更改',
-  'flow.template': '模板',
-  'flow.empty_graph': '画布为空',
-  'flow.empty_graph_hint': '从左侧节点面板拖入节点开始编排',
-  'flow.parallel': '并行',
-  'flow.condition': '条件',
-  'flow.loop': '循环',
-  'flow.start': '开始',
-  'flow.end': '结束',
-  'flow.agent': '智能体',
-  'flow.tool': '工具调用',
-  'flow.approval': '人工审批',
-  'flow.delay': '等待',
-  'flow.webhook': 'Webhook',
-  'flow.transform': '数据转换',
-  'flow.inputs': '输入',
-  'flow.outputs': '输出',
-  'flow.required_port': '必填',
-  'flow.inspector_empty': '选择节点后可编辑参数',
-  'flow.exported': '已导出工作流 JSON',
-  'flow.imported': '已导入工作流',
-  'flow.run_disabled': '存在校验错误，无法运行',
-  'flow.true': '是',
-  'flow.false': '否',
-  'flow.branch_a': '分支 A',
-  'flow.branch_b': '分支 B',
-  'flow.approved': '通过',
-  'flow.rejected': '驳回',
-  'flow.custom': '自定义节点',
-  'flow.config_name': '名称',
-  'flow.config_params': '参数（JSON）',
-  'flow.config_expression': '表达式',
-  'flow.config_condition': '循环条件',
-  'flow.config_max_iterations': '最大迭代次数',
-  'flow.config_agent': '智能体',
-  'flow.config_prompt': '提示词',
-  'flow.config_model': '模型',
-  'flow.config_temperature': '温度',
-  'flow.config_tool': '工具',
-  'flow.config_args': '参数（JSON）',
-  'flow.config_timeout': '超时（秒）',
-  'flow.config_retries': '重试次数',
-  'flow.config_approver': '审批角色',
-  'flow.config_instructions': '审批说明',
-  'flow.config_duration': '等待时长（毫秒）',
-  'flow.config_url': '地址',
-  'flow.config_method': '请求方法',
-  'flow.issue_no_start': '工作流缺少开始节点',
-  'flow.issue_multiple_start': '工作流只能有一个开始节点',
-  'flow.issue_no_end': '工作流缺少结束节点',
-  'flow.issue_unknown_type': '未知节点类型：{type}',
-  'flow.issue_missing_config': '节点「{node}」缺少必填配置：{field}',
-  'flow.issue_invalid_json': '节点「{node}」的 {field} 不是有效 JSON',
-  'flow.issue_max_instances': '节点类型 {type} 最多允许 {max} 个实例',
-  'flow.issue_bad_edge': '连线引用了不存在的节点',
-  'flow.issue_self_loop': '节点不能连接到自身',
-  'flow.issue_duplicate_edge': '存在重复连线',
-  'flow.issue_unknown_port': '连线引用了不存在的端口',
-  'flow.issue_port_type': '端口数据类型不兼容',
-  'flow.issue_cardinality': '该输入端口最多允许 {max} 条连线',
-  'flow.issue_no_outgoing': '节点没有输出连线',
-  'flow.issue_no_incoming': '节点没有输入连线',
-  'flow.issue_unreachable': '节点「{name}」从开始节点不可达',
-  'flow.issue_cycle': '工作流存在环路',
-
-  // AI conversation | AI 会话
-  'chat.label': 'AI 会话',
-  'chat.empty_title': '开始新的对话',
-  'chat.empty_description': '提出问题、上传资料，或选择下面的建议开始。',
-  'chat.placeholder': '输入消息，Enter 发送，Shift+Enter 换行…',
-  'chat.send': '发送',
-  'chat.stop': '停止生成',
-  'chat.regenerate': '重新生成',
-  'chat.copy': '复制消息',
-  'chat.copied': '已复制消息',
-  'chat.feedback_helpful': '回答有帮助',
-  'chat.feedback_not_helpful': '回答没有帮助',
-  'chat.attach': '添加附件',
-  'chat.remove_attachment': '移除附件 {name}',
-  'chat.you': '你',
-  'chat.assistant': 'AI 助手',
-  'chat.system': '系统',
-  'chat.tool': '工具',
-  'chat.thinking': '正在思考…',
-  'chat.thinking_toggle': '深度思考',
-  'chat.thinking_on': '已开启深度思考',
-  'chat.thinking_off': '已关闭深度思考',
-  'chat.reasoning_streaming': '正在深度思考…',
-  'chat.streaming': '正在生成…',
-  'chat.scroll_to_bottom': '滚动到最新消息',
-  'chat.suggestions': '建议问题',
-  'chat.clear': '清空会话',
-  'chat.new_conversation': '新建会话',
-  'chat.upload_hint': '支持文本、图片与 PDF',
-  'chat.input_hint': 'AI 可能会出错，请核对重要信息。',
-  'chat.error': '消息生成失败',
-  'chat.retry': '重试',
-  'chat.message_count': '{count} 条消息',
-  'chat.delete': '删除消息',
-  'chat.edit': '编辑消息',
-  'chat.save_edit': '保存修改',
-  'chat.cancel_edit': '取消编辑',
-  'chat.reasoning': '思考过程',
-  'chat.citations': '引用来源',
-  'chat.attachments': '附件',
-  'chat.send_hint': 'Enter 发送，Shift+Enter 换行',
-  'chat.send_hint_single': 'Enter 发送',
-  'chat.stop_generating': '停止生成',
-  'chat.empty_prompt': '请输入消息后再发送',
-  'chat.model': '模型',
-  'chat.token_usage': 'Token 用量',
-
-  // A2UI | Agent-to-User Interface
-  'a2ui.surface': 'A2UI 界面',
-  'a2ui.loading': '正在渲染界面…',
-  'a2ui.empty': '等待智能体生成界面',
-  'a2ui.empty_description': '智能体创建界面后将在此显示。',
-  'a2ui.invalid_message': 'A2UI 消息无效',
-  'a2ui.unsupported_component': '暂不支持的组件：{type}',
-  'a2ui.action_failed': '操作失败，请重试',
-  'a2ui.submit': '提交',
-  'a2ui.cancel': '取消',
-  'a2ui.required': '必填',
-  'a2ui.optional': '可选',
-  'a2ui.select_placeholder': '请选择',
-  'a2ui.search': '搜索…',
-  'a2ui.no_options': '暂无选项',
-  'a2ui.date': '日期',
-  'a2ui.time': '时间',
-  'a2ui.yes': '是',
-  'a2ui.no': '否',
-  'a2ui.slider': '滑块',
-  'a2ui.series': '系列 {index}',
-  'slider.label': '滑块',
-  'common.remove': '移除',
-  'state.request_id': '请求 ID：{id}',
-  'a2ui.image_alt': '智能体提供的图片',
-  'a2ui.modal_close': '关闭弹窗',
-  'a2ui.tabs': '选项卡',
-  'a2ui.choice': '选项',
-  'a2ui.text_field': '文本输入',
-  'a2ui.checkbox': '复选框',
-  'a2ui.button': '按钮',
-  'a2ui.list': '列表',
-  'a2ui.card': '卡片',
-  'a2ui.divider': '分割线',
-  'a2ui.audio': '音频',
-  'a2ui.video': '视频',
-} as const
+export const zhCN = Object.fromEntries(
+  YD_MESSAGE_KEYS.map((key, index) => [key, values[index]]),
+) as ZhCNMessages
 
 export type ZhCNMessageKey = keyof typeof zhCN

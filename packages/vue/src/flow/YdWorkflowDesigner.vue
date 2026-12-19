@@ -110,6 +110,7 @@ const runLog = ref<Array<{ level: 'info' | 'warn' | 'error'; message: string }>>
 const jsonDrafts = ref<Record<string, string>>({})
 const jsonErrors = ref<Record<string, string>>({})
 let abortController: AbortController | null = null
+let runSequence = 0
 let internalSignature = ''
 let loadingModel = false
 // Local mutation tracking: commit only after actual graph changes. | 本地变更跟踪：仅在实际图变化后提交。
@@ -279,6 +280,8 @@ function bindGraphEvent(
 ): void {
   const token = Symbol('ydWorkflowGraphEvent')
   target.subscribe(token, () => {
+    // Read-only graphs come from the caller; never emit local mutations. | 只读图来自调用方；不得回传本地变更。
+    if (props.readonly) return
     graphDirty = true
     commitGraph()
   })
@@ -314,9 +317,11 @@ watch(
   selectedNode,
   (node, previous) => {
     if (node) selectedEdgeId.value = null
-    // Emit only when the selected identity changes; title/config edits keep the same node.
-    // 仅在选中节点身份变化时发送；标题/配置编辑不重复发送。
-    if ((node?.id ?? null) === (previous?.id ?? null)) return
+    // Emit only when the selected instance changes; title/config edits keep the same node.
+    // Compare identity rather than id: malformed models may reuse or omit ids.
+    // 仅在选中实例变化时发送；标题/配置编辑不重复发送。
+    // 比较实例而非 ID：外部模型可能复用或缺失 ID。
+    if (node === previous) return
     emit('node-select', node ? workflowNodeSnapshot(node) : null)
   },
   { flush: 'post' },
@@ -455,7 +460,13 @@ function loadModel(model: YdWorkflowGraph): YdWorkflowGraph {
         { arrow: edge.arrow ?? 'end', animated: edge.animated ?? false },
       ]),
     )
+    // Reloaded nodes are new instances; drop any selection that pointed at the old graph.
+    // 重新加载后节点实例已替换，清除仍指向旧图的选中项。
+    graph.selectedNodes = []
     selectedEdgeId.value = null
+    // Draft edits belong to the previous node instances. | 草稿编辑属于旧节点实例，必须随重载清空。
+    jsonDrafts.value = {}
+    jsonErrors.value = {}
     warnings.value = result.warnings
     // Build the applied model once and reuse it for validation and signing. | 仅构建一次应用后的模型，用于校验与签名。
     const applied = currentModel()
@@ -690,6 +701,26 @@ function issueText(issue: YdWorkflowIssue): string {
   return t(issue.messageKey, issue.params)
 }
 
+// Graph-load warnings arrive as `code:detail`; map known codes to localised copy while keeping
+// unknown codes verbatim for diagnostics.
+// 图加载警告以 `code:detail` 形式到达；已知代码映射为本地化文案，未知代码保留原文用于诊断。
+const warningMessageKeys: Record<string, string> = {
+  unsupported_node: 'flow.unsupported_node',
+  add_node_failed: 'flow.issue_duplicate_node_id',
+  dangling_edge: 'flow.issue_bad_edge',
+  unknown_port: 'flow.issue_unknown_port',
+  connection_rejected: 'flow.connection_invalid',
+}
+
+function warningText(warning: string): string {
+  const separator = warning.indexOf(':')
+  if (separator <= 0) return warning
+  const key = warningMessageKeys[warning.slice(0, separator)]
+  if (!key) return warning
+  const detail = warning.slice(separator + 1)
+  return t(key, { type: detail, id: detail })
+}
+
 function selectIssue(issue: YdWorkflowIssue): void {
   if (!issue.nodeId) return
   const node = graph.findNodeById(issue.nodeId)
@@ -782,10 +813,15 @@ async function run(): Promise<void> {
   resetNodeStatuses()
   runLog.value = []
   running.value = true
-  abortController = new AbortController()
+  // Each run owns a token so a stale run cannot mutate status or clear a newer controller.
+  // 每次运行持有令牌，避免旧运行修改状态或清空新运行的控制器。
+  const runId = ++runSequence
+  const controller = new AbortController()
+  abortController = controller
   const model = currentModel()
   emit('run-start', model)
   const onEvent = (event: YdWorkflowRunEvent): void => {
+    if (runId !== runSequence) return
     if (event.nodeId) {
       const node = graph.findNodeById(event.nodeId) as WorkflowNodeInstance | undefined
       if (node) {
@@ -799,7 +835,7 @@ async function run(): Promise<void> {
       }
     }
     if (event.type === 'log' && event.message) {
-      runLog.value.push({ level: event.level ?? 'info', message: event.message })
+      runLog.value.push({ level: event.level ?? 'info', message: warningText(event.message) })
       if (runLog.value.length > 200) runLog.value.splice(0, runLog.value.length - 200)
     }
     if (event.type === 'error' && event.message) {
@@ -809,9 +845,11 @@ async function run(): Promise<void> {
   try {
     const result = await runWorkflowGraph(model, {
       executor: props.executor,
-      signal: abortController.signal,
+      signal: controller.signal,
       onEvent,
+      definitions: definitions.value,
     })
+    if (runId !== runSequence) return
     emit('run', result)
     if (result.status === 'failed') {
       runLog.value.push({ level: 'error', message: t('flow.execution_failed', { message: result.error ?? '' }) })
@@ -819,18 +857,24 @@ async function run(): Promise<void> {
       runLog.value.push({ level: 'info', message: t('flow.execution_finished') })
     }
   } finally {
-    running.value = false
-    abortController = null
-    // Execution updates statuses on the live graph; commit only if they reached the model.
-    // 执行会更新实时图上的状态；仅当状态进入模型后才提交。
-    graphDirty = true
-    commitGraph()
+    // A newer run may already own the state; only the current run cleans up.
+    // 更新的运行可能已接管状态；仅当前运行负责清理。
+    if (runId === runSequence) {
+      running.value = false
+      abortController = null
+      // Execution updates statuses on the live graph; commit only if they reached the model.
+      // 执行会更新实时图上的状态；仅当状态进入模型后才提交。
+      graphDirty = true
+      commitGraph()
+    }
   }
 }
 
 function stop(): void {
   abortController?.abort()
+  runSequence += 1
   running.value = false
+  abortController = null
 }
 
 function save(): void {
@@ -869,9 +913,33 @@ async function onImportFile(event: Event): Promise<void> {
   }
 }
 
+function onCanvasKeydownCapture(event: KeyboardEvent): void {
+  if (!props.readonly || isTypingTarget(event.target)) return
+  // BaklavaJS handles editing hotkeys (delete, undo, redo, copy) on its own element even in
+  // readonly mode. Intercept them before the editor sees the event, while keeping the
+  // read-only-safe shortcuts handled by onCanvasKeydown.
+  // BaklavaJS 即使处于只读模式也会在编辑器元素上处理删除、撤销、重做、复制等快捷键。
+  // 在编辑器接收事件前拦截，同时保留 onCanvasKeydown 中的只读安全快捷键。
+  event.stopPropagation()
+  onCanvasKeydown(event)
+}
+
 function onCanvasKeydown(event: KeyboardEvent): void {
   if (isTypingTarget(event.target)) return
   const mod = event.ctrlKey || event.metaKey
+  // The Baklava editor already handles undo/redo/delete hotkeys on its own element.
+  // Avoid executing the same command a second time when the event bubbles to the wrapper.
+  // Baklava 编辑器已在自身元素上处理撤销/重做/删除快捷键；事件冒泡到外层时不得重复执行。
+  const insideEditor =
+    event.target instanceof Element && Boolean(event.target.closest('.baklava-editor'))
+  if (
+    insideEditor &&
+    (event.key === 'Delete' ||
+      event.key === 'Backspace' ||
+      (mod && (event.key.toLowerCase() === 'z' || event.key.toLowerCase() === 'y')))
+  ) {
+    return
+  }
   if (mod && event.key.toLowerCase() === 's') {
     event.preventDefault()
     save()
@@ -1035,7 +1103,15 @@ function onCanvasKeydown(event: KeyboardEvent): void {
         <p class="border-t border-border p-2 text-[11px] text-subtle">{{ t('flow.drop_hint') }}</p>
       </aside>
 
-      <div ref="canvasRef" class="yd-flow-canvas" @dragover.prevent @drop="onDrop" @pointerdown.capture="onCanvasPointerDown" @pointerup.capture="onCanvasPointerUp">
+      <div
+        ref="canvasRef"
+        class="yd-flow-canvas"
+        @dragover.prevent
+        @drop="onDrop"
+        @keydown.capture="onCanvasKeydownCapture"
+        @pointerdown.capture="onCanvasPointerDown"
+        @pointerup.capture="onCanvasPointerUp"
+      >
         <BaklavaEditor :view-model="viewModel">
           <template #background>
             <div class="yd-flow-grid" aria-hidden="true" />
@@ -1220,7 +1296,7 @@ function onCanvasKeydown(event: KeyboardEvent): void {
             <span>{{ issueText(issue) }}</span>
           </button>
         </li>
-        <li v-for="warning in warnings" :key="warning" class="px-1 py-0.5 text-[11px] text-warning">{{ warning }}</li>
+        <li v-for="(warning, index) in warnings" :key="`${warning}-${index}`" class="px-1 py-0.5 text-[11px] text-warning">{{ warningText(warning) }}</li>
       </ul>
     </section>
 

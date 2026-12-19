@@ -18,7 +18,14 @@ const props = withDefaults(
   defineProps<{
     columns: YdTableColumn<Row>[]
     rows: Row[]
-    rowKey?: string
+    /**
+     * Explicit row key field or resolver. Pass it whenever selection must survive sorting or
+     * reordering; object rows without a key receive a stable internal object ID, while primitive
+     * rows fall back to their index.
+     * 显式行主键字段或解析函数。需要选择在排序或重排后保持稳定时请传入；
+     * 缺少主键的对象行会获得稳定的内部对象 ID，原始类型行则回退到索引。
+     */
+    rowKey?: string | ((row: Row, index: number) => string | number)
     caption?: string
     loading?: boolean
     error?: string
@@ -72,9 +79,7 @@ const columnCount = computed(() => props.columns.length + (props.selectable ? 1 
 const hasActions = computed(() => Boolean(slots.actions))
 const showState = computed(() => props.loading || Boolean(props.error) || props.rows.length === 0)
 const virtualEnabled = computed(() => props.virtual && !showState.value)
-const rowIds = computed(() =>
-  props.rows.map((row, index) => String(row[props.rowKey] ?? index)),
-)
+const rowIds = computed(() => props.rows.map((row, index) => rowId(row, index)))
 const selectedSet = computed(() => new Set(selected.value))
 const allSelected = computed(
   () => rowIds.value.length > 0 && rowIds.value.every((id) => selectedSet.value.has(id)),
@@ -120,8 +125,37 @@ function toCssSize(value: string | number): string {
   return typeof value === 'number' ? `${value}px` : value
 }
 
+// Object rows without a usable key get a WeakMap-backed internal ID so selection survives
+// sorting and reordering. Primitive rows have no object identity, so their index remains the
+// last resort; an explicit rowKey is still the recommended contract for both cases.
+// 缺少可用主键的对象行通过 WeakMap 获得内部 ID，使选择在排序与重排后保持稳定。
+// 原始类型行没有对象身份，只能回退到索引；两种场景仍推荐显式传入 rowKey。
+const generatedRowIds = new WeakMap<object, string>()
+let generatedRowIdSeed = 0
+
+function isUsableKey(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== ''
+}
+
+function generatedRowId(row: object): string {
+  const existing = generatedRowIds.get(row)
+  if (existing) return existing
+  generatedRowIdSeed += 1
+  const id = `yd-row-auto-${generatedRowIdSeed}`
+  generatedRowIds.set(row, id)
+  return id
+}
+
 function rowId(row: Row, index: number): string {
-  return String(row[props.rowKey] ?? index)
+  if (typeof props.rowKey === 'function') {
+    const key = props.rowKey(row, index)
+    if (isUsableKey(key)) return String(key)
+  } else {
+    const key = row[props.rowKey]
+    if (isUsableKey(key)) return String(key)
+  }
+  if (row !== null && typeof row === 'object') return generatedRowId(row)
+  return String(index)
 }
 
 function cellValue(row: Row, column: YdTableColumn<Row>): string {

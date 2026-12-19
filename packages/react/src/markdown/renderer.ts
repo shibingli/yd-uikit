@@ -32,6 +32,13 @@ import xml from 'highlight.js/lib/languages/xml'
 import yaml from 'highlight.js/lib/languages/yaml'
 import katex from 'katex'
 import MarkdownIt from 'markdown-it'
+import {
+  adoptInlineStyleElements,
+  prepareInlineStyleHtml,
+  restoreInlineStyles,
+  safeDecode,
+  safeEncode,
+} from '@yd-uikit/headless'
 
 hljs.registerLanguage('bash', bash)
 hljs.registerLanguage('shell', bash)
@@ -107,13 +114,25 @@ export function renderLatex(latex: string, displayMode = false): string {
   }
 }
 
+/**
+ * Deterministic fallback shared by SSR and the first client render.
+ * It contains no sanitised HTML, so hydration always matches and no crafted markup can execute.
+ * 服务端与客户端首次渲染共用的确定性降级输出。
+ * 输出不含净化后的 HTML，因此 hydration 始终一致，任何构造的标记都不会执行。
+ */
+export function renderMarkdownPlaceholder(source: string): string {
+  if (!source) return ''
+  return `<pre class="hljs"><code>${escapeHtml(source)}</code></pre>`
+}
+
 const md = new MarkdownIt({
   html: false,
   linkify: true,
   breaks: true,
   highlight(code, language) {
     if (language === 'mermaid') {
-      return `<div class="yd-mermaid" data-mermaid="${encodeURIComponent(code)}"></div>`
+      // Never let malformed Unicode abort the whole document. | 畸形 Unicode 不得中断整段文档。
+      return `<div class="yd-mermaid" data-mermaid="${safeEncode(code)}"></div>`
     }
     if (language && hljs.getLanguage(language)) {
       try {
@@ -218,7 +237,7 @@ export function renderMarkdown(source: string): string {
   // dompurify exposes a factory instead of an instance during SSR.
   // SSR 时 dompurify 导出的是工厂函数而非实例，降级为可读的纯文本代码块。
   if (typeof sanitizer.sanitize !== 'function') {
-    const fallback = `<pre class="hljs"><code>${escapeHtml(source)}</code></pre>`
+    const fallback = renderMarkdownPlaceholder(source)
     cache.set(source, fallback)
     return fallback
   }
@@ -239,10 +258,31 @@ export function renderMarkdown(source: string): string {
 
 let mermaidSequence = 0
 
+/**
+ * Replaces a failed diagram with a readable code block instead of raw text.
+ * 图表渲染失败时退化为可读代码块，而不是直接输出裸文本。
+ */
+function showMermaidFallback(node: HTMLElement, code: string, state: 'fallback' | 'error'): void {
+  node.textContent = ''
+  const pre = document.createElement('pre')
+  pre.className = 'hljs'
+  const codeElement = document.createElement('code')
+  codeElement.textContent = code
+  pre.appendChild(codeElement)
+  node.appendChild(pre)
+  node.dataset.processed = state
+}
+
 /** Lazily renders Mermaid placeholders; absence degrades to readable source. */
 export async function renderMermaidBlocks(container: HTMLElement): Promise<void> {
   const nodes = Array.from(container.querySelectorAll<HTMLElement>('.yd-mermaid:not([data-processed])'))
   if (nodes.length === 0) return
+  // Remember whether the host was attached, so a mid-render unmount never adopts styles.
+  // 记录容器此前是否已挂载，避免渲染中途卸载后仍采纳样式。
+  const wasConnected = container.isConnected
+  // Reserve nodes synchronously so concurrent calls cannot render one diagram twice.
+  // 同步占位，避免并发调用重复渲染同一图表。
+  for (const node of nodes) node.dataset.processed = 'pending'
   let mermaid: {
     initialize: (config: Record<string, unknown>) => void
     render: (id: string, code: string) => Promise<{ svg: string }>
@@ -252,8 +292,8 @@ export async function renderMermaidBlocks(container: HTMLElement): Promise<void>
     mermaid = module.default
   } catch {
     for (const node of nodes) {
-      node.textContent = decodeURIComponent(node.dataset.mermaid ?? '')
-      node.dataset.processed = 'fallback'
+      if (!container.contains(node)) continue
+      showMermaidFallback(node, safeDecode(node.dataset.mermaid ?? ''), 'fallback')
     }
     return
   }
@@ -263,19 +303,34 @@ export async function renderMermaidBlocks(container: HTMLElement): Promise<void>
     theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'default',
     fontFamily: 'var(--font-sans)',
   })
+  let collectedCss = ''
   for (const node of nodes) {
-    const code = decodeURIComponent(node.dataset.mermaid ?? '')
+    const code = safeDecode(node.dataset.mermaid ?? '')
     try {
       mermaidSequence += 1
       const { svg } = await mermaid.render(`yd-mermaid-${mermaidSequence}`, code)
-      node.innerHTML = svg
+      // A newer Markdown render replaced this placeholder while Mermaid was working.
+      // Mermaid 渲染期间较新的 Markdown 渲染已替换该占位节点。
+      if (!container.contains(node)) continue
+      // Strip style attributes and <style> blocks before insertion so strict CSP never sees them.
+      // 插入前剥离 style 属性与 <style> 块，严格 CSP 下不会解析到它们。
+      const prepared = prepareInlineStyleHtml(svg)
+      node.innerHTML = prepared.html
+      if (prepared.css) collectedCss += collectedCss ? `\n${prepared.css}` : prepared.css
       node.dataset.processed = 'true'
       delete node.dataset.ydActionReady
     } catch {
-      node.textContent = code
-      node.dataset.processed = 'error'
+      if (container.contains(node)) showMermaidFallback(node, code, 'error')
     }
   }
+  // A later render owns the DOM now; never clear the sheet it has just adopted.
+  // 更新的渲染已接管 DOM；不得清空它刚采纳的样式表。
+  if (wasConnected && !container.isConnected) return
+  if (!nodes.some((node) => container.contains(node))) return
+  // Apply extracted CSS and inline styles through CSSOM after all diagrams settle.
+  // 所有图表完成后，通过 CSSOM 应用抽取的 CSS 与内联样式。
+  restoreInlineStyles(container)
+  adoptInlineStyleElements(container, collectedCss)
 }
 
 export function countMarkdownWords(source: string): number {

@@ -118,6 +118,191 @@ function boundCheck(partsValue: TimeParts): boolean {
   return true
 }
 
+// Hour availability ignores the not-yet-chosen minutes: an hour is selectable when at least
+// one time inside it satisfies the bounds. Minute/second availability uses the chosen hour.
+// 小时可用性忽略尚未选择的分钟：只要该小时内存在合法时间即可选；分/秒按已选小时判断。
+function hourInRange(hour: number): boolean {
+  const earliest = hour * 3600
+  const latest = earliest + 3599
+  if (minSeconds.value !== null && latest < minSeconds.value) return false
+  if (maxSeconds.value !== null && earliest > maxSeconds.value) return false
+  return true
+}
+
+function minuteInRange(minute: number): boolean {
+  const current = parts.value ?? { hour: 0, minute: 0, second: 0 }
+  const earliest = current.hour * 3600 + minute * 60
+  const latest = earliest + (props.withSeconds ? 59 : 0)
+  if (minSeconds.value !== null && latest < minSeconds.value) return false
+  if (maxSeconds.value !== null && earliest > maxSeconds.value) return false
+  return true
+}
+
+function secondInRange(second: number): boolean {
+  const current = parts.value ?? { hour: 0, minute: 0, second: 0 }
+  const total = current.hour * 3600 + current.minute * 60 + second
+  if (minSeconds.value !== null && total < minSeconds.value) return false
+  if (maxSeconds.value !== null && total > maxSeconds.value) return false
+  return true
+}
+
+type TimeColumn = 'hour' | 'minute' | 'second'
+
+// Roving tabindex state: tracks the keyboard-active option per column. Arrow navigation,
+// clicks and Enter/Space confirmation all update it so aria-selected follows the active item.
+// roving tabindex 状态：记录每列键盘活动项。方向键、点击与 Enter/Space 确认都会更新它，
+// 使 aria-selected 跟随活动项。
+const activeValues = ref<Record<TimeColumn, number | null>>({
+  hour: null,
+  minute: null,
+  second: null,
+})
+
+function columnValues(column: TimeColumn): number[] {
+  if (column === 'hour') return hours
+  if (column === 'minute') return minutes.value
+  return seconds.value
+}
+
+function columnAvailable(column: TimeColumn, value: number): boolean {
+  if (column === 'hour') return hourInRange(value)
+  if (column === 'minute') return minuteInRange(value)
+  return secondInRange(value)
+}
+
+function selectedColumnValue(column: TimeColumn): number | null {
+  const current = parts.value
+  return current ? current[column] : null
+}
+
+function firstAvailable(column: TimeColumn): number | null {
+  return columnValues(column).find((value) => columnAvailable(column, value)) ?? null
+}
+
+// The tabbable option is the active one while it stays available; otherwise the model value
+// and finally the first selectable option. | 活动项可用时为其本身，否则回退到模型值，最后是首个可选项。
+function tabbableValue(column: TimeColumn): number | null {
+  const values = columnValues(column)
+  const active = activeValues.value[column]
+  if (active !== null && values.includes(active) && columnAvailable(column, active)) return active
+  const selected = selectedColumnValue(column)
+  if (selected !== null && values.includes(selected) && columnAvailable(column, selected)) {
+    return selected
+  }
+  return firstAvailable(column)
+}
+
+function optionTabindex(column: TimeColumn, value: number): number {
+  return tabbableValue(column) === value ? 0 : -1
+}
+
+function isOptionSelected(column: TimeColumn, value: number): boolean {
+  const active = activeValues.value[column]
+  if (active !== null) {
+    if (active === value && columnAvailable(column, active)) return true
+    if (columnAvailable(column, active)) return false
+  }
+  return selectedColumnValue(column) === value
+}
+
+function setActive(column: TimeColumn, value: number): void {
+  activeValues.value = { ...activeValues.value, [column]: value }
+}
+
+function resetActive(): void {
+  activeValues.value = { hour: null, minute: null, second: null }
+}
+
+function focusOption(column: TimeColumn, value: number, listbox: HTMLElement | null): void {
+  const option = listbox?.querySelector<HTMLElement>(`[role="option"][data-value="${value}"]`)
+  option?.focus()
+  option?.scrollIntoView?.({ block: 'nearest' })
+}
+
+function nextAvailableIndex(column: TimeColumn, start: number, direction: 1 | -1): number {
+  const values = columnValues(column)
+  for (let index = start; index >= 0 && index < values.length; index += direction) {
+    if (columnAvailable(column, values[index])) return index
+  }
+  return -1
+}
+
+const columnOrder: TimeColumn[] = ['hour', 'minute', 'second']
+
+function adjacentColumn(column: TimeColumn, direction: 1 | -1): TimeColumn | null {
+  const visible = props.withSeconds ? columnOrder : columnOrder.slice(0, 2)
+  const index = visible.indexOf(column)
+  return visible[index + direction] ?? null
+}
+
+function columnListbox(column: TimeColumn): HTMLElement | null {
+  const listboxes = floatingRef.value?.querySelectorAll<HTMLElement>('[role="listbox"]')
+  return listboxes?.[columnOrder.indexOf(column)] ?? null
+}
+
+// Horizontal arrows move between columns, landing on the target column's remembered option and
+// skipping unavailable values through the same tabbable fallback used inside a column.
+// 左右方向键在列间移动，落在目标列最近的活动项；不可用值沿用列内相同的可聚焦回退逻辑跳过。
+function moveToColumn(column: TimeColumn, direction: 1 | -1): void {
+  const target = adjacentColumn(column, direction)
+  if (!target) return
+  const value = tabbableValue(target)
+  if (value === null) return
+  setActive(target, value)
+  focusOption(target, value, columnListbox(target))
+}
+
+function onColumnKeydown(column: TimeColumn, event: KeyboardEvent): void {
+  if (props.disabled || props.readonly) return
+  const values = columnValues(column)
+  if (values.length === 0) return
+  if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    event.preventDefault()
+    const direction: 1 | -1 = event.key === 'ArrowRight' ? 1 : -1
+    moveToColumn(column, direction)
+    return
+  }
+  const currentValue = tabbableValue(column)
+  const currentIndex = currentValue === null ? -1 : values.indexOf(currentValue)
+  let nextIndex: number
+  if (event.key === 'ArrowDown') {
+    nextIndex = nextAvailableIndex(column, currentIndex >= 0 ? currentIndex + 1 : 0, 1)
+  } else if (event.key === 'ArrowUp') {
+    nextIndex = nextAvailableIndex(
+      column,
+      currentIndex >= 0 ? currentIndex - 1 : values.length - 1,
+      -1,
+    )
+  } else if (event.key === 'Home') {
+    nextIndex = nextAvailableIndex(column, 0, 1)
+  } else if (event.key === 'End') {
+    nextIndex = nextAvailableIndex(column, values.length - 1, -1)
+  } else {
+    return
+  }
+  event.preventDefault()
+  if (nextIndex < 0) return
+  const value = values[nextIndex]
+  setActive(column, value)
+  focusOption(
+    column,
+    value,
+    event.currentTarget instanceof HTMLElement ? event.currentTarget : null,
+  )
+}
+
+function onOptionKeydown(column: TimeColumn, value: number, event: KeyboardEvent): void {
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  event.preventDefault()
+  setActive(column, value)
+  commit(column, value)
+}
+
+function onOptionClick(column: TimeColumn, value: number): void {
+  setActive(column, value)
+  commit(column, value)
+}
+
 function withPart(part: 'hour' | 'minute' | 'second', value: number): TimeParts {
   const current = parts.value ?? { hour: 0, minute: 0, second: 0 }
   const next = { ...current, [part]: value }
@@ -142,6 +327,7 @@ function commit(part: 'hour' | 'minute' | 'second', value: number): void {
 
 function openPanel(): void {
   if (props.disabled || props.readonly || isOpen.value) return
+  resetActive()
   isOpen.value = true
   floating.show()
   void nextTick(() => {
@@ -151,7 +337,7 @@ function openPanel(): void {
       element.scrollIntoView?.({ block: 'center' })
     })
     const target =
-      panel.querySelector<HTMLElement>('[data-selected="true"]') ??
+      panel.querySelector<HTMLElement>('[role="listbox"] [tabindex="0"]') ??
       panel.querySelector<HTMLElement>('button:not(:disabled)')
     target?.focus()
   })
@@ -160,6 +346,7 @@ function openPanel(): void {
 function closePanel(focusTrigger = false): void {
   if (!isOpen.value) return
   isOpen.value = false
+  resetActive()
   floating.hide()
   if (focusTrigger) triggerRef.value?.focus()
 }
@@ -266,17 +453,25 @@ defineExpose({ focus: () => triggerRef.value?.focus(), open: openPanel, close: c
         <div class="yd-time-columns">
           <div class="yd-time-column">
             <p class="yd-menu-label">{{ t('time.hour') }}</p>
-            <div class="yd-time-scroll" role="listbox" :aria-label="t('time.hour')">
+            <div
+              class="yd-time-scroll"
+              role="listbox"
+              :aria-label="t('time.hour')"
+              @keydown="onColumnKeydown('hour', $event)"
+            >
               <button
                 v-for="hour in hours"
                 :key="hour"
                 type="button"
                 class="yd-time-option"
                 role="option"
-                :aria-selected="parts?.hour === hour ? 'true' : 'false'"
-                :data-selected="parts?.hour === hour ? 'true' : undefined"
-                :disabled="!boundCheck(withPart('hour', hour))"
-                @click="commit('hour', hour)"
+                :aria-selected="isOptionSelected('hour', hour) ? 'true' : 'false'"
+                :data-selected="isOptionSelected('hour', hour) ? 'true' : undefined"
+                :data-value="hour"
+                :tabindex="optionTabindex('hour', hour)"
+                :disabled="!hourInRange(hour)"
+                @click="onOptionClick('hour', hour)"
+                @keydown="onOptionKeydown('hour', hour, $event)"
               >
                 {{ String(hour).padStart(2, '0') }}
               </button>
@@ -284,17 +479,25 @@ defineExpose({ focus: () => triggerRef.value?.focus(), open: openPanel, close: c
           </div>
           <div class="yd-time-column">
             <p class="yd-menu-label">{{ t('time.minute') }}</p>
-            <div class="yd-time-scroll" role="listbox" :aria-label="t('time.minute')">
+            <div
+              class="yd-time-scroll"
+              role="listbox"
+              :aria-label="t('time.minute')"
+              @keydown="onColumnKeydown('minute', $event)"
+            >
               <button
                 v-for="minute in minutes"
                 :key="minute"
                 type="button"
                 class="yd-time-option"
                 role="option"
-                :aria-selected="parts?.minute === minute ? 'true' : 'false'"
-                :data-selected="parts?.minute === minute ? 'true' : undefined"
-                :disabled="!boundCheck(withPart('minute', minute))"
-                @click="commit('minute', minute)"
+                :aria-selected="isOptionSelected('minute', minute) ? 'true' : 'false'"
+                :data-selected="isOptionSelected('minute', minute) ? 'true' : undefined"
+                :data-value="minute"
+                :tabindex="optionTabindex('minute', minute)"
+                :disabled="!minuteInRange(minute)"
+                @click="onOptionClick('minute', minute)"
+                @keydown="onOptionKeydown('minute', minute, $event)"
               >
                 {{ String(minute).padStart(2, '0') }}
               </button>
@@ -302,17 +505,25 @@ defineExpose({ focus: () => triggerRef.value?.focus(), open: openPanel, close: c
           </div>
           <div v-if="withSeconds" class="yd-time-column">
             <p class="yd-menu-label">{{ t('time.second') }}</p>
-            <div class="yd-time-scroll" role="listbox" :aria-label="t('time.second')">
+            <div
+              class="yd-time-scroll"
+              role="listbox"
+              :aria-label="t('time.second')"
+              @keydown="onColumnKeydown('second', $event)"
+            >
               <button
                 v-for="second in seconds"
                 :key="second"
                 type="button"
                 class="yd-time-option"
                 role="option"
-                :aria-selected="parts?.second === second ? 'true' : 'false'"
-                :data-selected="parts?.second === second ? 'true' : undefined"
-                :disabled="!boundCheck(withPart('second', second))"
-                @click="commit('second', second)"
+                :aria-selected="isOptionSelected('second', second) ? 'true' : 'false'"
+                :data-selected="isOptionSelected('second', second) ? 'true' : undefined"
+                :data-value="second"
+                :tabindex="optionTabindex('second', second)"
+                :disabled="!secondInRange(second)"
+                @click="onOptionClick('second', second)"
+                @keydown="onOptionKeydown('second', second, $event)"
               >
                 {{ String(second).padStart(2, '0') }}
               </button>

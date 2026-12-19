@@ -70,6 +70,51 @@ describe('virtualized components', () => {
     wrapper.unmount()
   })
 
+  it('emits active-change with the active item id without a template ref', async () => {
+    const wrapper = mount(YdVirtualList, {
+      props: {
+        items: rows(3),
+        itemHeight: 40,
+        role: 'listbox',
+        activeIndex: 1,
+        itemId: (item: unknown) => `row-${(item as { id: number }).id}`,
+      },
+      slots: { default: '<div>item</div>' },
+    })
+    await nextTick()
+    expect(wrapper.emitted('active-change')?.at(-1)?.[0]).toMatchObject({
+      index: 1,
+      id: 'row-1',
+      item: { id: 1 },
+    })
+
+    await wrapper.setProps({ activeIndex: 2 })
+    await nextTick()
+    expect(wrapper.emitted('active-change')?.at(-1)?.[0]).toMatchObject({
+      index: 2,
+      id: 'row-2',
+    })
+
+    await wrapper.setProps({ activeIndex: 9 })
+    await nextTick()
+    expect(wrapper.emitted('active-change')?.at(-1)?.[0]).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('does not repeat active-change when the active id is unchanged', async () => {
+    const wrapper = mount(YdVirtualList, {
+      props: { items: rows(3), itemHeight: 40, activeIndex: 1 },
+      slots: { default: '<div>item</div>' },
+    })
+    await nextTick()
+    const calls = wrapper.emitted('active-change')?.length
+
+    await wrapper.setProps({ items: rows(4) })
+    await nextTick()
+    expect(wrapper.emitted('active-change')?.length).toBe(calls)
+    wrapper.unmount()
+  })
+
   it('keeps the active option mounted when it scrolls outside the virtual window', () => {
     const wrapper = mount(YdVirtualList, {
       props: {
@@ -84,6 +129,17 @@ describe('virtualized components', () => {
     expect(wrapper.find('#row-150').exists()).toBe(true)
     expect(wrapper.attributes('aria-activedescendant')).toBe('row-150')
     expect(wrapper.findAll('[role="option"]').length).toBeLessThan(200)
+    wrapper.unmount()
+  })
+
+  it('omits listbox-only size metadata on plain list rows', () => {
+    const wrapper = mount(YdVirtualList, {
+      props: { items: rows(3), itemHeight: 40 },
+      slots: { default: '<div>item</div>' },
+    })
+    const item = wrapper.find('[role="listitem"]')
+    expect(item.attributes('aria-setsize')).toBeUndefined()
+    expect(item.attributes('aria-posinset')).toBeUndefined()
     wrapper.unmount()
   })
 

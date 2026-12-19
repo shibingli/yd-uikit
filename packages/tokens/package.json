@@ -1,6 +1,6 @@
 {
   "name": "@yd-uikit/tokens",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "YD-UIKit semantic design tokens for Tailwind CSS v4",
   "license": "Apache-2.0",
   "type": "module",
@@ -11,12 +11,17 @@
     "dist",
     "src/*.css",
     "LICENSE",
-    "NOTICE"
+    "NOTICE",
+    "THIRD-PARTY-NOTICES.md"
   ],
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "require": "./dist/cjs/index.js"
     },
     "./theme.css": "./src/theme.css",
     "./base.css": "./src/base.css",
@@ -24,8 +29,9 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "node scripts/build.mjs",
+    "build": "node scripts/build.mjs && tsc -p tsconfig.cjs.json && node ../../scripts/write-cjs-package.mjs dist/cjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node -e \"console.log('tokens: no unit tests')\""
+    "test": "node -e \"console.log('tokens: no unit tests')\"",
+    "prepack": "node ../../scripts/copy-notices.mjs"
   }
 }

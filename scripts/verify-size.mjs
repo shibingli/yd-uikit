@@ -4,12 +4,16 @@ import { resolve } from 'node:path'
 import { build } from 'vite'
 
 /*
- * Consumer-style tree-shaken bundle budget check. The 45 KB target is a warning;
- * the hard ceiling prevents large regressions until the target is reached.
- * 消费端摇树后的体积检查：45 KB 为告警目标，硬上限用于阻止大幅回归。
+ * Consumer-style tree-shaken bundle budget check. The 45 KB target is a warning for the
+ * core entries; hard ceilings stop large regressions until each target is reached.
+ * 消费端摇树后的体积检查：核心入口 45 KB 为告警目标，硬上限用于阻止大幅回归。
  */
-const targetBytes = 45 * 1024
-const hardLimitBytes = 50 * 1024
+const KB = 1024
+const budgets = {
+  'vue-button': { hardLimitBytes: 20 * KB },
+  'vue-core': { targetBytes: 45 * KB, hardLimitBytes: 50 * KB },
+  'react-core': { targetBytes: 45 * KB, hardLimitBytes: 50 * KB },
+}
 const tempDir = resolve('.cache/size')
 
 mkdirSync(tempDir, { recursive: true })
@@ -66,14 +70,18 @@ let failed = false
 for (const result of results) {
   const kb = (result.gzip / 1024).toFixed(1)
   console.log(`size: ${result.name} ${result.raw} raw / ${kb} KB gzip`)
-}
-
-const vueCore = results.find((result) => result.name === 'vue-core')
-if (vueCore && vueCore.gzip > hardLimitBytes) {
-  console.error(`size: vue-core exceeds the 50 KB hard limit (${(vueCore.gzip / 1024).toFixed(1)} KB)`)
-  failed = true
-} else if (vueCore && vueCore.gzip > targetBytes) {
-  console.warn(`size: vue-core is above the 45 KB target (${(vueCore.gzip / 1024).toFixed(1)} KB)`)
+  const budget = budgets[result.name]
+  if (!budget) continue
+  if (budget.hardLimitBytes && result.gzip > budget.hardLimitBytes) {
+    console.error(
+      `size: ${result.name} exceeds the ${(budget.hardLimitBytes / KB).toFixed(0)} KB hard limit (${kb} KB)`,
+    )
+    failed = true
+  } else if (budget.targetBytes && result.gzip > budget.targetBytes) {
+    console.warn(
+      `size: ${result.name} is above the ${(budget.targetBytes / KB).toFixed(0)} KB target (${kb} KB)`,
+    )
+  }
 }
 
 if (failed) process.exit(1)

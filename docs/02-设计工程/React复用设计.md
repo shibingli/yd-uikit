@@ -30,18 +30,21 @@ React 18.3/19 项目复用 YD 设计 Token、`.yd-*` 样式与 headless 行为�
 | LogViewer/ChatPanel | ✅ | 原生；SSE/WS 使用 headless ChatStream |
 | Layout/AppShell/Page/PageHeader/Breadcrumb/Grid | ✅ | 原生 |
 | Theme/Locale/Tenant/Logout/Copy | ✅ | 原生 |
-| MarkdownEditor | ❌ 0.1.0 | 使用 `YdMarkdownRenderer`/`YdMarkdownChat`；编辑器后续补齐 |
+| MarkdownEditor | ✅ | 原生 React 编辑器：工具栏、分栏/预览、公式对话框、全屏、快捷键 |
 | MarkdownRenderer/Chat（公式/Mermaid） | ✅ | `@yd-uikit/react/markdown` |
 | WorkflowDesigner | ❌ 0.1.0 | 视觉层 Vue-first；headless 模型/执行可复用 |
-| A2UI Renderer | ✅ | 基础目录 + Chart 扩展（React Chart 组件待补） |
-| Chart | ❌ 0.1.0 | 使用 Markdown Mermaid 或 Vue Chart；后续补齐 |
+| A2UI Renderer | ✅ | 基础目录 + Chart 扩展（React `YdChart`） |
+| Chart | ✅ | 原生 React SVG（line/area/bar/pie/sparkline）+ 可访问数据表 |
 
-未对齐项必须在项目评审中显式确认，不得静默宣称完整对等。
+未对齐项必须在项目评审中显式确认，不得静默宣称完整对等。当前唯一显式未对齐项为 `WorkflowDesigner`：BaklavaJS 视觉渲染层为 Vue 实现，React 复用 headless 模型/校验/执行，不提供画布设计器。
 
 ## 5. 差异与约定
 
 - React 受控组件不自动修改 `messages`：原生流模式需提供 `onMessagesChange`。
-- React 弹窗/抽屉同样使用焦点陷阱、滚动锁定与 `aria-modal`。
+- React 弹窗/抽屉同样使用焦点陷阱、滚动锁定与 `aria-modal`；打开期间策略变化只读取最新回调，不重建陷阱。
+- `YdProvider` 的 `size` 作为基础控件默认尺寸，显式 `size` 优先；Toast 的 `dismissible`、悬停/焦点暂停行为与 Vue 对齐。
+- `YdPopover` 打开后聚焦面板，菜单项支持方向键/Home/End 漫游，Esc 关闭并归还焦点。
+- `YdTable` 的 `rowKey` 支持字符串或 `(row, index) => id` 函数；虚拟表格/分页/可点击行补齐对应 ARIA。
 - CSS 由 `@yd-uikit/react/style.css` 引入；Markdown 额外引入 `markdown.css`。
 - 禁止在 React 中复制 Vue 组件的业务状态；新增共享逻辑先进入 headless。
 

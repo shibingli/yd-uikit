@@ -4,7 +4,8 @@
  * 多行输入框，支持自适应高度、计数与组合键提交。
  */
 import { computed, nextTick, onMounted, ref, useId, watch } from 'vue'
-import { useYdI18n } from '../../../config'
+import { useYdControlSize, useYdI18n } from '../../../config'
+import type { YdSize } from '../../../types'
 
 const props = withDefaults(
   defineProps<{
@@ -12,6 +13,7 @@ const props = withDefaults(
     name?: string
     placeholder?: string
     rows?: number
+    size?: YdSize
     disabled?: boolean
     readonly?: boolean
     invalid?: boolean
@@ -29,6 +31,7 @@ const props = withDefaults(
     name: undefined,
     placeholder: undefined,
     rows: 4,
+    size: undefined,
     disabled: false,
     readonly: false,
     invalid: false,
@@ -53,6 +56,7 @@ const emit = defineEmits<{
 
 const { t } = useYdI18n()
 const autoId = useId()
+const resolvedSize = useYdControlSize(() => props.size)
 const textareaId = computed(() => props.id ?? `yd-textarea-${autoId}`)
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 const counter = computed(() => {
@@ -104,11 +108,12 @@ defineExpose({ focus: () => textareaRef.value?.focus(), textareaRef })
 </script>
 
 <template>
-  <div class="flex w-full flex-col gap-1">
+  <div class="flex w-full flex-col gap-1" :data-size="resolvedSize">
     <textarea
       :id="textareaId"
       ref="textareaRef"
       class="yd-textarea"
+      :data-size="resolvedSize"
       :name="name"
       :rows="rows"
       :value="model ?? ''"

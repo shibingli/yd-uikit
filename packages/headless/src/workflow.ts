@@ -401,10 +401,40 @@ export function validateWorkflowGraph(
 ): YdWorkflowIssue[] {
   const issues: YdWorkflowIssue[] = []
   const nodeMap = new Map(graph.nodes.map((node) => [node.id, node]))
+  const seenNodeIds = new Set<string>()
+  const duplicateNodeIds = new Set<string>()
+  for (const node of graph.nodes) {
+    if (seenNodeIds.has(node.id)) duplicateNodeIds.add(node.id)
+    seenNodeIds.add(node.id)
+  }
+  for (const id of duplicateNodeIds) {
+    issues.push({
+      severity: 'error',
+      code: 'duplicate_node_id',
+      messageKey: 'flow.issue_duplicate_node_id',
+      params: { id },
+      nodeId: id,
+    })
+  }
+  const seenEdgeIds = new Set<string>()
+  const duplicateEdgeIds = new Set<string>()
+  for (const edge of graph.edges) {
+    if (seenEdgeIds.has(edge.id)) duplicateEdgeIds.add(edge.id)
+    seenEdgeIds.add(edge.id)
+  }
+  for (const id of duplicateEdgeIds) {
+    issues.push({
+      severity: 'error',
+      code: 'duplicate_edge_id',
+      messageKey: 'flow.issue_duplicate_edge_id',
+      params: { id },
+    })
+  }
   const starts = graph.nodes.filter((node) => node.type === 'start')
+  const roots = graph.nodes.filter((node) => node.type === 'start' || node.type === 'webhook')
   const ends = graph.nodes.filter((node) => node.type === 'end')
 
-  if (starts.length === 0) {
+  if (roots.length === 0) {
     issues.push({ severity: 'error', code: 'no_start', messageKey: 'flow.issue_no_start' })
   } else if (starts.length > 1) {
     issues.push({ severity: 'error', code: 'multiple_start', messageKey: 'flow.issue_multiple_start' })
@@ -559,7 +589,12 @@ export function validateWorkflowGraph(
         nodeId: node.id,
       })
     }
-    if (definition.inputs.some((port) => port.required !== false) && !incoming.has(node.id) && node.type !== 'start') {
+    if (
+      definition.inputs.some((port) => port.required !== false) &&
+      !incoming.has(node.id) &&
+      node.type !== 'start' &&
+      node.type !== 'webhook'
+    ) {
       issues.push({
         severity: 'warning',
         code: 'no_incoming',
@@ -569,10 +604,9 @@ export function validateWorkflowGraph(
     }
   }
 
-  const starter = starts[0]
-  if (starter) {
+  if (roots.length > 0) {
     const visited = new Set<string>()
-    const queue = [starter.id]
+    const queue = roots.map((node) => node.id)
     while (queue.length > 0) {
       const id = queue.shift()!
       if (visited.has(id)) continue
@@ -711,11 +745,14 @@ export function normalizeWorkflowGraph(raw: unknown): WorkflowNormalizeResult {
   const nodes: YdWorkflowNode[] = []
   for (const item of rawNodes.slice(0, GRAPH_LIMITS.nodes)) {
     if (!isRecord(item) || typeof item.id !== 'string' || typeof item.type !== 'string') continue
-    if (nodeIds.has(item.id)) continue
-    nodeIds.add(item.id)
+    // Truncate first so deduplication and edge references use the stored id.
+    // 先截断，确保去重与边引用使用实际存储的 ID。
+    const id = item.id.slice(0, 128)
+    if (!id || nodeIds.has(id)) continue
+    nodeIds.add(id)
     const position = isRecord(item.position) ? item.position : {}
     nodes.push({
-      id: item.id.slice(0, 128),
+      id,
       type: item.type.slice(0, 64),
       title: typeof item.title === 'string' ? item.title.slice(0, 200) : item.type,
       position: {
@@ -727,21 +764,22 @@ export function normalizeWorkflowGraph(raw: unknown): WorkflowNormalizeResult {
     })
   }
   const edges: YdWorkflowEdge[] = []
+  const edgeIds = new Set<string>()
   for (const item of rawEdges.slice(0, GRAPH_LIMITS.edges)) {
-    if (
-      !isRecord(item) ||
-      typeof item.source !== 'string' ||
-      typeof item.target !== 'string' ||
-      !nodeIds.has(item.source) ||
-      !nodeIds.has(item.target)
-    ) {
+    if (!isRecord(item) || typeof item.source !== 'string' || typeof item.target !== 'string') {
       continue
     }
+    const source = item.source.slice(0, 128)
+    const target = item.target.slice(0, 128)
+    if (!nodeIds.has(source) || !nodeIds.has(target)) continue
+    let id = typeof item.id === 'string' && item.id ? item.id.slice(0, 128) : ''
+    if (!id || edgeIds.has(id)) id = createWorkflowId('edge')
+    edgeIds.add(id)
     edges.push({
-      id: typeof item.id === 'string' ? item.id.slice(0, 128) : createWorkflowId('edge'),
-      source: item.source,
+      id,
+      source,
+      target,
       sourcePort: typeof item.sourcePort === 'string' ? item.sourcePort : 'out',
-      target: item.target,
       targetPort: typeof item.targetPort === 'string' ? item.targetPort : 'in',
       arrow:
         item.arrow === 'none' || item.arrow === 'both' || item.arrow === 'end'
@@ -831,6 +869,8 @@ export interface RunWorkflowOptions {
   signal?: AbortSignal
   onEvent?: (event: YdWorkflowRunEvent) => void
   maxParallel?: number
+  /** Node catalog used for validation and branch ports. | 用于校验与分支端口解析的节点目录。 */
+  definitions?: readonly YdWorkflowNodeDefinition[]
 }
 
 async function defaultExecutor(context: YdWorkflowExecutionContext): Promise<YdWorkflowNodeResult> {
@@ -853,24 +893,28 @@ export async function runWorkflowGraph(
 ): Promise<YdWorkflowRunResult> {
   const startedAt = Date.now()
   const emit = options.onEvent ?? (() => undefined)
-  const issues = validateWorkflowGraph(graph)
-  const cycle = issues.find((issue) => issue.code === 'cycle')
-  if (cycle) {
+  const definitions = options.definitions ?? BUILTIN_WORKFLOW_NODES
+  const issues = validateWorkflowGraph(graph, definitions)
+  // Structural errors block execution, not only cycles. | 结构错误阻断执行，而不仅是环路。
+  const blocking = issues.find((issue) => issue.severity === 'error')
+  if (blocking) {
     const result: YdWorkflowRunResult = {
       status: 'failed',
       nodes: {},
       startedAt,
       finishedAt: Date.now(),
-      error: cycle.messageKey,
+      error: blocking.messageKey,
     }
-    emit({ type: 'error', message: cycle.messageKey, result })
+    emit({ type: 'error', message: blocking.messageKey, result })
     return result
   }
   const levels = topologicalLevels(graph) ?? []
   const nodeMap = new Map(graph.nodes.map((node) => [node.id, node]))
   const outgoing = new Map<string, YdWorkflowEdge[]>()
+  const incoming = new Map<string, YdWorkflowEdge[]>()
   for (const edge of graph.edges) {
     outgoing.set(edge.source, [...(outgoing.get(edge.source) ?? []), edge])
+    incoming.set(edge.target, [...(incoming.get(edge.target) ?? []), edge])
   }
   const activeEdges = new Set<string>()
   const results: Record<string, YdWorkflowNodeResult> = {}
@@ -886,9 +930,12 @@ export async function runWorkflowGraph(
   const runNode = async (nodeId: string): Promise<void> => {
     const node = nodeMap.get(nodeId)
     if (!node || failed) return
-    const incomingEdges = graph.edges.filter((edge) => edge.target === nodeId)
+    const incomingEdges = incoming.get(nodeId) ?? []
     const isRoot = node.type === 'start' || node.type === 'webhook'
-    if (!isRoot && incomingEdges.length > 0 && !incomingEdges.some((edge) => activeEdges.has(edge.id))) {
+    // Non-root nodes run only when at least one incoming edge is active. A node with no
+    // incoming edge is unreachable unless it is a trigger, so it must be skipped.
+    // 非根节点仅在至少一条入边激活时执行；无入边的节点不可达（触发器除外），必须跳过。
+    if (!isRoot && !incomingEdges.some((edge) => activeEdges.has(edge.id))) {
       results[nodeId] = { status: 'skipped' }
       emit({ type: 'node-skip', nodeId, status: 'skipped' })
       return
@@ -912,7 +959,7 @@ export async function runWorkflowGraph(
         return
       }
       if (status === 'success') {
-        const definition = getWorkflowNodeDefinition(node.type)
+        const definition = getWorkflowNodeDefinition(node.type, definitions)
         const allPorts = definition?.outputs.map((port) => port.id) ?? ['out']
         const branches =
           output.branch === undefined

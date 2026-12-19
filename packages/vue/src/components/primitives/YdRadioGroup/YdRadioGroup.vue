@@ -4,6 +4,8 @@
  * 使用原生 name 分组并提供可访问图例的单选组。
  */
 import { computed, useId } from 'vue'
+import { useYdControlSize } from '../../../config'
+import type { YdSize } from '../../../types'
 import YdRadio from '../YdRadio/YdRadio.vue'
 
 type RadioValue = string | number | boolean
@@ -19,6 +21,7 @@ const props = withDefaults(
   defineProps<{
     options: RadioOption[]
     label?: string
+    size?: YdSize
     hideLabel?: boolean
     name?: string
     direction?: 'row' | 'column'
@@ -27,6 +30,7 @@ const props = withDefaults(
   }>(),
   {
     label: '',
+    size: undefined,
     hideLabel: false,
     name: undefined,
     direction: 'column',
@@ -38,12 +42,13 @@ const props = withDefaults(
 const model = defineModel<RadioValue>()
 const emit = defineEmits<{ change: [value: RadioValue] }>()
 const autoId = useId()
+const resolvedSize = useYdControlSize(() => props.size)
 const labelId = computed(() => `yd-radio-group-${autoId}`)
 const groupName = computed(() => props.name ?? `yd-radio-group-${autoId}`)
 </script>
 
 <template>
-  <fieldset class="m-0 min-w-0 border-0 p-0" :disabled="disabled">
+  <fieldset class="m-0 min-w-0 border-0 p-0" :data-size="resolvedSize" :disabled="disabled">
     <legend
       v-if="label || $slots.label"
       :id="labelId"

@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, useState, type UIEvent } from 'react'
 import { YdButton, YdInput, YdSelect, YdSwitch } from './primitives'
 import { YdIcon } from './icon'
 import { useYdI18n } from './provider'
+import { applyYdStyle, useYdDomStyle } from './style'
 import { useVirtualizer } from './useVirtualizer'
 
 export interface YdLogViewerProps {
@@ -58,6 +59,9 @@ export function YdLogViewer({
   const [level, setLevel] = useState<YdLogLevel | 'all'>('all')
   const [internalFollow, setInternalFollow] = useState(true)
   const [pausedAt, setPausedAt] = useState(0)
+  // Monotonic receive counter: unlike filtered.length it keeps growing after maxEntries caps.
+  // 单调接收计数：达到 maxEntries 截断后仍继续增长，与 filtered.length 不同。
+  const [receivedCount, setReceivedCount] = useState(0)
   const controllerRef = useRef<LogStreamController | null>(null)
   const follow = controlledFollow ?? internalFollow
   const setFollow = (value: boolean) => {
@@ -70,6 +74,8 @@ export function YdLogViewer({
     setStreamEntries([])
     setStreamError('')
     setStatus('idle')
+    setReceivedCount(0)
+    setPausedAt(0)
     if (!source?.url) return
     const controller = createLogStream(source)
     controllerRef.current = controller
@@ -86,6 +92,7 @@ export function YdLogViewer({
         const next = [...list, ...batch]
         return next.length > maxEntries ? next.slice(next.length - maxEntries) : next
       })
+      setReceivedCount((count) => count + batch.length)
     }
     const onEntry = (entry: YdLogEntry) => {
       pending.push(entry)
@@ -107,6 +114,8 @@ export function YdLogViewer({
         }
         pending = []
         setStreamEntries([])
+        setReceivedCount(0)
+        setPausedAt(0)
       }),
     ]
     return () => {
@@ -139,7 +148,9 @@ export function YdLogViewer({
     estimateSize: rowHeight,
     overscan: 8,
   })
-  const newCount = follow ? 0 : Math.max(0, filtered.length - pausedAt)
+  useYdDomStyle(containerRef, { height })
+  const progress = source ? receivedCount : filtered.length
+  const newCount = follow ? 0 : Math.max(0, progress - pausedAt)
   const streamingState =
     streaming !== undefined
       ? streaming
@@ -150,7 +161,7 @@ export function YdLogViewer({
     const element = containerRef.current
     if (!element) return
     element.scrollTop = element.scrollHeight
-  }, [filtered.length, follow, containerRef])
+  }, [progress, filtered.length, follow, containerRef])
 
   const handleScroll = (event: UIEvent<HTMLElement>) => {
     onScroll(event)
@@ -159,7 +170,7 @@ export function YdLogViewer({
     const distance = element.scrollHeight - element.scrollTop - element.clientHeight
     if (follow && distance > 12) {
       setFollow(false)
-      setPausedAt(filtered.length)
+      setPausedAt(progress)
     }
   }
 
@@ -222,11 +233,14 @@ export function YdLogViewer({
         </div>
       </header>
       {streamError && <p className="border-b border-border bg-danger-soft px-3 py-2 text-xs text-danger" role="alert">{streamError}</p>}
-      <div ref={containerRef} className="yd-log-body" style={{ height }} role="log" aria-label={ariaLabel || title || t('log.title')} onScroll={handleScroll}>
+      <div ref={containerRef} className="yd-log-body" role="log" aria-label={ariaLabel || title || t('log.title')} onScroll={handleScroll}>
         {filtered.length === 0 ? (
           <div className="py-10 text-center text-sm text-subtle" role="status">{t('log.empty')}</div>
         ) : (
-          <div className="yd-log-inner" style={{ height: `${totalSize}px` }}>
+          <div
+            className="yd-log-inner"
+            ref={(node) => applyYdStyle(node, { height: `${totalSize}px` })}
+          >
             {virtualItems.map((item) => {
               const entry = filtered[item.index]
               if (!entry) return null
@@ -236,7 +250,12 @@ export function YdLogViewer({
                   className="yd-log-row"
                   data-virtual="true"
                   data-level={entry.level}
-                  style={{ transform: `translateY(${item.start}px)`, height: `${item.size}px` }}
+                  ref={(node) =>
+                    applyYdStyle(node, {
+                      transform: `translateY(${item.start}px)`,
+                      height: `${item.size}px`,
+                    })
+                  }
                 >
                   <span className="yd-log-time">{formatTime(entry.timestamp, true)}</span>
                   <span className="yd-log-level">{String(entry.level).toUpperCase()}</span>

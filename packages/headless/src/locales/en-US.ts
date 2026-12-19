@@ -1,589 +1,557 @@
 /*
- * English dictionary. Keys match zh-CN exactly; values stay single-language.
- * 英文词表。键与 zh-CN 完全一致；值保持单一语言。
+ * English (US) dictionary.
+ * Values align by index with YD_MESSAGE_KEYS in messages.ts; do not reorder entries.
+ * 美式英语词表。
+ * 值顺序与 messages.ts 中的 YD_MESSAGE_KEYS 一一对应，请勿调整顺序。
  */
-export const enUS = {
-  // Common
-  'common.loading': 'Loading…',
-  'common.retry': 'Retry',
-  'common.cancel': 'Cancel',
-  'common.confirm': 'Confirm',
-  'common.save': 'Save',
-  'common.close': 'Close',
-  'common.clear': 'Clear',
-  'common.search': 'Search',
-  'common.no_results': 'No results',
-  'common.optional': 'Optional',
-  'common.required': 'Required',
-  'common.select': 'Select',
-  'common.selected': 'Selected',
-  'common.all': 'All',
-  'common.none': 'None',
-  'common.more': 'More',
-  'common.actions': 'Actions',
-  'common.apply': 'Apply',
-  'common.reset': 'Reset',
-  'common.back': 'Back',
-  'common.next': 'Next',
-  'common.finish': 'Finish',
-  'common.previous': 'Previous',
-  'common.open': 'Open',
-  'common.copy': 'Copy',
-  'common.copied': 'Copied',
-  'common.copy_failed': 'Copy failed',
-  'common.download': 'Download',
-  'common.upload': 'Upload',
-  'common.today': 'Today',
-  'common.now': 'Now',
-  'common.empty_value': '—',
-  'common.unknown': 'Unknown',
-  'common.dismiss': 'Dismiss',
-  'common.expand': 'Expand',
-  'common.collapse': 'Collapse',
-  'common.enabled': 'Enabled',
-  'common.disabled': 'Disabled',
-  'common.readonly': 'Read only',
-  'common.error': 'Error',
-  'common.success': 'Success',
-  'common.warning': 'Warning',
-  'common.info': 'Info',
-  'common.page': 'Page',
-  'common.total': '{count} total',
-  'common.count': '{count} items',
-  'common.minutes': 'minutes',
-  'common.seconds': 'seconds',
-  'common.hours': 'hours',
-  'common.days': 'days',
-  'common.character_count': '{count}/{max}',
-  'common.operation_succeeded': 'Operation completed',
-  'common.operation_failed': 'Operation failed',
-  'common.required_hint': 'This field is required',
-  'common.keyboard_hint': 'Use arrow keys to navigate and Enter to confirm',
+import { YD_MESSAGE_KEYS } from './messages.js'
 
-  // States
-  'state.empty_title': 'No data',
-  'state.empty_description': 'There is nothing to show right now.',
-  'state.error_title': 'Unable to load',
-  'state.error_description': 'Try again later or contact your administrator.',
-  'state.unauthorized_title': 'Access denied',
-  'state.unauthorized_description': 'Your account cannot view this content.',
-  'state.partial_title': 'Some data is unavailable',
-  'state.partial_description': 'Available data is shown; some sources failed to load.',
-  'state.loading': 'Loading…',
-  'state.no_data': 'No data',
+const SEP = "\u0001"
+const values = "Loading…\u0001Retry\u0001Cancel\u0001Confirm\u0001Save\u0001Close\u0001Clear\u0001Search\u0001No results\u0001Optional\u0001Required\u0001Select\u0001Selected\u0001All\u0001None\u0001More\u0001Actions\u0001Apply\u0001Reset\u0001Back\u0001Next\u0001Finish\u0001Previous\u0001Open\u0001Copy\u0001Copied\u0001Copy failed\u0001Download\u0001Upload\u0001Today\u0001Now\u0001—\u0001Unknown\u0001Dismiss\u0001Expand\u0001Collapse\u0001Enabled\u0001Disabled\u0001Read only\u0001Error\u0001Success\u0001Warning\u0001Info\u0001Page\u0001{count} total\u0001{count} items\u0001minutes\u0001seconds\u0001hours\u0001days\u0001{count}/{max}\u0001Operation completed\u0001Operation failed\u0001This field is required\u0001Use arrow keys to navigate and Enter to confirm\u0001No data\u0001There is nothing to show right now.\u0001Unable to load\u0001Try again later or contact your administrator.\u0001Access denied\u0001Your account cannot view this content.\u0001Some data is unavailable\u0001Available data is shown; some sources failed to load.\u0001Loading…\u0001No data\u0001Enter a value\u0001Search…\u0001Clear input\u0001Show password\u0001Hide password\u0001The value is invalid\u0001Maximum length reached\u0001Select an option\u0001Type to search…\u0001No options\u0001Loading options…\u0001Clear selection\u0001Multiple selection\u0001Remove {label}\u0001{count} selected\u0001Create “{value}”\u0001On\u0001Off\u0001Select all\u0001Partially selected\u0001Radio group\u0001Select a time\u0001Hour\u0001Minute\u0001Second\u0001Now\u0001Invalid time\u0001AM\u0001PM\u0001Select a date\u0001Today\u0001Clear date\u0001Previous month\u0001Next month\u0001Choose month\u0001Choose year\u0001Date\u0001Pagination\u0001Previous page\u0001Next page\u0001First page\u0001Last page\u0001Page {page}\u0001Go to\u0001{total} total\u0001{size} per page\u0001Items per page\u0001Page {page} of {pageCount}\u0001{start}–{end} of {total}\u0001Page\u0001{page}/{pageCount}\u0001Data table\u0001Select all rows\u0001Select this row\u0001Sort ascending\u0001Sort descending\u0001Clear sorting\u0001No records\u0001Adjust filters or add a record and try again.\u0001Loading table…\u0001No.\u0001Columns\u0001Show or hide columns\u0001Resize column\u0001Virtual scrolling enabled, {count} rows\u0001Select at least one column\u0001Expand row\u0001Collapse row\u0001{count} rows\u0001{count} selected\u0001Clear selection\u0001Sticky header\u0001Log output\u0001Live\u0001Closed\u0001Follow output\u0001Follow paused\u0001Clear logs\u0001{count} lines\u0001No logs yet\u0001Filter logs…\u0001Log level\u0001All levels\u0001Scroll to bottom\u0001Export logs\u0001Reconnect\u0001Connected\u0001Disconnected\u0001Connecting…\u0001Log stream error\u0001Wrap lines\u0001Time\u0001Message\u0001Jump to latest\u0001{count} new lines\u0001Step {step}\u0001Step {step} of {total}\u0001Next\u0001Back\u0001Finish\u0001Skip\u0001Optional step\u0001Completed\u0001This step needs attention\u0001{percent}% complete\u0001Step wizard\u0001Breadcrumb\u0001Application layout\u0001Open sidebar\u0001Close sidebar\u0001Skip to main content\u0001More tabs\u0001Close tab\u0001Tab list\u0001Tabs\u0001Expand\u0001Collapse\u0001Loading…\u0001No nodes\u0001Search nodes…\u0001Select node\u0001Check\u0001Uncheck\u0001Partially checked\u0001Level {level}\u0001Tree menu\u0001Main navigation\u0001Collapse navigation\u0001Expand navigation\u0001Open menu\u0001Close menu\u0001Current page\u0001Navigation group\u0001Menu\u0001More actions\u0001Submenu\u0001No menu items\u0001Close dialog\u0001Dialog\u0001Close drawer\u0001Drawer\u0001Close popover\u0001Popover\u0001Tooltip\u0001Confirm action\u0001This action cannot be undone. Continue?\u0001Copy text\u0001Copy image\u0001Copy\u0001Copied\u0001Copy failed\u0001Download copy\u0001Language\u0001简体中文\u0001English\u0001Switch language\u0001Current language: {locale}\u0001Theme\u0001Light\u0001Dark\u0001System\u0001Switch theme\u0001Current theme: {theme}\u0001Sign out\u0001Sign out?\u0001You will need to sign in again to continue.\u0001Sign out\u0001Tenant\u0001Switch tenant\u0001Search tenants…\u0001No tenants available\u0001Current tenant\u0001Loading tenants…\u0001Available\u0001Selected\u0001Search available…\u0001Search selected…\u0001Add\u0001Add all\u0001Remove\u0001Remove all\u0001No items\u0001{count} selected\u0001Transfer selection\u0001Markdown editor\u0001Preview\u0001Edit\u0001Split\u0001Full screen\u0001Exit full screen\u0001Bold\u0001Italic\u0001Strikethrough\u0001Heading\u0001Quote\u0001Inline code\u0001Code block\u0001Link\u0001Image\u0001Bullet list\u0001Numbered list\u0001Table\u0001Tab indents; press Esc then Tab to leave\u0001Formula\u0001Inline formula\u0001Block formula\u0001Horizontal rule\u0001Undo\u0001Redo\u0001{count} words\u0001{count} characters\u0001Write Markdown with formulas and tables…\u0001Preview appears here\u0001Unsafe content was removed\u0001Image URL\u0001Link URL\u0001Enter LaTeX, for example E=mc^2\u0001Formatting toolbar\u0001Rendered preview\u0001Copy code\u0001Copy diagram source\u0001Export SVG\u0001Copied\u0001Export failed\u0001Chart\u0001No chart data\u0001Legend\u0001{label}: {value}\u0001X axis\u0001Y axis\u0001Series\u0001Loading chart…\u0001Progress\u0001In progress\u0001{percent}%\u0001Complete\u0001Type a command or search…\u0001No matching commands\u0001Arrow keys to navigate, Enter to run, Esc to close\u0001Navigate\u0001Run\u0001Close command palette\u0001Dismiss notification\u0001Workflow designer\u0001Node palette\u0001Workflow canvas\u0001Node properties\u0001Nodes\u0001Connections\u0001Validate\u0001Validation passed\u0001Validation failed\u0001{count} errors\u0001{count} warnings\u0001Zoom in\u0001Zoom out\u0001Fit to canvas\u0001Reset zoom\u0001Undo\u0001Redo\u0001Auto layout\u0001Save\u0001Load\u0001Run\u0001Stop\u0001Running\u0001Succeeded\u0001Failed\u0001Idle\u0001Skipped\u0001Select a node to inspect its properties\u0001No node selected\u0001Node title\u0001Node type\u0001Node configuration\u0001Delete\u0001Duplicate node\u0001Rename\u0001Add node\u0001Drag a node onto the canvas, or click to add\u0001The workflow contains a cycle and cannot run\u0001Node “{name}” is not connected\u0001A start node is required\u0001An end node is required\u0001Unsupported node type: {type}\u0001This connection violates port constraints\u0001Drag from a port to connect nodes\u0001The workflow structure is valid\u0001Read-only mode\u0001Execution log\u0001Workflow execution started\u0001Workflow execution finished\u0001Workflow execution failed: {message}\u0001Node “{name}” completed\u0001Search nodes…\u0001Triggers\u0001Actions\u0001Logic\u0001AI\u0001Human\u0001Input / output\u0001Import JSON\u0001Export JSON\u0001Invalid JSON\u0001Complete the node configuration\u0001Connection\u0001Connection properties\u0001Arrowheads\u0001No arrows\u0001Single arrow\u0001Double arrow\u0001Animated data flow\u0001Ticked dashes show the direction of data flow\u0001Delete connection\u0001Select a connection to inspect it\u0001Minimap\u0001Shortcuts\u0001Help\u0001Wheel to zoom, drag to pan, Delete to remove selection\u0001Status\u0001Duration\u0001Attempts\u0001Retry node\u0001Skip node\u0001Stop execution\u0001Delete the {count} selected nodes?\u0001Unsaved changes\u0001Template\u0001Canvas is empty\u0001Drag a node from the left palette to start\u0001Parallel\u0001Condition\u0001Loop\u0001Start\u0001End\u0001Agent\u0001Tool call\u0001Human approval\u0001Delay\u0001Webhook\u0001Transform\u0001Inputs\u0001Outputs\u0001Required\u0001Select a node to edit its parameters\u0001Workflow JSON exported\u0001Workflow imported\u0001Fix validation errors before running\u0001Yes\u0001No\u0001Branch A\u0001Branch B\u0001Approved\u0001Rejected\u0001Custom node\u0001Name\u0001Parameters (JSON)\u0001Expression\u0001Loop condition\u0001Max iterations\u0001Agent\u0001Prompt\u0001Model\u0001Temperature\u0001Tool\u0001Arguments (JSON)\u0001Timeout (seconds)\u0001Retries\u0001Approver role\u0001Approval instructions\u0001Delay (milliseconds)\u0001URL\u0001Method\u0001The workflow has no start node\u0001A workflow can only have one start node\u0001The workflow has no end node\u0001Unknown node type: {type}\u0001Node “{node}” is missing required field: {field}\u0001Node “{node}” has invalid JSON in {field}\u0001Node type {type} allows at most {max} instances\u0001A connection references a missing node\u0001A node cannot connect to itself\u0001Duplicate connection\u0001Duplicate node id: {id}\u0001Duplicate edge id: {id}\u0001A connection references a missing port\u0001Port data types are incompatible\u0001This input port allows at most {max} connections\u0001Node has no outgoing connection\u0001Node has no incoming connection\u0001Node “{name}” is unreachable from the start node\u0001The workflow contains a cycle\u0001AI conversation\u0001Start a new conversation\u0001Ask a question, attach a file, or choose a suggestion below.\u0001Write a message. Enter to send, Shift+Enter for a new line…\u0001Send\u0001Stop generating\u0001Regenerate\u0001Copy message\u0001Message copied\u0001Helpful response\u0001Unhelpful response\u0001Add attachment\u0001Remove attachment {name}\u0001You\u0001AI assistant\u0001System\u0001Tool\u0001Thinking…\u0001Deep thinking\u0001Deep thinking enabled\u0001Deep thinking disabled\u0001Thinking deeply…\u0001Generating…\u0001Scroll to latest message\u0001Suggested prompts\u0001Clear conversation\u0001New conversation\u0001Text, images and PDF supported\u0001AI can make mistakes. Verify important information.\u0001Failed to generate a response\u0001Retry\u0001{count} messages\u0001Delete message\u0001Edit message\u0001Save changes\u0001Cancel editing\u0001Reasoning\u0001Sources\u0001Attachments\u0001Enter to send, Shift+Enter for a new line\u0001Enter to send\u0001Stop generating\u0001Enter a message before sending\u0001Model\u0001Token usage\u0001A2UI surface\u0001Rendering interface…\u0001Waiting for the agent to create a surface\u0001The agent's interface will appear here.\u0001Invalid A2UI message\u0001Unsupported component: {type}\u0001Action failed, please try again\u0001Submit\u0001Cancel\u0001Required\u0001Optional\u0001Select\u0001Search…\u0001No options\u0001Date\u0001Time\u0001Yes\u0001No\u0001Slider\u0001Series {index}\u0001Slider\u0001Remove\u0001Request ID: {id}\u0001Image provided by the agent\u0001Close modal\u0001Tabs\u0001Choice\u0001Text field\u0001Checkbox\u0001Button\u0001List\u0001Card\u0001Divider\u0001Audio\u0001Video\u0001Component references are cyclic or too deep; rendering stopped.".split(SEP)
 
-  // Inputs
-  'input.placeholder': 'Enter a value',
-  'input.search_placeholder': 'Search…',
-  'input.clear': 'Clear input',
-  'input.show_password': 'Show password',
-  'input.hide_password': 'Hide password',
-  'input.invalid': 'The value is invalid',
-  'input.maxlength_reached': 'Maximum length reached',
+type EnUSMessages = {
+  readonly "common.loading": "Loading…"
+  readonly "common.retry": "Retry"
+  readonly "common.cancel": "Cancel"
+  readonly "common.confirm": "Confirm"
+  readonly "common.save": "Save"
+  readonly "common.close": "Close"
+  readonly "common.clear": "Clear"
+  readonly "common.search": "Search"
+  readonly "common.no_results": "No results"
+  readonly "common.optional": "Optional"
+  readonly "common.required": "Required"
+  readonly "common.select": "Select"
+  readonly "common.selected": "Selected"
+  readonly "common.all": "All"
+  readonly "common.none": "None"
+  readonly "common.more": "More"
+  readonly "common.actions": "Actions"
+  readonly "common.apply": "Apply"
+  readonly "common.reset": "Reset"
+  readonly "common.back": "Back"
+  readonly "common.next": "Next"
+  readonly "common.finish": "Finish"
+  readonly "common.previous": "Previous"
+  readonly "common.open": "Open"
+  readonly "common.copy": "Copy"
+  readonly "common.copied": "Copied"
+  readonly "common.copy_failed": "Copy failed"
+  readonly "common.download": "Download"
+  readonly "common.upload": "Upload"
+  readonly "common.today": "Today"
+  readonly "common.now": "Now"
+  readonly "common.empty_value": "—"
+  readonly "common.unknown": "Unknown"
+  readonly "common.dismiss": "Dismiss"
+  readonly "common.expand": "Expand"
+  readonly "common.collapse": "Collapse"
+  readonly "common.enabled": "Enabled"
+  readonly "common.disabled": "Disabled"
+  readonly "common.readonly": "Read only"
+  readonly "common.error": "Error"
+  readonly "common.success": "Success"
+  readonly "common.warning": "Warning"
+  readonly "common.info": "Info"
+  readonly "common.page": "Page"
+  readonly "common.total": "{count} total"
+  readonly "common.count": "{count} items"
+  readonly "common.minutes": "minutes"
+  readonly "common.seconds": "seconds"
+  readonly "common.hours": "hours"
+  readonly "common.days": "days"
+  readonly "common.character_count": "{count}/{max}"
+  readonly "common.operation_succeeded": "Operation completed"
+  readonly "common.operation_failed": "Operation failed"
+  readonly "common.required_hint": "This field is required"
+  readonly "common.keyboard_hint": "Use arrow keys to navigate and Enter to confirm"
+  readonly "state.empty_title": "No data"
+  readonly "state.empty_description": "There is nothing to show right now."
+  readonly "state.error_title": "Unable to load"
+  readonly "state.error_description": "Try again later or contact your administrator."
+  readonly "state.unauthorized_title": "Access denied"
+  readonly "state.unauthorized_description": "Your account cannot view this content."
+  readonly "state.partial_title": "Some data is unavailable"
+  readonly "state.partial_description": "Available data is shown; some sources failed to load."
+  readonly "state.loading": "Loading…"
+  readonly "state.no_data": "No data"
+  readonly "input.placeholder": "Enter a value"
+  readonly "input.search_placeholder": "Search…"
+  readonly "input.clear": "Clear input"
+  readonly "input.show_password": "Show password"
+  readonly "input.hide_password": "Hide password"
+  readonly "input.invalid": "The value is invalid"
+  readonly "input.maxlength_reached": "Maximum length reached"
+  readonly "select.placeholder": "Select an option"
+  readonly "select.search_placeholder": "Type to search…"
+  readonly "select.no_options": "No options"
+  readonly "select.loading": "Loading options…"
+  readonly "select.clear": "Clear selection"
+  readonly "select.multiple": "Multiple selection"
+  readonly "select.remove": "Remove {label}"
+  readonly "select.selected_count": "{count} selected"
+  readonly "select.create": "Create “{value}”"
+  readonly "switch.on": "On"
+  readonly "switch.off": "Off"
+  readonly "checkbox.select_all": "Select all"
+  readonly "checkbox.indeterminate": "Partially selected"
+  readonly "radio.group": "Radio group"
+  readonly "time.placeholder": "Select a time"
+  readonly "time.hour": "Hour"
+  readonly "time.minute": "Minute"
+  readonly "time.second": "Second"
+  readonly "time.now": "Now"
+  readonly "time.invalid": "Invalid time"
+  readonly "time.meridiem_am": "AM"
+  readonly "time.meridiem_pm": "PM"
+  readonly "date.placeholder": "Select a date"
+  readonly "date.today": "Today"
+  readonly "date.clear": "Clear date"
+  readonly "date.previous_month": "Previous month"
+  readonly "date.next_month": "Next month"
+  readonly "date.choose_month": "Choose month"
+  readonly "date.choose_year": "Choose year"
+  readonly "date.label": "Date"
+  readonly "pagination.label": "Pagination"
+  readonly "pagination.previous": "Previous page"
+  readonly "pagination.next": "Next page"
+  readonly "pagination.first": "First page"
+  readonly "pagination.last": "Last page"
+  readonly "pagination.page": "Page {page}"
+  readonly "pagination.goto": "Go to"
+  readonly "pagination.total": "{total} total"
+  readonly "pagination.page_size": "{size} per page"
+  readonly "pagination.items_per_page": "Items per page"
+  readonly "pagination.current": "Page {page} of {pageCount}"
+  readonly "pagination.range": "{start}–{end} of {total}"
+  readonly "pagination.jump_placeholder": "Page"
+  readonly "pagination.simple": "{page}/{pageCount}"
+  readonly "table.caption": "Data table"
+  readonly "table.select_all": "Select all rows"
+  readonly "table.select_row": "Select this row"
+  readonly "table.sort_asc": "Sort ascending"
+  readonly "table.sort_desc": "Sort descending"
+  readonly "table.clear_sort": "Clear sorting"
+  readonly "table.empty_title": "No records"
+  readonly "table.empty_description": "Adjust filters or add a record and try again."
+  readonly "table.loading": "Loading table…"
+  readonly "table.row_number": "No."
+  readonly "table.column_settings": "Columns"
+  readonly "table.toggle_columns": "Show or hide columns"
+  readonly "table.resize_column": "Resize column"
+  readonly "table.virtual_hint": "Virtual scrolling enabled, {count} rows"
+  readonly "table.no_columns": "Select at least one column"
+  readonly "table.expand_row": "Expand row"
+  readonly "table.collapse_row": "Collapse row"
+  readonly "table.total_rows": "{count} rows"
+  readonly "table.selected_rows": "{count} selected"
+  readonly "table.clear_selection": "Clear selection"
+  readonly "table.sticky_header": "Sticky header"
+  readonly "log.title": "Log output"
+  readonly "log.streaming": "Live"
+  readonly "log.closed": "Closed"
+  readonly "log.follow": "Follow output"
+  readonly "log.paused": "Follow paused"
+  readonly "log.clear": "Clear logs"
+  readonly "log.count": "{count} lines"
+  readonly "log.empty": "No logs yet"
+  readonly "log.search": "Filter logs…"
+  readonly "log.level": "Log level"
+  readonly "log.level_all": "All levels"
+  readonly "log.auto_scroll": "Scroll to bottom"
+  readonly "log.export": "Export logs"
+  readonly "log.reconnect": "Reconnect"
+  readonly "log.connected": "Connected"
+  readonly "log.disconnected": "Disconnected"
+  readonly "log.connecting": "Connecting…"
+  readonly "log.error": "Log stream error"
+  readonly "log.wrap": "Wrap lines"
+  readonly "log.timestamp": "Time"
+  readonly "log.message": "Message"
+  readonly "log.jump_to_latest": "Jump to latest"
+  readonly "log.new_lines": "{count} new lines"
+  readonly "wizard.step": "Step {step}"
+  readonly "wizard.of": "Step {step} of {total}"
+  readonly "wizard.next": "Next"
+  readonly "wizard.back": "Back"
+  readonly "wizard.finish": "Finish"
+  readonly "wizard.skip": "Skip"
+  readonly "wizard.optional": "Optional step"
+  readonly "wizard.completed": "Completed"
+  readonly "wizard.error": "This step needs attention"
+  readonly "wizard.progress": "{percent}% complete"
+  readonly "wizard.label": "Step wizard"
+  readonly "breadcrumb.label": "Breadcrumb"
+  readonly "layout.label": "Application layout"
+  readonly "layout.open_sidebar": "Open sidebar"
+  readonly "layout.close_sidebar": "Close sidebar"
+  readonly "layout.skip_to_content": "Skip to main content"
+  readonly "tabs.more": "More tabs"
+  readonly "tabs.close": "Close tab"
+  readonly "tabs.list": "Tab list"
+  readonly "tabs.label": "Tabs"
+  readonly "tree.expand": "Expand"
+  readonly "tree.collapse": "Collapse"
+  readonly "tree.loading": "Loading…"
+  readonly "tree.empty": "No nodes"
+  readonly "tree.search": "Search nodes…"
+  readonly "tree.select": "Select node"
+  readonly "tree.check": "Check"
+  readonly "tree.uncheck": "Uncheck"
+  readonly "tree.indeterminate": "Partially checked"
+  readonly "tree.level": "Level {level}"
+  readonly "tree.label": "Tree menu"
+  readonly "nav.label": "Main navigation"
+  readonly "nav.collapse": "Collapse navigation"
+  readonly "nav.expand": "Expand navigation"
+  readonly "nav.open": "Open menu"
+  readonly "nav.close": "Close menu"
+  readonly "nav.current": "Current page"
+  readonly "nav.group": "Navigation group"
+  readonly "menu.label": "Menu"
+  readonly "menu.more": "More actions"
+  readonly "menu.submenu": "Submenu"
+  readonly "menu.empty": "No menu items"
+  readonly "dialog.close": "Close dialog"
+  readonly "dialog.title": "Dialog"
+  readonly "drawer.close": "Close drawer"
+  readonly "drawer.title": "Drawer"
+  readonly "popover.close": "Close popover"
+  readonly "popover.label": "Popover"
+  readonly "tooltip.label": "Tooltip"
+  readonly "confirm.title": "Confirm action"
+  readonly "confirm.description": "This action cannot be undone. Continue?"
+  readonly "copy.text": "Copy text"
+  readonly "copy.image": "Copy image"
+  readonly "copy.copy": "Copy"
+  readonly "copy.success": "Copied"
+  readonly "copy.failed": "Copy failed"
+  readonly "copy.download": "Download copy"
+  readonly "locale.label": "Language"
+  readonly "locale.zh_cn": "简体中文"
+  readonly "locale.en_us": "English"
+  readonly "locale.switch": "Switch language"
+  readonly "locale.current": "Current language: {locale}"
+  readonly "theme.label": "Theme"
+  readonly "theme.light": "Light"
+  readonly "theme.dark": "Dark"
+  readonly "theme.system": "System"
+  readonly "theme.switch": "Switch theme"
+  readonly "theme.current": "Current theme: {theme}"
+  readonly "logout.label": "Sign out"
+  readonly "logout.confirm_title": "Sign out?"
+  readonly "logout.confirm_description": "You will need to sign in again to continue."
+  readonly "logout.confirm": "Sign out"
+  readonly "tenant.label": "Tenant"
+  readonly "tenant.switch": "Switch tenant"
+  readonly "tenant.search": "Search tenants…"
+  readonly "tenant.empty": "No tenants available"
+  readonly "tenant.current": "Current tenant"
+  readonly "tenant.loading": "Loading tenants…"
+  readonly "transfer.source": "Available"
+  readonly "transfer.target": "Selected"
+  readonly "transfer.search_source": "Search available…"
+  readonly "transfer.search_target": "Search selected…"
+  readonly "transfer.add": "Add"
+  readonly "transfer.add_all": "Add all"
+  readonly "transfer.remove": "Remove"
+  readonly "transfer.remove_all": "Remove all"
+  readonly "transfer.empty": "No items"
+  readonly "transfer.selected": "{count} selected"
+  readonly "transfer.label": "Transfer selection"
+  readonly "markdown.editor": "Markdown editor"
+  readonly "markdown.preview": "Preview"
+  readonly "markdown.edit": "Edit"
+  readonly "markdown.split": "Split"
+  readonly "markdown.fullscreen": "Full screen"
+  readonly "markdown.exit_fullscreen": "Exit full screen"
+  readonly "markdown.bold": "Bold"
+  readonly "markdown.italic": "Italic"
+  readonly "markdown.strikethrough": "Strikethrough"
+  readonly "markdown.heading": "Heading"
+  readonly "markdown.quote": "Quote"
+  readonly "markdown.code": "Inline code"
+  readonly "markdown.code_block": "Code block"
+  readonly "markdown.link": "Link"
+  readonly "markdown.image": "Image"
+  readonly "markdown.list": "Bullet list"
+  readonly "markdown.ordered_list": "Numbered list"
+  readonly "markdown.table": "Table"
+  readonly "markdown.tab_hint": "Tab indents; press Esc then Tab to leave"
+  readonly "markdown.formula": "Formula"
+  readonly "markdown.formula_inline": "Inline formula"
+  readonly "markdown.formula_block": "Block formula"
+  readonly "markdown.horizontal_rule": "Horizontal rule"
+  readonly "markdown.undo": "Undo"
+  readonly "markdown.redo": "Redo"
+  readonly "markdown.words": "{count} words"
+  readonly "markdown.characters": "{count} characters"
+  readonly "markdown.placeholder": "Write Markdown with formulas and tables…"
+  readonly "markdown.empty_preview": "Preview appears here"
+  readonly "markdown.unsafe_content": "Unsafe content was removed"
+  readonly "markdown.image_url": "Image URL"
+  readonly "markdown.link_url": "Link URL"
+  readonly "markdown.formula_placeholder": "Enter LaTeX, for example E=mc^2"
+  readonly "markdown.toolbar": "Formatting toolbar"
+  readonly "markdown.preview_aria": "Rendered preview"
+  readonly "markdown.copy_code": "Copy code"
+  readonly "markdown.copy_diagram": "Copy diagram source"
+  readonly "markdown.export_diagram": "Export SVG"
+  readonly "markdown.copied": "Copied"
+  readonly "markdown.export_failed": "Export failed"
+  readonly "chart.label": "Chart"
+  readonly "chart.no_data": "No chart data"
+  readonly "chart.legend": "Legend"
+  readonly "chart.tooltip_value": "{label}: {value}"
+  readonly "chart.axis_x": "X axis"
+  readonly "chart.axis_y": "Y axis"
+  readonly "chart.series": "Series"
+  readonly "chart.loading": "Loading chart…"
+  readonly "progress.label": "Progress"
+  readonly "progress.indeterminate": "In progress"
+  readonly "progress.percent": "{percent}%"
+  readonly "progress.complete": "Complete"
+  readonly "command.placeholder": "Type a command or search…"
+  readonly "command.empty": "No matching commands"
+  readonly "command.hint": "Arrow keys to navigate, Enter to run, Esc to close"
+  readonly "command.navigate": "Navigate"
+  readonly "command.select": "Run"
+  readonly "command.close": "Close command palette"
+  readonly "toast.close": "Dismiss notification"
+  readonly "flow.title": "Workflow designer"
+  readonly "flow.palette": "Node palette"
+  readonly "flow.canvas": "Workflow canvas"
+  readonly "flow.inspector": "Node properties"
+  readonly "flow.nodes": "Nodes"
+  readonly "flow.edges": "Connections"
+  readonly "flow.validate": "Validate"
+  readonly "flow.valid": "Validation passed"
+  readonly "flow.invalid": "Validation failed"
+  readonly "flow.errors": "{count} errors"
+  readonly "flow.warnings": "{count} warnings"
+  readonly "flow.zoom_in": "Zoom in"
+  readonly "flow.zoom_out": "Zoom out"
+  readonly "flow.fit": "Fit to canvas"
+  readonly "flow.reset_zoom": "Reset zoom"
+  readonly "flow.undo": "Undo"
+  readonly "flow.redo": "Redo"
+  readonly "flow.auto_layout": "Auto layout"
+  readonly "flow.save": "Save"
+  readonly "flow.load": "Load"
+  readonly "flow.run": "Run"
+  readonly "flow.stop": "Stop"
+  readonly "flow.running": "Running"
+  readonly "flow.success": "Succeeded"
+  readonly "flow.failed": "Failed"
+  readonly "flow.idle": "Idle"
+  readonly "flow.skipped": "Skipped"
+  readonly "flow.select_node": "Select a node to inspect its properties"
+  readonly "flow.no_selection": "No node selected"
+  readonly "flow.node_title": "Node title"
+  readonly "flow.node_type": "Node type"
+  readonly "flow.node_config": "Node configuration"
+  readonly "flow.delete": "Delete"
+  readonly "flow.duplicate": "Duplicate node"
+  readonly "flow.rename": "Rename"
+  readonly "flow.add_node": "Add node"
+  readonly "flow.drop_hint": "Drag a node onto the canvas, or click to add"
+  readonly "flow.cycle_error": "The workflow contains a cycle and cannot run"
+  readonly "flow.orphan_warning": "Node “{name}” is not connected"
+  readonly "flow.missing_start": "A start node is required"
+  readonly "flow.missing_end": "An end node is required"
+  readonly "flow.unsupported_node": "Unsupported node type: {type}"
+  readonly "flow.connection_invalid": "This connection violates port constraints"
+  readonly "flow.connection_hint": "Drag from a port to connect nodes"
+  readonly "flow.validation_passed": "The workflow structure is valid"
+  readonly "flow.readonly": "Read-only mode"
+  readonly "flow.execution_log": "Execution log"
+  readonly "flow.execution_started": "Workflow execution started"
+  readonly "flow.execution_finished": "Workflow execution finished"
+  readonly "flow.execution_failed": "Workflow execution failed: {message}"
+  readonly "flow.step_completed": "Node “{name}” completed"
+  readonly "flow.palette_search": "Search nodes…"
+  readonly "flow.category_trigger": "Triggers"
+  readonly "flow.category_action": "Actions"
+  readonly "flow.category_logic": "Logic"
+  readonly "flow.category_ai": "AI"
+  readonly "flow.category_human": "Human"
+  readonly "flow.category_io": "Input / output"
+  readonly "flow.import_json": "Import JSON"
+  readonly "flow.export_json": "Export JSON"
+  readonly "flow.invalid_json": "Invalid JSON"
+  readonly "flow.node_config_required": "Complete the node configuration"
+  readonly "flow.edge_label": "Connection"
+  readonly "flow.edge_properties": "Connection properties"
+  readonly "flow.arrow_mode": "Arrowheads"
+  readonly "flow.arrow_none": "No arrows"
+  readonly "flow.arrow_end": "Single arrow"
+  readonly "flow.arrow_both": "Double arrow"
+  readonly "flow.animated": "Animated data flow"
+  readonly "flow.animated_hint": "Ticked dashes show the direction of data flow"
+  readonly "flow.delete_edge": "Delete connection"
+  readonly "flow.no_edge_selected": "Select a connection to inspect it"
+  readonly "flow.minimap": "Minimap"
+  readonly "flow.shortcuts": "Shortcuts"
+  readonly "flow.help": "Help"
+  readonly "flow.canvas_hint": "Wheel to zoom, drag to pan, Delete to remove selection"
+  readonly "flow.status": "Status"
+  readonly "flow.duration": "Duration"
+  readonly "flow.attempts": "Attempts"
+  readonly "flow.retry_node": "Retry node"
+  readonly "flow.skip_node": "Skip node"
+  readonly "flow.stop_execution": "Stop execution"
+  readonly "flow.confirm_delete": "Delete the {count} selected nodes?"
+  readonly "flow.unsaved": "Unsaved changes"
+  readonly "flow.template": "Template"
+  readonly "flow.empty_graph": "Canvas is empty"
+  readonly "flow.empty_graph_hint": "Drag a node from the left palette to start"
+  readonly "flow.parallel": "Parallel"
+  readonly "flow.condition": "Condition"
+  readonly "flow.loop": "Loop"
+  readonly "flow.start": "Start"
+  readonly "flow.end": "End"
+  readonly "flow.agent": "Agent"
+  readonly "flow.tool": "Tool call"
+  readonly "flow.approval": "Human approval"
+  readonly "flow.delay": "Delay"
+  readonly "flow.webhook": "Webhook"
+  readonly "flow.transform": "Transform"
+  readonly "flow.inputs": "Inputs"
+  readonly "flow.outputs": "Outputs"
+  readonly "flow.required_port": "Required"
+  readonly "flow.inspector_empty": "Select a node to edit its parameters"
+  readonly "flow.exported": "Workflow JSON exported"
+  readonly "flow.imported": "Workflow imported"
+  readonly "flow.run_disabled": "Fix validation errors before running"
+  readonly "flow.true": "Yes"
+  readonly "flow.false": "No"
+  readonly "flow.branch_a": "Branch A"
+  readonly "flow.branch_b": "Branch B"
+  readonly "flow.approved": "Approved"
+  readonly "flow.rejected": "Rejected"
+  readonly "flow.custom": "Custom node"
+  readonly "flow.config_name": "Name"
+  readonly "flow.config_params": "Parameters (JSON)"
+  readonly "flow.config_expression": "Expression"
+  readonly "flow.config_condition": "Loop condition"
+  readonly "flow.config_max_iterations": "Max iterations"
+  readonly "flow.config_agent": "Agent"
+  readonly "flow.config_prompt": "Prompt"
+  readonly "flow.config_model": "Model"
+  readonly "flow.config_temperature": "Temperature"
+  readonly "flow.config_tool": "Tool"
+  readonly "flow.config_args": "Arguments (JSON)"
+  readonly "flow.config_timeout": "Timeout (seconds)"
+  readonly "flow.config_retries": "Retries"
+  readonly "flow.config_approver": "Approver role"
+  readonly "flow.config_instructions": "Approval instructions"
+  readonly "flow.config_duration": "Delay (milliseconds)"
+  readonly "flow.config_url": "URL"
+  readonly "flow.config_method": "Method"
+  readonly "flow.issue_no_start": "The workflow has no start node"
+  readonly "flow.issue_multiple_start": "A workflow can only have one start node"
+  readonly "flow.issue_no_end": "The workflow has no end node"
+  readonly "flow.issue_unknown_type": "Unknown node type: {type}"
+  readonly "flow.issue_missing_config": "Node “{node}” is missing required field: {field}"
+  readonly "flow.issue_invalid_json": "Node “{node}” has invalid JSON in {field}"
+  readonly "flow.issue_max_instances": "Node type {type} allows at most {max} instances"
+  readonly "flow.issue_bad_edge": "A connection references a missing node"
+  readonly "flow.issue_self_loop": "A node cannot connect to itself"
+  readonly "flow.issue_duplicate_edge": "Duplicate connection"
+  readonly "flow.issue_duplicate_node_id": "Duplicate node id: {id}"
+  readonly "flow.issue_duplicate_edge_id": "Duplicate edge id: {id}"
+  readonly "flow.issue_unknown_port": "A connection references a missing port"
+  readonly "flow.issue_port_type": "Port data types are incompatible"
+  readonly "flow.issue_cardinality": "This input port allows at most {max} connections"
+  readonly "flow.issue_no_outgoing": "Node has no outgoing connection"
+  readonly "flow.issue_no_incoming": "Node has no incoming connection"
+  readonly "flow.issue_unreachable": "Node “{name}” is unreachable from the start node"
+  readonly "flow.issue_cycle": "The workflow contains a cycle"
+  readonly "chat.label": "AI conversation"
+  readonly "chat.empty_title": "Start a new conversation"
+  readonly "chat.empty_description": "Ask a question, attach a file, or choose a suggestion below."
+  readonly "chat.placeholder": "Write a message. Enter to send, Shift+Enter for a new line…"
+  readonly "chat.send": "Send"
+  readonly "chat.stop": "Stop generating"
+  readonly "chat.regenerate": "Regenerate"
+  readonly "chat.copy": "Copy message"
+  readonly "chat.copied": "Message copied"
+  readonly "chat.feedback_helpful": "Helpful response"
+  readonly "chat.feedback_not_helpful": "Unhelpful response"
+  readonly "chat.attach": "Add attachment"
+  readonly "chat.remove_attachment": "Remove attachment {name}"
+  readonly "chat.you": "You"
+  readonly "chat.assistant": "AI assistant"
+  readonly "chat.system": "System"
+  readonly "chat.tool": "Tool"
+  readonly "chat.thinking": "Thinking…"
+  readonly "chat.thinking_toggle": "Deep thinking"
+  readonly "chat.thinking_on": "Deep thinking enabled"
+  readonly "chat.thinking_off": "Deep thinking disabled"
+  readonly "chat.reasoning_streaming": "Thinking deeply…"
+  readonly "chat.streaming": "Generating…"
+  readonly "chat.scroll_to_bottom": "Scroll to latest message"
+  readonly "chat.suggestions": "Suggested prompts"
+  readonly "chat.clear": "Clear conversation"
+  readonly "chat.new_conversation": "New conversation"
+  readonly "chat.upload_hint": "Text, images and PDF supported"
+  readonly "chat.input_hint": "AI can make mistakes. Verify important information."
+  readonly "chat.error": "Failed to generate a response"
+  readonly "chat.retry": "Retry"
+  readonly "chat.message_count": "{count} messages"
+  readonly "chat.delete": "Delete message"
+  readonly "chat.edit": "Edit message"
+  readonly "chat.save_edit": "Save changes"
+  readonly "chat.cancel_edit": "Cancel editing"
+  readonly "chat.reasoning": "Reasoning"
+  readonly "chat.citations": "Sources"
+  readonly "chat.attachments": "Attachments"
+  readonly "chat.send_hint": "Enter to send, Shift+Enter for a new line"
+  readonly "chat.send_hint_single": "Enter to send"
+  readonly "chat.stop_generating": "Stop generating"
+  readonly "chat.empty_prompt": "Enter a message before sending"
+  readonly "chat.model": "Model"
+  readonly "chat.token_usage": "Token usage"
+  readonly "a2ui.surface": "A2UI surface"
+  readonly "a2ui.loading": "Rendering interface…"
+  readonly "a2ui.empty": "Waiting for the agent to create a surface"
+  readonly "a2ui.empty_description": "The agent's interface will appear here."
+  readonly "a2ui.invalid_message": "Invalid A2UI message"
+  readonly "a2ui.unsupported_component": "Unsupported component: {type}"
+  readonly "a2ui.action_failed": "Action failed, please try again"
+  readonly "a2ui.submit": "Submit"
+  readonly "a2ui.cancel": "Cancel"
+  readonly "a2ui.required": "Required"
+  readonly "a2ui.optional": "Optional"
+  readonly "a2ui.select_placeholder": "Select"
+  readonly "a2ui.search": "Search…"
+  readonly "a2ui.no_options": "No options"
+  readonly "a2ui.date": "Date"
+  readonly "a2ui.time": "Time"
+  readonly "a2ui.yes": "Yes"
+  readonly "a2ui.no": "No"
+  readonly "a2ui.slider": "Slider"
+  readonly "a2ui.series": "Series {index}"
+  readonly "slider.label": "Slider"
+  readonly "common.remove": "Remove"
+  readonly "state.request_id": "Request ID: {id}"
+  readonly "a2ui.image_alt": "Image provided by the agent"
+  readonly "a2ui.modal_close": "Close modal"
+  readonly "a2ui.tabs": "Tabs"
+  readonly "a2ui.choice": "Choice"
+  readonly "a2ui.text_field": "Text field"
+  readonly "a2ui.checkbox": "Checkbox"
+  readonly "a2ui.button": "Button"
+  readonly "a2ui.list": "List"
+  readonly "a2ui.card": "Card"
+  readonly "a2ui.divider": "Divider"
+  readonly "a2ui.audio": "Audio"
+  readonly "a2ui.video": "Video"
+  readonly "a2ui.recursion_blocked": "Component references are cyclic or too deep; rendering stopped."
+}
 
-  // Select
-  'select.placeholder': 'Select an option',
-  'select.search_placeholder': 'Type to search…',
-  'select.no_options': 'No options',
-  'select.loading': 'Loading options…',
-  'select.clear': 'Clear selection',
-  'select.multiple': 'Multiple selection',
-  'select.remove': 'Remove {label}',
-  'select.selected_count': '{count} selected',
-  'select.create': 'Create “{value}”',
-
-  // Toggle controls
-  'switch.on': 'On',
-  'switch.off': 'Off',
-  'checkbox.select_all': 'Select all',
-  'checkbox.indeterminate': 'Partially selected',
-  'radio.group': 'Radio group',
-
-  // Time and date
-  'time.placeholder': 'Select a time',
-  'time.hour': 'Hour',
-  'time.minute': 'Minute',
-  'time.second': 'Second',
-  'time.now': 'Now',
-  'time.invalid': 'Invalid time',
-  'time.meridiem_am': 'AM',
-  'time.meridiem_pm': 'PM',
-  'date.placeholder': 'Select a date',
-  'date.today': 'Today',
-  'date.clear': 'Clear date',
-  'date.previous_month': 'Previous month',
-  'date.next_month': 'Next month',
-  'date.choose_month': 'Choose month',
-  'date.choose_year': 'Choose year',
-  'date.label': 'Date',
-
-  // Pagination
-  'pagination.label': 'Pagination',
-  'pagination.previous': 'Previous page',
-  'pagination.next': 'Next page',
-  'pagination.first': 'First page',
-  'pagination.last': 'Last page',
-  'pagination.page': 'Page {page}',
-  'pagination.goto': 'Go to',
-  'pagination.total': '{total} total',
-  'pagination.page_size': '{size} per page',
-  'pagination.items_per_page': 'Items per page',
-  'pagination.current': 'Page {page} of {pageCount}',
-  'pagination.range': '{start}–{end} of {total}',
-  'pagination.jump_placeholder': 'Page',
-  'pagination.simple': '{page}/{pageCount}',
-
-  // Table
-  'table.caption': 'Data table',
-  'table.select_all': 'Select all rows',
-  'table.select_row': 'Select this row',
-  'table.sort_asc': 'Sort ascending',
-  'table.sort_desc': 'Sort descending',
-  'table.clear_sort': 'Clear sorting',
-  'table.empty_title': 'No records',
-  'table.empty_description': 'Adjust filters or add a record and try again.',
-  'table.loading': 'Loading table…',
-  'table.row_number': 'No.',
-  'table.column_settings': 'Columns',
-  'table.toggle_columns': 'Show or hide columns',
-  'table.resize_column': 'Resize column',
-  'table.virtual_hint': 'Virtual scrolling enabled, {count} rows',
-  'table.no_columns': 'Select at least one column',
-  'table.expand_row': 'Expand row',
-  'table.collapse_row': 'Collapse row',
-  'table.total_rows': '{count} rows',
-  'table.selected_rows': '{count} selected',
-  'table.clear_selection': 'Clear selection',
-  'table.sticky_header': 'Sticky header',
-
-  // Log viewer
-  'log.title': 'Log output',
-  'log.streaming': 'Live',
-  'log.closed': 'Closed',
-  'log.follow': 'Follow output',
-  'log.paused': 'Follow paused',
-  'log.clear': 'Clear logs',
-  'log.count': '{count} lines',
-  'log.empty': 'No logs yet',
-  'log.search': 'Filter logs…',
-  'log.level': 'Log level',
-  'log.level_all': 'All levels',
-  'log.auto_scroll': 'Scroll to bottom',
-  'log.export': 'Export logs',
-  'log.reconnect': 'Reconnect',
-  'log.connected': 'Connected',
-  'log.disconnected': 'Disconnected',
-  'log.connecting': 'Connecting…',
-  'log.error': 'Log stream error',
-  'log.wrap': 'Wrap lines',
-  'log.timestamp': 'Time',
-  'log.message': 'Message',
-  'log.jump_to_latest': 'Jump to latest',
-  'log.new_lines': '{count} new lines',
-
-  // Wizard
-  'wizard.step': 'Step {step}',
-  'wizard.of': 'Step {step} of {total}',
-  'wizard.next': 'Next',
-  'wizard.back': 'Back',
-  'wizard.finish': 'Finish',
-  'wizard.skip': 'Skip',
-  'wizard.optional': 'Optional step',
-  'wizard.completed': 'Completed',
-  'wizard.error': 'This step needs attention',
-  'wizard.progress': '{percent}% complete',
-  'wizard.label': 'Step wizard',
-
-  // Tabs
-  'breadcrumb.label': 'Breadcrumb',
-  'layout.label': 'Application layout',
-  'layout.open_sidebar': 'Open sidebar',
-  'layout.close_sidebar': 'Close sidebar',
-  'layout.skip_to_content': 'Skip to main content',
-  'tabs.more': 'More tabs',
-  'tabs.close': 'Close tab',
-  'tabs.list': 'Tab list',
-  'tabs.label': 'Tabs',
-
-  // Tree and menu
-  'tree.expand': 'Expand',
-  'tree.collapse': 'Collapse',
-  'tree.loading': 'Loading…',
-  'tree.empty': 'No nodes',
-  'tree.search': 'Search nodes…',
-  'tree.select': 'Select node',
-  'tree.check': 'Check',
-  'tree.uncheck': 'Uncheck',
-  'tree.indeterminate': 'Partially checked',
-  'tree.level': 'Level {level}',
-  'tree.label': 'Tree menu',
-  'nav.label': 'Main navigation',
-  'nav.collapse': 'Collapse navigation',
-  'nav.expand': 'Expand navigation',
-  'nav.open': 'Open menu',
-  'nav.close': 'Close menu',
-  'nav.current': 'Current page',
-  'nav.group': 'Navigation group',
-  'menu.label': 'Menu',
-  'menu.more': 'More actions',
-  'menu.submenu': 'Submenu',
-  'menu.empty': 'No menu items',
-
-  // Overlays
-  'dialog.close': 'Close dialog',
-  'dialog.title': 'Dialog',
-  'drawer.close': 'Close drawer',
-  'drawer.title': 'Drawer',
-  'popover.close': 'Close popover',
-  'popover.label': 'Popover',
-  'tooltip.label': 'Tooltip',
-  'confirm.title': 'Confirm action',
-  'confirm.description': 'This action cannot be undone. Continue?',
-
-  // Copy
-  'copy.text': 'Copy text',
-  'copy.image': 'Copy image',
-  'copy.copy': 'Copy',
-  'copy.success': 'Copied',
-  'copy.failed': 'Copy failed',
-  'copy.download': 'Download copy',
-
-  // Locale, theme, logout and tenant
-  'locale.label': 'Language',
-  'locale.zh_cn': '简体中文',
-  'locale.en_us': 'English',
-  'locale.switch': 'Switch language',
-  'locale.current': 'Current language: {locale}',
-  'theme.label': 'Theme',
-  'theme.light': 'Light',
-  'theme.dark': 'Dark',
-  'theme.system': 'System',
-  'theme.switch': 'Switch theme',
-  'theme.current': 'Current theme: {theme}',
-  'logout.label': 'Sign out',
-  'logout.confirm_title': 'Sign out?',
-  'logout.confirm_description': 'You will need to sign in again to continue.',
-  'logout.confirm': 'Sign out',
-  'tenant.label': 'Tenant',
-  'tenant.switch': 'Switch tenant',
-  'tenant.search': 'Search tenants…',
-  'tenant.empty': 'No tenants available',
-  'tenant.current': 'Current tenant',
-  'tenant.loading': 'Loading tenants…',
-
-  // Transfer
-  'transfer.source': 'Available',
-  'transfer.target': 'Selected',
-  'transfer.search_source': 'Search available…',
-  'transfer.search_target': 'Search selected…',
-  'transfer.add': 'Add',
-  'transfer.add_all': 'Add all',
-  'transfer.remove': 'Remove',
-  'transfer.remove_all': 'Remove all',
-  'transfer.empty': 'No items',
-  'transfer.selected': '{count} selected',
-  'transfer.label': 'Transfer selection',
-
-  // Markdown editor
-  'markdown.editor': 'Markdown editor',
-  'markdown.preview': 'Preview',
-  'markdown.edit': 'Edit',
-  'markdown.split': 'Split',
-  'markdown.fullscreen': 'Full screen',
-  'markdown.exit_fullscreen': 'Exit full screen',
-  'markdown.bold': 'Bold',
-  'markdown.italic': 'Italic',
-  'markdown.strikethrough': 'Strikethrough',
-  'markdown.heading': 'Heading',
-  'markdown.quote': 'Quote',
-  'markdown.code': 'Inline code',
-  'markdown.code_block': 'Code block',
-  'markdown.link': 'Link',
-  'markdown.image': 'Image',
-  'markdown.list': 'Bullet list',
-  'markdown.ordered_list': 'Numbered list',
-  'markdown.table': 'Table',
-  'markdown.formula': 'Formula',
-  'markdown.formula_inline': 'Inline formula',
-  'markdown.formula_block': 'Block formula',
-  'markdown.horizontal_rule': 'Horizontal rule',
-  'markdown.undo': 'Undo',
-  'markdown.redo': 'Redo',
-  'markdown.words': '{count} words',
-  'markdown.characters': '{count} characters',
-  'markdown.placeholder': 'Write Markdown with formulas and tables…',
-  'markdown.empty_preview': 'Preview appears here',
-  'markdown.unsafe_content': 'Unsafe content was removed',
-  'markdown.image_url': 'Image URL',
-  'markdown.link_url': 'Link URL',
-  'markdown.formula_placeholder': 'Enter LaTeX, for example E=mc^2',
-  'markdown.toolbar': 'Formatting toolbar',
-  'markdown.preview_aria': 'Rendered preview',
-  'markdown.copy_code': 'Copy code',
-  'markdown.copy_diagram': 'Copy diagram source',
-  'markdown.export_diagram': 'Export SVG',
-  'markdown.copied': 'Copied',
-  'markdown.export_failed': 'Export failed',
-
-  // Charts
-  'chart.label': 'Chart',
-  'chart.no_data': 'No chart data',
-  'chart.legend': 'Legend',
-  'chart.tooltip_value': '{label}: {value}',
-  'chart.axis_x': 'X axis',
-  'chart.axis_y': 'Y axis',
-  'chart.series': 'Series',
-  'chart.loading': 'Loading chart…',
-
-  // Progress
-  'progress.label': 'Progress',
-  'progress.indeterminate': 'In progress',
-  'progress.percent': '{percent}%',
-  'progress.complete': 'Complete',
-
-  // Command palette
-  'command.placeholder': 'Type a command or search…',
-  'command.empty': 'No matching commands',
-  'command.hint': 'Arrow keys to navigate, Enter to run, Esc to close',
-  'command.navigate': 'Navigate',
-  'command.select': 'Run',
-  'command.close': 'Close command palette',
-
-  // Toast
-  'toast.close': 'Dismiss notification',
-
-  // Workflow designer
-  'flow.title': 'Workflow designer',
-  'flow.palette': 'Node palette',
-  'flow.canvas': 'Workflow canvas',
-  'flow.inspector': 'Node properties',
-  'flow.nodes': 'Nodes',
-  'flow.edges': 'Connections',
-  'flow.validate': 'Validate',
-  'flow.valid': 'Validation passed',
-  'flow.invalid': 'Validation failed',
-  'flow.errors': '{count} errors',
-  'flow.warnings': '{count} warnings',
-  'flow.zoom_in': 'Zoom in',
-  'flow.zoom_out': 'Zoom out',
-  'flow.fit': 'Fit to canvas',
-  'flow.reset_zoom': 'Reset zoom',
-  'flow.undo': 'Undo',
-  'flow.redo': 'Redo',
-  'flow.auto_layout': 'Auto layout',
-  'flow.save': 'Save',
-  'flow.load': 'Load',
-  'flow.run': 'Run',
-  'flow.stop': 'Stop',
-  'flow.running': 'Running',
-  'flow.success': 'Succeeded',
-  'flow.failed': 'Failed',
-  'flow.idle': 'Idle',
-  'flow.skipped': 'Skipped',
-  'flow.select_node': 'Select a node to inspect its properties',
-  'flow.no_selection': 'No node selected',
-  'flow.node_title': 'Node title',
-  'flow.node_type': 'Node type',
-  'flow.node_config': 'Node configuration',
-  'flow.delete': 'Delete',
-  'flow.duplicate': 'Duplicate node',
-  'flow.rename': 'Rename',
-  'flow.add_node': 'Add node',
-  'flow.drop_hint': 'Drag a node onto the canvas, or click to add',
-  'flow.cycle_error': 'The workflow contains a cycle and cannot run',
-  'flow.orphan_warning': 'Node “{name}” is not connected',
-  'flow.missing_start': 'A start node is required',
-  'flow.missing_end': 'An end node is required',
-  'flow.unsupported_node': 'Unsupported node type: {type}',
-  'flow.connection_invalid': 'This connection violates port constraints',
-  'flow.connection_hint': 'Drag from a port to connect nodes',
-  'flow.validation_passed': 'The workflow structure is valid',
-  'flow.readonly': 'Read-only mode',
-  'flow.execution_log': 'Execution log',
-  'flow.execution_started': 'Workflow execution started',
-  'flow.execution_finished': 'Workflow execution finished',
-  'flow.execution_failed': 'Workflow execution failed: {message}',
-  'flow.step_completed': 'Node “{name}” completed',
-  'flow.palette_search': 'Search nodes…',
-  'flow.category_trigger': 'Triggers',
-  'flow.category_action': 'Actions',
-  'flow.category_logic': 'Logic',
-  'flow.category_ai': 'AI',
-  'flow.category_human': 'Human',
-  'flow.category_io': 'Input / output',
-  'flow.import_json': 'Import JSON',
-  'flow.export_json': 'Export JSON',
-  'flow.invalid_json': 'Invalid JSON',
-  'flow.node_config_required': 'Complete the node configuration',
-  'flow.edge_label': 'Connection',
-  'flow.edge_properties': 'Connection properties',
-  'flow.arrow_mode': 'Arrowheads',
-  'flow.arrow_none': 'No arrows',
-  'flow.arrow_end': 'Single arrow',
-  'flow.arrow_both': 'Double arrow',
-  'flow.animated': 'Animated data flow',
-  'flow.animated_hint': 'Ticked dashes show the direction of data flow',
-  'flow.delete_edge': 'Delete connection',
-  'flow.no_edge_selected': 'Select a connection to inspect it',
-  'flow.minimap': 'Minimap',
-  'flow.shortcuts': 'Shortcuts',
-  'flow.help': 'Help',
-  'flow.canvas_hint': 'Wheel to zoom, drag to pan, Delete to remove selection',
-  'flow.status': 'Status',
-  'flow.duration': 'Duration',
-  'flow.attempts': 'Attempts',
-  'flow.retry_node': 'Retry node',
-  'flow.skip_node': 'Skip node',
-  'flow.stop_execution': 'Stop execution',
-  'flow.confirm_delete': 'Delete the {count} selected nodes?',
-  'flow.unsaved': 'Unsaved changes',
-  'flow.template': 'Template',
-  'flow.empty_graph': 'Canvas is empty',
-  'flow.empty_graph_hint': 'Drag a node from the left palette to start',
-  'flow.parallel': 'Parallel',
-  'flow.condition': 'Condition',
-  'flow.loop': 'Loop',
-  'flow.start': 'Start',
-  'flow.end': 'End',
-  'flow.agent': 'Agent',
-  'flow.tool': 'Tool call',
-  'flow.approval': 'Human approval',
-  'flow.delay': 'Delay',
-  'flow.webhook': 'Webhook',
-  'flow.transform': 'Transform',
-  'flow.inputs': 'Inputs',
-  'flow.outputs': 'Outputs',
-  'flow.required_port': 'Required',
-  'flow.inspector_empty': 'Select a node to edit its parameters',
-  'flow.exported': 'Workflow JSON exported',
-  'flow.imported': 'Workflow imported',
-  'flow.run_disabled': 'Fix validation errors before running',
-  'flow.true': 'Yes',
-  'flow.false': 'No',
-  'flow.branch_a': 'Branch A',
-  'flow.branch_b': 'Branch B',
-  'flow.approved': 'Approved',
-  'flow.rejected': 'Rejected',
-  'flow.custom': 'Custom node',
-  'flow.config_name': 'Name',
-  'flow.config_params': 'Parameters (JSON)',
-  'flow.config_expression': 'Expression',
-  'flow.config_condition': 'Loop condition',
-  'flow.config_max_iterations': 'Max iterations',
-  'flow.config_agent': 'Agent',
-  'flow.config_prompt': 'Prompt',
-  'flow.config_model': 'Model',
-  'flow.config_temperature': 'Temperature',
-  'flow.config_tool': 'Tool',
-  'flow.config_args': 'Arguments (JSON)',
-  'flow.config_timeout': 'Timeout (seconds)',
-  'flow.config_retries': 'Retries',
-  'flow.config_approver': 'Approver role',
-  'flow.config_instructions': 'Approval instructions',
-  'flow.config_duration': 'Delay (milliseconds)',
-  'flow.config_url': 'URL',
-  'flow.config_method': 'Method',
-  'flow.issue_no_start': 'The workflow has no start node',
-  'flow.issue_multiple_start': 'A workflow can only have one start node',
-  'flow.issue_no_end': 'The workflow has no end node',
-  'flow.issue_unknown_type': 'Unknown node type: {type}',
-  'flow.issue_missing_config': 'Node “{node}” is missing required field: {field}',
-  'flow.issue_invalid_json': 'Node “{node}” has invalid JSON in {field}',
-  'flow.issue_max_instances': 'Node type {type} allows at most {max} instances',
-  'flow.issue_bad_edge': 'A connection references a missing node',
-  'flow.issue_self_loop': 'A node cannot connect to itself',
-  'flow.issue_duplicate_edge': 'Duplicate connection',
-  'flow.issue_unknown_port': 'A connection references a missing port',
-  'flow.issue_port_type': 'Port data types are incompatible',
-  'flow.issue_cardinality': 'This input port allows at most {max} connections',
-  'flow.issue_no_outgoing': 'Node has no outgoing connection',
-  'flow.issue_no_incoming': 'Node has no incoming connection',
-  'flow.issue_unreachable': 'Node “{name}” is unreachable from the start node',
-  'flow.issue_cycle': 'The workflow contains a cycle',
-
-  // AI conversation
-  'chat.label': 'AI conversation',
-  'chat.empty_title': 'Start a new conversation',
-  'chat.empty_description': 'Ask a question, attach a file, or choose a suggestion below.',
-  'chat.placeholder': 'Write a message. Enter to send, Shift+Enter for a new line…',
-  'chat.send': 'Send',
-  'chat.stop': 'Stop generating',
-  'chat.regenerate': 'Regenerate',
-  'chat.copy': 'Copy message',
-  'chat.copied': 'Message copied',
-  'chat.feedback_helpful': 'Helpful response',
-  'chat.feedback_not_helpful': 'Unhelpful response',
-  'chat.attach': 'Add attachment',
-  'chat.remove_attachment': 'Remove attachment {name}',
-  'chat.you': 'You',
-  'chat.assistant': 'AI assistant',
-  'chat.system': 'System',
-  'chat.tool': 'Tool',
-  'chat.thinking': 'Thinking…',
-  'chat.thinking_toggle': 'Deep thinking',
-  'chat.thinking_on': 'Deep thinking enabled',
-  'chat.thinking_off': 'Deep thinking disabled',
-  'chat.reasoning_streaming': 'Thinking deeply…',
-  'chat.streaming': 'Generating…',
-  'chat.scroll_to_bottom': 'Scroll to latest message',
-  'chat.suggestions': 'Suggested prompts',
-  'chat.clear': 'Clear conversation',
-  'chat.new_conversation': 'New conversation',
-  'chat.upload_hint': 'Text, images and PDF supported',
-  'chat.input_hint': 'AI can make mistakes. Verify important information.',
-  'chat.error': 'Failed to generate a response',
-  'chat.retry': 'Retry',
-  'chat.message_count': '{count} messages',
-  'chat.delete': 'Delete message',
-  'chat.edit': 'Edit message',
-  'chat.save_edit': 'Save changes',
-  'chat.cancel_edit': 'Cancel editing',
-  'chat.reasoning': 'Reasoning',
-  'chat.citations': 'Sources',
-  'chat.attachments': 'Attachments',
-  'chat.send_hint': 'Enter to send, Shift+Enter for a new line',
-  'chat.send_hint_single': 'Enter to send',
-  'chat.stop_generating': 'Stop generating',
-  'chat.empty_prompt': 'Enter a message before sending',
-  'chat.model': 'Model',
-  'chat.token_usage': 'Token usage',
-
-  // A2UI
-  'a2ui.surface': 'A2UI surface',
-  'a2ui.loading': 'Rendering interface…',
-  'a2ui.empty': 'Waiting for the agent to create a surface',
-  'a2ui.empty_description': "The agent's interface will appear here.",
-  'a2ui.invalid_message': 'Invalid A2UI message',
-  'a2ui.unsupported_component': 'Unsupported component: {type}',
-  'a2ui.action_failed': 'Action failed, please try again',
-  'a2ui.submit': 'Submit',
-  'a2ui.cancel': 'Cancel',
-  'a2ui.required': 'Required',
-  'a2ui.optional': 'Optional',
-  'a2ui.select_placeholder': 'Select',
-  'a2ui.search': 'Search…',
-  'a2ui.no_options': 'No options',
-  'a2ui.date': 'Date',
-  'a2ui.time': 'Time',
-  'a2ui.yes': 'Yes',
-  'a2ui.no': 'No',
-  'a2ui.slider': 'Slider',
-  'a2ui.series': 'Series {index}',
-  'slider.label': 'Slider',
-  'common.remove': 'Remove',
-  'state.request_id': 'Request ID: {id}',
-  'a2ui.image_alt': 'Image provided by the agent',
-  'a2ui.modal_close': 'Close modal',
-  'a2ui.tabs': 'Tabs',
-  'a2ui.choice': 'Choice',
-  'a2ui.text_field': 'Text field',
-  'a2ui.checkbox': 'Checkbox',
-  'a2ui.button': 'Button',
-  'a2ui.list': 'List',
-  'a2ui.card': 'Card',
-  'a2ui.divider': 'Divider',
-  'a2ui.audio': 'Audio',
-  'a2ui.video': 'Video',
-} as const
+export const enUS = Object.fromEntries(
+  YD_MESSAGE_KEYS.map((key, index) => [key, values[index]]),
+) as EnUSMessages
 
 export type EnUSMessageKey = keyof typeof enUS

@@ -5,7 +5,7 @@
  */
 import { Components } from 'baklavajs/dist/esm/index.js'
 import type { Connection } from 'baklavajs'
-import { onMounted, onUpdated, ref, watch } from 'vue'
+import { onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue'
 import type { YdWorkflowArrowMode } from '@yd-uikit/headless'
 
 const props = withDefaults(
@@ -25,6 +25,7 @@ const props = withDefaults(
 )
 
 const root = ref<SVGGElement | null>(null)
+let markerFrame: number | null = null
 
 function applyMarkers(): void {
   const path = root.value?.querySelector<SVGPathElement>('path.baklava-connection')
@@ -48,11 +49,28 @@ function applyMarkers(): void {
   path.dataset.ydArrow = props.arrow
 }
 
+function scheduleMarkers(): void {
+  // Coalesce bursts of prop changes into one frame; the previous frame is always cancelled.
+  // 将连续的属性变更合并为一帧；旧帧始终会被取消。
+  if (markerFrame !== null) cancelAnimationFrame(markerFrame)
+  markerFrame = requestAnimationFrame(() => {
+    markerFrame = null
+    applyMarkers()
+  })
+}
+
 onMounted(applyMarkers)
 onUpdated(applyMarkers)
-watch(() => [props.arrow, props.animated], () => {
-  requestAnimationFrame(applyMarkers)
-}, { flush: 'post' })
+watch(() => [props.arrow, props.animated], scheduleMarkers, { flush: 'post' })
+
+onBeforeUnmount(() => {
+  // Never leave a queued frame touching the DOM after the component is gone.
+  // 组件卸载后不得留下仍访问 DOM 的排队帧。
+  if (markerFrame !== null) {
+    cancelAnimationFrame(markerFrame)
+    markerFrame = null
+  }
+})
 
 defineExpose({ applyMarkers })
 </script>

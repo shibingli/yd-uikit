@@ -6,6 +6,24 @@
  * 支持 v1.0 与 v0.9 消息包络及 v0.8 归一化、动态路径绑定、模板子列表与动作派发；不执行任何协议数据。
  */
 
+/**
+ * Hard limits for untrusted protocol payloads. Renderers additionally guard recursion depth.
+ * 不可信协议载荷的硬上限；渲染器还会额外防护递归深度。
+ */
+export const A2UI_LIMITS = {
+  messages: 200,
+  components: 2000,
+  idLength: 128,
+  typeLength: 64,
+  stringLength: 100_000,
+  valueDepth: 64,
+  arrayItems: 10_000,
+  objectKeys: 1_000,
+  pathSegments: 64,
+  templateItems: 2_000,
+  valueNodes: 100_000,
+} as const
+
 export type A2uiJsonValue =
   | string
   | number
@@ -86,6 +104,29 @@ function asString(value: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
+/**
+ * Bounds untrusted protocol values by depth, string length, container sizes and node count.
+ * 按深度、字符串长度、容器大小与节点数限制不可信协议值。
+ */
+function withinA2uiLimits(
+  value: unknown,
+  depth = 0,
+  budget: { nodes: number } = { nodes: 0 },
+): boolean {
+  if (depth > A2UI_LIMITS.valueDepth) return false
+  budget.nodes += 1
+  if (budget.nodes > A2UI_LIMITS.valueNodes) return false
+  if (typeof value === 'string') return value.length <= A2UI_LIMITS.stringLength
+  if (Array.isArray(value)) {
+    if (value.length > A2UI_LIMITS.arrayItems) return false
+    return value.every((item) => withinA2uiLimits(item, depth + 1, budget))
+  }
+  if (!isRecord(value)) return true
+  const entries = Object.entries(value)
+  if (entries.length > A2UI_LIMITS.objectKeys) return false
+  return entries.every(([, item]) => withinA2uiLimits(item, depth + 1, budget))
+}
+
 function normalizePointer(path: string): string {
   if (!path || path === '/') return ''
   return path.startsWith('/') ? path : `/${path}`
@@ -107,8 +148,10 @@ export function joinA2uiPath(scope: string, path: string): string {
 export function resolveA2uiPath(data: unknown, path: string, scope = ''): unknown {
   const pointer = path.startsWith('/') || path === '' ? normalizePointer(path) : joinA2uiPath(scope, path)
   if (pointer === '') return data
+  const segments = pointer.split('/').slice(1)
+  if (segments.length > A2UI_LIMITS.pathSegments) return undefined
   let current: unknown = data
-  for (const raw of pointer.split('/').slice(1)) {
+  for (const raw of segments) {
     if (current === null || current === undefined) return undefined
     const segment = decodeSegment(raw)
     if (Array.isArray(current)) {
@@ -128,8 +171,9 @@ export function resolveA2uiPath(data: unknown, path: string, scope = ''): unknow
 /** Immutably sets a JSON Pointer value, cloning only the changed path. */
 export function setA2uiPath(data: unknown, path: string, value: unknown): unknown {
   const pointer = normalizePointer(path)
-  if (pointer === '') return value
+  if (pointer === '') return withinA2uiLimits(value) ? value : data
   const segments = pointer.split('/').slice(1).map(decodeSegment)
+  if (segments.length > A2UI_LIMITS.pathSegments || !withinA2uiLimits(value)) return data
   const clone = Array.isArray(data) ? [...data] : isRecord(data) ? { ...data } : {}
   let current: UnknownRecord | unknown[] = clone
   for (let index = 0; index < segments.length - 1; index += 1) {
@@ -165,8 +209,16 @@ export function setA2uiPath(data: unknown, path: string, value: unknown): unknow
  * Resolves literals, `{literalString}` style v0.8 values and `{@path}` / `{path}` bindings.
  * 解析字面量、v0.8 风格字面量对象以及 `{@path}` / `{path}` 绑定。
  */
-export function resolveA2uiValue(value: unknown, data: unknown, scope = ''): unknown {
-  if (Array.isArray(value)) return value.map((item) => resolveA2uiValue(item, data, scope))
+export function resolveA2uiValue(
+  value: unknown,
+  data: unknown,
+  scope = '',
+  depth = 0,
+): unknown {
+  if (depth > A2UI_LIMITS.valueDepth) return undefined
+  if (Array.isArray(value)) {
+    return value.map((item) => resolveA2uiValue(item, data, scope, depth + 1))
+  }
   if (!isRecord(value)) return value
   const atPath = value['@path']
   const plainPath = value.path
@@ -179,9 +231,11 @@ export function resolveA2uiValue(value: unknown, data: unknown, scope = ''): unk
   if ('literalBoolean' in value) return value.literalBoolean
   if ('literal' in value) return value.literal
   if ('@call' in value || 'call' in value) return undefined
+  const entries = Object.entries(value)
+  if (entries.length > A2UI_LIMITS.objectKeys) return undefined
   const out: UnknownRecord = {}
-  for (const [key, item] of Object.entries(value)) {
-    out[key] = resolveA2uiValue(item, data, scope)
+  for (const [key, item] of entries) {
+    out[key] = resolveA2uiValue(item, data, scope, depth + 1)
   }
   return out
 }
@@ -231,23 +285,25 @@ export function resolveA2uiStringList(
 
 function normalizeComponent(raw: unknown): A2uiComponent | null {
   if (!isRecord(raw)) return null
-  const id = asString(raw.id)
+  const id = asString(raw.id).slice(0, A2UI_LIMITS.idLength)
   if (!id) return null
   const component = raw.component
   if (typeof component === 'string' && component) {
     const { id: _id, component: _component, ...props } = raw
-    return { id, type: component, props }
+    if (!withinA2uiLimits(props)) return null
+    return { id, type: component.slice(0, A2UI_LIMITS.typeLength), props }
   }
   if (isRecord(component)) {
     const entries = Object.entries(component)
     if (entries.length === 0) return null
     const [type, props] = entries[0]
-    return { id, type, props: isRecord(props) ? props : {} }
+    if (!withinA2uiLimits(props)) return null
+    return { id, type: type.slice(0, A2UI_LIMITS.typeLength), props: isRecord(props) ? props : {} }
   }
   // v0.8 may use `type` or `name` at the top level. | v0.8 可能在顶层使用 type 或 name。
   const type = asString(raw.type) || asString(raw.name)
-  if (type) return { id, type, props: raw }
-  return null
+  if (!type || !withinA2uiLimits(raw)) return null
+  return { id, type: type.slice(0, A2UI_LIMITS.typeLength), props: raw }
 }
 
 function normalizeAction(raw: unknown): A2uiAction | null {
@@ -288,10 +344,27 @@ function normalizeAction(raw: unknown): A2uiAction | null {
   return null
 }
 
+function addA2uiComponents(surface: A2uiSurface, rawComponents: unknown[]): boolean {
+  let rejected = false
+  for (const raw of rawComponents) {
+    const component = normalizeComponent(raw)
+    if (!component) continue
+    if (
+      !surface.components.has(component.id) &&
+      surface.components.size >= A2UI_LIMITS.components
+    ) {
+      rejected = true
+      continue
+    }
+    surface.components.set(component.id, component)
+  }
+  return rejected
+}
+
 function applyDataContents(data: unknown, contents: unknown): unknown {
   if (!Array.isArray(contents)) return data
   let next = data
-  for (const entry of contents) {
+  for (const entry of contents.slice(0, A2UI_LIMITS.arrayItems)) {
     if (!isRecord(entry) || typeof entry.key !== 'string') continue
     const raw =
       entry.valueString ??
@@ -299,19 +372,27 @@ function applyDataContents(data: unknown, contents: unknown): unknown {
       entry.valueBoolean ??
       entry.valueMap ??
       entry.value
-    next = setA2uiPath(next, `/${entry.key}`, parseValueMap(raw))
+    const parsed = parseValueMap(raw)
+    if (parsed === undefined) continue
+    next = setA2uiPath(next, `/${entry.key.slice(0, A2UI_LIMITS.idLength)}`, parsed)
   }
   return next
 }
 
-function parseValueMap(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(parseValueMap)
+function parseValueMap(value: unknown, depth = 0): unknown {
+  if (depth > A2UI_LIMITS.valueDepth) return undefined
+  if (Array.isArray(value)) {
+    if (value.length > A2UI_LIMITS.arrayItems) return undefined
+    return value.map((item) => parseValueMap(item, depth + 1))
+  }
   if (!isRecord(value)) return value
   if (typeof value.key === 'string' && ('valueString' in value || 'valueMap' in value)) {
     return parseValueMap(value.valueString ?? value.valueMap)
   }
+  const entries = Object.entries(value)
+  if (entries.length > A2UI_LIMITS.objectKeys) return undefined
   const out: UnknownRecord = {}
-  for (const [key, item] of Object.entries(value)) out[key] = parseValueMap(item)
+  for (const [key, item] of entries) out[key] = parseValueMap(item, depth + 1)
   return out
 }
 
@@ -385,7 +466,10 @@ export class A2uiStore {
     const changed = new Set<string>()
     const deleted = new Set<string>()
     const errors: string[] = []
-    for (const message of messages) {
+    if (messages.length > A2UI_LIMITS.messages) {
+      errors.push('too_many_a2ui_messages')
+    }
+    for (const message of messages.slice(0, A2UI_LIMITS.messages)) {
       if (!isRecord(message)) {
         errors.push('A2UI message must be an object. | A2UI 消息必须是对象。')
         continue
@@ -421,16 +505,17 @@ export class A2uiStore {
         asString(payload.catalogId) || 'basic',
         isRecord(payload.theme) ? payload.theme : {},
       )
-      if (Array.isArray(payload.components)) {
-        for (const raw of payload.components) {
-          const component = normalizeComponent(raw)
-          if (component) surface.components.set(component.id, component)
-        }
+      let error: string | undefined
+      if (Array.isArray(payload.components) && addA2uiComponents(surface, payload.components)) {
+        error = 'too_many_a2ui_components'
       }
-      if (payload.dataModel !== undefined) surface.data = payload.dataModel
+      if (payload.dataModel !== undefined) {
+        if (withinA2uiLimits(payload.dataModel)) surface.data = payload.dataModel
+        else error = [error, 'a2ui_data_too_large'].filter(Boolean).join('; ')
+      }
       surface.rendering = true
       this.inferRoot(surface)
-      return { surfaceId, changed: true }
+      return { surfaceId, changed: true, error }
     }
     if (isRecord(message.updateComponents)) {
       const payload = message.updateComponents
@@ -440,13 +525,13 @@ export class A2uiStore {
       if (!Array.isArray(payload.components)) {
         return { error: 'updateComponents requires a components array. | updateComponents 缺少 components 数组。' }
       }
-      for (const raw of payload.components) {
-        const component = normalizeComponent(raw)
-        if (!component) continue
-        surface.components.set(component.id, component)
-      }
+      const rejected = addA2uiComponents(surface, payload.components)
       this.inferRoot(surface)
-      return { surfaceId, changed: true }
+      return {
+        surfaceId,
+        changed: true,
+        error: rejected ? 'too_many_a2ui_components' : undefined,
+      }
     }
     if (isRecord(message.updateDataModel)) {
       const payload = message.updateDataModel
@@ -454,6 +539,9 @@ export class A2uiStore {
       if (!surfaceId) return { error: 'updateDataModel requires surfaceId. | updateDataModel 缺少 surfaceId。' }
       const surface = this.ensureSurface(surfaceId)
       if ('value' in payload && payload.value !== undefined) {
+        if (!withinA2uiLimits(payload.value)) {
+          return { surfaceId, changed: false, error: 'a2ui_data_too_large' }
+        }
         surface.data = setA2uiPath(surface.data, asString(payload.path) || '/', payload.value)
       }
       return { surfaceId, changed: true }
@@ -471,7 +559,9 @@ export class A2uiStore {
       const surfaceId = asString(payload.surfaceId)
       if (!surfaceId) return { error: 'beginRendering requires surfaceId. | beginRendering 缺少 surfaceId。' }
       const surface = this.ensureSurface(surfaceId)
-      if (typeof payload.root === 'string') surface.rootId = payload.root
+      if (typeof payload.root === 'string') {
+        surface.rootId = payload.root.slice(0, A2UI_LIMITS.idLength)
+      }
       surface.rendering = true
       return { surfaceId, changed: true }
     }
@@ -480,21 +570,22 @@ export class A2uiStore {
       const surfaceId = asString(payload.surfaceId)
       if (!surfaceId) return { error: 'surfaceUpdate requires surfaceId. | surfaceUpdate 缺少 surfaceId。' }
       const surface = this.ensureSurface(surfaceId)
-      if (Array.isArray(payload.components)) {
-        for (const raw of payload.components) {
-          const component = normalizeComponent(raw)
-          if (component) surface.components.set(component.id, component)
-        }
+      let error: string | undefined
+      if (Array.isArray(payload.components) && addA2uiComponents(surface, payload.components)) {
+        error = 'too_many_a2ui_components'
       }
       this.inferRoot(surface)
-      return { surfaceId, changed: true }
+      return { surfaceId, changed: true, error }
     }
     if (isRecord(message.dataModelUpdate)) {
       const payload = message.dataModelUpdate
       const surfaceId = asString(payload.surfaceId)
       if (!surfaceId) return { error: 'dataModelUpdate requires surfaceId. | dataModelUpdate 缺少 surfaceId。' }
       const surface = this.ensureSurface(surfaceId)
-      surface.data = applyDataContents(surface.data, payload.contents)
+      const contents = Array.isArray(payload.contents)
+        ? payload.contents.slice(0, A2UI_LIMITS.arrayItems)
+        : payload.contents
+      surface.data = applyDataContents(surface.data, contents)
       return { surfaceId, changed: true }
     }
 
@@ -531,14 +622,14 @@ export class A2uiStore {
     const children = props.children
     if (typeof children === 'string') out.push(children)
     if (Array.isArray(children)) {
-      for (const item of children) {
+      for (const item of children.slice(0, A2UI_LIMITS.templateItems)) {
         const id = this.childIdOf(item)
         if (id) out.push(id)
       }
     } else if (isRecord(children)) {
       const explicit = children.explicitList ?? children.list
       if (Array.isArray(explicit)) {
-        for (const item of explicit) {
+        for (const item of explicit.slice(0, A2UI_LIMITS.templateItems)) {
           const id = this.childIdOf(item)
           if (id) out.push(id)
         }
@@ -579,7 +670,7 @@ export class A2uiStore {
           const path = typeof value.path === 'string' ? value.path : ''
           const list = resolveA2uiValue({ '@path': path }, surface.data, scope)
           if (Array.isArray(list)) {
-            list.forEach((_, index) => {
+            list.slice(0, A2UI_LIMITS.templateItems).forEach((_, index) => {
               const itemScope = joinA2uiPath(scope, `${path}/${index}`)
               out.push({
                 id: value.componentId as string,

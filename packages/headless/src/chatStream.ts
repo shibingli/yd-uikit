@@ -6,6 +6,9 @@
  */
 import { Emitter } from './emitter.js'
 
+/** Maximum buffered bytes for one SSE event; larger payloads fail closed. | 单个 SSE 事件的最大缓冲字节数。 */
+const MAX_SSE_BUFFER = 1024 * 1024
+
 export type ChatStreamStatus = 'idle' | 'connecting' | 'open' | 'closed' | 'error'
 
 export type ChatStreamEvent =
@@ -158,7 +161,8 @@ export class ChatStreamController {
   private statusValue: ChatStreamStatus = 'idle'
   private socket: WebSocket | null = null
   private abortController: AbortController | null = null
-  private pendingPayload: ChatSendPayload | null = null
+  private pendingPayloads: ChatSendPayload[] = []
+  private streamFinished = false
 
   constructor(options: ChatStreamOptions = {}) {
     this.options = { transport: 'sse', ...options }
@@ -179,11 +183,15 @@ export class ChatStreamController {
       this.fail('A stream URL is required. | 需要流地址。')
       return
     }
-    this.pendingPayload = payload
     if (this.options.transport === 'websocket') {
-      if (this.socket?.readyState === WebSocket.OPEN) {
-        this.socket.send(JSON.stringify(payload))
-      } else {
+      // Queue while connecting; flush in order once the socket opens.
+      // 连接中排队，握手完成后按顺序发送。
+      this.pendingPayloads.push(payload)
+      const state = this.socket?.readyState
+      if (state === WebSocket.OPEN) {
+        this.setStatus('open')
+        this.flushPendingPayloads()
+      } else if (state !== WebSocket.CONNECTING) {
         this.connectWebSocket()
       }
       return
@@ -196,6 +204,8 @@ export class ChatStreamController {
     this.abortController = null
     this.socket?.close(1000, 'client close')
     this.socket = null
+    this.pendingPayloads = []
+    this.streamFinished = false
     this.setStatus('closed')
   }
 
@@ -220,13 +230,25 @@ export class ChatStreamController {
     const event = parser(raw, eventName)
     if (!event) return
     this.emit(event)
-    if (event.type === 'done') this.setStatus('closed')
+    if (event.type === 'done') {
+      this.streamFinished = true
+      this.setStatus('closed')
+    }
+  }
+
+  private flushPendingPayloads(): void {
+    const socket = this.socket
+    if (!socket || socket.readyState !== WebSocket.OPEN) return
+    const pending = this.pendingPayloads
+    this.pendingPayloads = []
+    for (const payload of pending) socket.send(JSON.stringify(payload))
   }
 
   private async connectSse(payload: ChatSendPayload): Promise<void> {
     this.abortController?.abort()
     const controller = new AbortController()
     this.abortController = controller
+    this.streamFinished = false
     this.setStatus('connecting')
     try {
       const response = await fetch(this.options.url!, {
@@ -251,6 +273,12 @@ export class ChatStreamController {
         if (done) break
         buffer += decoder.decode(value, { stream: true })
         buffer = buffer.replace(/\r\n/g, '\n')
+        if (buffer.length > MAX_SSE_BUFFER) {
+          this.fail('SSE event is too large. | SSE 事件过大。')
+          await reader.cancel().catch(() => undefined)
+          controller.abort()
+          break
+        }
         let boundary = buffer.indexOf('\n\n')
         while (boundary !== -1) {
           const chunk = buffer.slice(0, boundary)
@@ -258,9 +286,17 @@ export class ChatStreamController {
           this.dispatchSseChunk(chunk)
           boundary = buffer.indexOf('\n\n')
         }
+        if (this.streamFinished) {
+          // A done event ends the run; stop reading the body even if the server keeps it open.
+          // done 事件表示本轮结束；即使服务端保持连接也应停止读取。
+          await reader.cancel().catch(() => undefined)
+          controller.abort()
+          break
+        }
       }
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && !this.streamFinished) {
         this.setStatus('closed')
+        this.streamFinished = true
         this.emit({ type: 'done' })
       }
     } catch (error) {
@@ -294,15 +330,18 @@ export class ChatStreamController {
 
   private connectWebSocket(): void {
     this.socket?.close()
+    this.streamFinished = false
     this.setStatus('connecting')
     try {
       const socket = new WebSocket(this.options.url!, this.options.protocols)
       this.socket = socket
       socket.onopen = () => {
+        if (this.socket !== socket) return
         this.setStatus('open')
-        if (this.pendingPayload) socket.send(JSON.stringify(this.pendingPayload))
+        this.flushPendingPayloads()
       }
       socket.onmessage = (event) => {
+        if (this.socket !== socket) return
         let raw: unknown = event.data
         if (typeof raw === 'string') {
           try {
@@ -314,10 +353,11 @@ export class ChatStreamController {
         this.parse(raw)
       }
       socket.onerror = () => {
+        if (this.socket !== socket) return
         this.fail('WebSocket error. | WebSocket 错误。')
       }
       socket.onclose = () => {
-        this.socket = null
+        if (this.socket === socket) this.socket = null
         if (this.statusValue !== 'error') this.setStatus('closed')
       }
     } catch (error) {

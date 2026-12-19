@@ -94,19 +94,21 @@ function cycle(): void {
         <YdIcon name="chevron-down" :size="12" decorative :class="open ? 'rotate-180' : undefined" />
       </YdButton>
     </template>
-    <div role="menu" :aria-label="t('locale.label')" class="flex flex-col gap-0.5">
-      <button
-        v-for="option in options"
-        :key="option.value"
-        type="button"
-        class="yd-menu-item"
-        role="menuitemradio"
-        :aria-checked="option.value === locale ? 'true' : 'false'"
-        @click="setLocale(option.value)"
-      >
-        <span class="flex-1">{{ optionLabel(option) }}</span>
-        <YdIcon v-if="option.value === locale" name="check" :size="14" decorative class="text-primary" />
-      </button>
-    </div>
+    <template #default="{ close }">
+      <div role="menu" :aria-label="t('locale.label')" class="flex flex-col gap-0.5">
+        <button
+          v-for="option in options"
+          :key="option.value"
+          type="button"
+          class="yd-menu-item"
+          role="menuitemradio"
+          :aria-checked="option.value === locale ? 'true' : 'false'"
+          @click="setLocale(option.value); close()"
+        >
+          <span class="flex-1">{{ optionLabel(option) }}</span>
+          <YdIcon v-if="option.value === locale" name="check" :size="14" decorative class="text-primary" />
+        </button>
+      </div>
+    </template>
   </YdPopover>
 </template>

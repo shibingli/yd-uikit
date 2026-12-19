@@ -11,11 +11,12 @@ import {
   resolveA2uiText,
   resolveA2uiValue,
   resolveA2uiPath,
+  safeMediaUrl,
   type A2uiChildRef,
   type A2uiComponent,
   type A2uiSurface,
 } from '@yd-uikit/headless'
-import { computed, inject, ref } from 'vue'
+import { computed, inject, provide, ref } from 'vue'
 import { useYdI18n } from '../config'
 import YdAlert from '../components/feedback/YdAlert/YdAlert.vue'
 import YdButton from '../components/primitives/YdButton/YdButton.vue'
@@ -31,12 +32,28 @@ import YdIcon from '../components/primitives/YdIcon/YdIcon.vue'
 import YdInput from '../components/primitives/YdInput/YdInput.vue'
 import YdSlider from '../components/forms/YdSlider/YdSlider.vue'
 import YdTextarea from '../components/primitives/YdTextarea/YdTextarea.vue'
-import { A2UI_RUNTIME, type A2uiRuntime } from './runtime'
+import {
+  A2UI_MAX_DEPTH,
+  A2UI_RECURSION,
+  A2UI_RUNTIME,
+  type A2uiRecursionContext,
+  type A2uiRuntime,
+} from './runtime'
 
 const props = defineProps<{ nodeId: string; scope: string }>()
 const injectedRuntime = inject(A2UI_RUNTIME)
 if (!injectedRuntime) throw new Error('A2uiNode must be rendered inside YdA2uiSurface. | A2uiNode 必须在 YdA2uiSurface 内渲染。')
 const runtime: A2uiRuntime = injectedRuntime
+// Cyclic or excessively deep component graphs degrade to a visible warning instead of recursing.
+// 循环或过深的组件图降级为可见警告，而不是继续递归。
+const parentRecursion = inject<A2uiRecursionContext>(A2UI_RECURSION, { ids: [], depth: 0 })
+provide(A2UI_RECURSION, {
+  ids: [...parentRecursion.ids, props.nodeId],
+  depth: parentRecursion.depth + 1,
+})
+const recursionBlocked = computed(
+  () => parentRecursion.depth >= A2UI_MAX_DEPTH || parentRecursion.ids.includes(props.nodeId),
+)
 const { t } = useYdI18n()
 const query = ref('')
 
@@ -130,13 +147,6 @@ const videoUrl = computed(() => safeMediaUrl(text(nodeProps.value.url)))
 const videoPoster = computed(() => safeMediaUrl(text(nodeProps.value.posterUrl)))
 const audioUrl = computed(() => safeMediaUrl(text(nodeProps.value.url)))
 const audioDescription = computed(() => text(nodeProps.value.description))
-
-function safeMediaUrl(value: string): string {
-  const trimmed = value.trim()
-  if (!trimmed) return ''
-  if (/^(https?:\/\/|\/|\.\/|\.\.\/|blob:|data:(image|video|audio)\/)/i.test(trimmed)) return trimmed
-  return ''
-}
 
 const justifyMap: Record<string, string> = {
   start: 'flex-start',
@@ -377,7 +387,10 @@ const chartType = computed<'line' | 'bar' | 'area' | 'pie' | 'sparkline'>(() => 
     :data-a2ui-type="nodeType"
     :data-a2ui-id="nodeId"
   >
-    <template v-if="nodeType === 'Text'">
+    <template v-if="recursionBlocked">
+      <YdAlert tone="warning" :title="t('a2ui.recursion_blocked')" />
+    </template>
+    <template v-else-if="nodeType === 'Text'">
       <span
         class="yd-a2ui-text block whitespace-pre-wrap"
         :class="textVariant === 'caption' ? 'text-xs text-muted' : 'text-sm text-foreground'"

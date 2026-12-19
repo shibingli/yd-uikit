@@ -9,10 +9,23 @@ import {
   getPageCount,
   getPageWindow,
 } from '@yd-uikit/headless'
-import { useEffect, useId, useMemo, type ReactNode } from 'react'
+import {
+  forwardRef,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+  type Ref,
+  type UIEvent,
+} from 'react'
 import { YdCheckbox, YdSelect, YdSkeleton } from './primitives'
 import { YdIcon } from './icon'
 import { useYdI18n } from './provider'
+import { applyYdStyle, useYdDomStyle } from './style'
 import { useVirtualizer } from './useVirtualizer'
 import type { YdSortDirection, YdTabItem, YdTableColumn } from './types'
 
@@ -50,6 +63,7 @@ export function YdPagination({
   mode?: 'standard' | 'simple'
 }) {
   const { t } = useYdI18n()
+  const jumpId = useId()
   const count = pageCount ?? getPageCount(total ?? 0, pageSize)
   const current = clampPage(page, count)
   useEffect(() => {
@@ -150,14 +164,16 @@ export function YdPagination({
             if (Number.isFinite(target) && target > 0) goTo(target)
           }}
         >
-          <span className="text-xs text-subtle">{t('pagination.goto')}</span>
+          <label htmlFor={jumpId} className="text-xs text-subtle">{t('pagination.goto')}</label>
           <input
+            id={jumpId}
             className="h-7 w-14 rounded-control border border-border-strong bg-surface px-2 text-center text-xs text-foreground outline-none"
             name="page"
             type="number"
             min={1}
             max={count}
             placeholder={t('pagination.jump_placeholder')}
+            aria-label={t('pagination.jump_placeholder')}
             disabled={disabled}
           />
           <span className="text-xs text-subtle">/ {count}</span>
@@ -255,6 +271,7 @@ export function YdVirtualPagination({
 export function YdTabs({
   items,
   activeKey,
+  defaultActiveKey,
   onChange,
   ariaLabel,
   variant = 'line',
@@ -263,7 +280,10 @@ export function YdTabs({
   children,
 }: {
   items: YdTabItem[]
+  /** Controlled active key. | 受控活动键。 */
   activeKey?: string
+  /** Initial key for uncontrolled usage. | 非受控使用的初始活动键。 */
+  defaultActiveKey?: string
   onChange?: (key: string) => void
   ariaLabel?: string
   variant?: 'line' | 'segment'
@@ -275,13 +295,38 @@ export function YdTabs({
 }) {
   const { t } = useYdI18n()
   const autoId = useId()
+  const [internalKey, setInternalKey] = useState(defaultActiveKey ?? '')
+  const controlled = activeKey !== undefined
+  const modelKey = controlled ? activeKey : internalKey
   const enabledItems = items.filter((item) => !item.disabled)
   const current =
-    activeKey && items.some((item) => item.key === activeKey && !item.disabled)
-      ? activeKey
+    modelKey && items.some((item) => item.key === modelKey && !item.disabled)
+      ? modelKey
       : autoSelect
         ? enabledItems[0]?.key ?? ''
         : ''
+  const commit = (key: string) => {
+    if (!controlled) setInternalKey(key)
+    onChange?.(key)
+  }
+  // Keep controlled and uncontrolled models aligned with the resolved tab, including when an
+  // active tab becomes disabled in place. Mount-time initialisation is silent.
+  // 受控与非受控模型都与解析结果保持一致，包括活动标签被就地禁用的情况；挂载初始化不发送事件。
+  const tabsReady = useRef(false)
+  const lastFallback = useRef<string | null>(null)
+  useEffect(() => {
+    if (!autoSelect || !current || modelKey === current) {
+      tabsReady.current = true
+      lastFallback.current = null
+      return
+    }
+    if (!controlled) setInternalKey(current)
+    if (tabsReady.current && lastFallback.current !== current) {
+      lastFallback.current = current
+      onChange?.(current)
+    }
+    tabsReady.current = true
+  }, [autoSelect, current, modelKey, controlled, onChange])
   const tabbableKey = current || enabledItems[0]?.key || ''
   const tabId = (key: string) => `${autoId}-tab-${key}`
   const panelId = (key: string) => `${autoId}-panel-${key}`
@@ -304,14 +349,14 @@ export function YdTabs({
             aria-disabled={item.disabled || undefined}
             disabled={item.disabled}
             tabIndex={tabbableKey === item.key ? 0 : -1}
-            onClick={() => onChange?.(item.key)}
+            onClick={() => commit(item.key)}
             onKeyDown={(event) => {
               if (event.key === 'Home' || event.key === 'End') {
                 event.preventDefault()
                 const enabled = items.filter((entry) => !entry.disabled)
                 const next = event.key === 'Home' ? enabled[0] : enabled.at(-1)
                 if (next) {
-                  onChange?.(next.key)
+                  commit(next.key)
                   focusTab(next.key)
                 }
                 return
@@ -322,7 +367,7 @@ export function YdTabs({
               const index = enabled.findIndex((entry) => entry.key === current)
               const next = enabled[(index + (event.key === 'ArrowRight' ? 1 : -1) + enabled.length) % enabled.length]
               if (next) {
-                onChange?.(next.key)
+                commit(next.key)
                 focusTab(next.key)
               }
             }}
@@ -342,6 +387,15 @@ export function YdTabs({
   )
 }
 
+export interface YdVirtualListActiveItem<T> {
+  /** Flat index in the caller-provided items array. | 调用方 items 数组中的下标。 */
+  index: number
+  /** Stable DOM id of the mounted row. | 已挂载行元素的稳定 DOM ID。 */
+  id: string
+  /** Item value at the index. | 该下标对应的数据项。 */
+  item: T
+}
+
 export interface YdVirtualListProps<T> {
   items: T[]
   itemHeight?: number
@@ -354,7 +408,24 @@ export interface YdVirtualListProps<T> {
   itemRole?: string
   isItemSelected?: (item: T, index: number) => boolean
   itemId?: (item: T, index: number) => string
+  /** Stable row key; defaults to the flat index. | 稳定行 key；默认使用索引。 */
+  itemKey?: (item: T, index: number) => string | number
   activeIndex?: number
+  /**
+   * Called with the active row id after mount and whenever it changes.
+   * 在挂载后及活动行 ID 变化时回调，供外部组合框绑定 aria-activedescendant。
+   */
+  onActiveChange?: (active: YdVirtualListActiveItem<T> | null) => void
+  /** Native scroll notification, fired after the virtual window updates. | 虚拟窗口更新后发送原生滚动通知。 */
+  onScroll?: (event: UIEvent<HTMLElement>) => void
+}
+
+export interface YdVirtualListHandle {
+  scrollToIndex: (index: number, align?: 'start' | 'center' | 'end' | 'auto') => void
+  scrollToBottom: () => void
+  scrollTop: (value: number) => void
+  getItemId: (index: number) => string | undefined
+  getActiveDescendantId: () => string | undefined
 }
 
 const ACTIVE_DESCENDANT_ROLES = new Set([
@@ -369,27 +440,41 @@ const ACTIVE_DESCENDANT_ROLES = new Set([
   'treegrid',
 ])
 
-export function YdVirtualList<T>({
-  items,
-  itemHeight = 40,
-  height = '20rem',
-  overscan = 6,
-  renderItem,
-  empty,
-  ariaLabel,
-  role = 'list',
-  itemRole,
-  isItemSelected,
-  itemId,
-  activeIndex,
-}: YdVirtualListProps<T>) {
+function YdVirtualListInner<T>(
+  {
+    items,
+    itemHeight = 40,
+    height = '20rem',
+    overscan = 6,
+    renderItem,
+    empty,
+    ariaLabel,
+    role = 'list',
+    itemRole,
+    isItemSelected,
+    itemId,
+    itemKey,
+    activeIndex,
+    onActiveChange,
+    onScroll: onScrollProp,
+  }: YdVirtualListProps<T>,
+  ref: Ref<YdVirtualListHandle>,
+) {
   const autoId = useId()
-  const { containerRef, items: virtualItems, totalSize, onScroll } = useVirtualizer({
+  const {
+    containerRef,
+    items: virtualItems,
+    totalSize,
+    onScroll,
+    scrollToIndex,
+  } = useVirtualizer({
     count: items.length,
     estimateSize: itemHeight,
     overscan,
+    getKey: itemKey ? (index) => itemKey(items[index], index) : undefined,
   })
   const heightValue = typeof height === 'number' ? `${height}px` : height
+  useYdDomStyle(containerRef, { height: heightValue })
   const resolvedItemRole =
     itemRole ??
     (role === 'listbox' ? 'option' : role === 'menu' ? 'menuitem' : role === 'tree' ? 'treeitem' : 'listitem')
@@ -414,36 +499,74 @@ export function YdVirtualList<T>({
     })
     visibleItems.sort((left, right) => left.index - right.index)
   }
-  const activeDescendantId =
+  const activeItem: YdVirtualListActiveItem<T> | null =
     activeIndex !== undefined && activeIndex >= 0 && activeIndex < items.length
-      ? rowId(items[activeIndex], activeIndex)
-      : undefined
+      ? { index: activeIndex, id: rowId(items[activeIndex], activeIndex), item: items[activeIndex] }
+      : null
+  const activeDescendantId = activeItem?.id
   const containerActiveDescendantId = ACTIVE_DESCENDANT_ROLES.has(role)
     ? activeDescendantId
     : undefined
+  // Deliver the active id through a callback so an external combobox can own aria-activedescendant.
+  // 通过回调交付活动行 ID，供外部组合框自行维护 aria-activedescendant。
+  const activeChangeRef = useRef(onActiveChange)
+  useEffect(() => {
+    activeChangeRef.current = onActiveChange
+  }, [onActiveChange])
+  const hasActiveChange = onActiveChange !== undefined
+  useEffect(() => {
+    activeChangeRef.current?.(activeItem)
+  }, [activeIndex, activeDescendantId, hasActiveChange])
+  useImperativeHandle(
+    ref,
+    () => ({
+      scrollToIndex,
+      scrollToBottom: () => {
+        const element = containerRef.current
+        if (element) element.scrollTop = element.scrollHeight
+      },
+      scrollTop: (value: number) => {
+        if (containerRef.current) containerRef.current.scrollTop = value
+      },
+      getItemId: (index: number) =>
+        index >= 0 && index < items.length ? rowId(items[index], index) : undefined,
+      getActiveDescendantId: () => activeDescendantId,
+    }),
+    [scrollToIndex, containerRef, items, activeDescendantId, autoId, itemId],
+  )
   return (
     <div
       ref={containerRef}
       className="relative overflow-y-auto overscroll-contain"
-      style={{ height: heightValue }}
       role={role}
       aria-label={ariaLabel}
       aria-activedescendant={containerActiveDescendantId}
-      onScroll={onScroll}
+      onScroll={(event) => {
+        onScroll(event)
+        onScrollProp?.(event)
+      }}
     >
       {items.length === 0 ? (
         <div className="grid h-full place-items-center">{empty}</div>
       ) : (
-        <div className="relative w-full" style={{ height: `${totalSize}px` }}>
+        <div
+          className="relative w-full"
+          ref={(node) => applyYdStyle(node, { height: `${totalSize}px` })}
+        >
           {visibleItems.map((item) => (
             <div
               key={item.key}
               id={rowId(items[item.index], item.index)}
               className="absolute inset-x-0 top-0"
-              style={{ transform: `translateY(${item.start}px)`, height: `${item.size}px` }}
+              ref={(node) =>
+                applyYdStyle(node, {
+                  transform: `translateY(${item.start}px)`,
+                  height: `${item.size}px`,
+                })
+              }
               role={resolvedItemRole}
-              aria-setsize={items.length}
-              aria-posinset={item.index + 1}
+              aria-setsize={resolvedItemRole === 'listitem' ? undefined : items.length}
+              aria-posinset={resolvedItemRole === 'listitem' ? undefined : item.index + 1}
               aria-selected={
                 resolvedItemRole === 'option'
                   ? Boolean(isItemSelected?.(items[item.index], item.index))
@@ -459,12 +582,16 @@ export function YdVirtualList<T>({
   )
 }
 
+export const YdVirtualList = forwardRef(YdVirtualListInner) as <T>(
+  props: YdVirtualListProps<T> & { ref?: Ref<YdVirtualListHandle> },
+) => ReactElement | null
+
 type Row = Record<string, unknown>
 
 export interface YdTableProps {
   columns: YdTableColumn<Row>[]
   rows: Row[]
-  rowKey?: string
+  rowKey?: string | ((row: Row, index: number) => string | number)
   loading?: boolean
   error?: string
   empty?: ReactNode
@@ -475,6 +602,8 @@ export interface YdTableProps {
   sortDirection?: YdSortDirection
   onSortChange?: (sort: { key: string; direction: YdSortDirection }) => void
   onRowClick?: (row: Row, index: number) => void
+  /** Accessible name for a clickable row; defaults to the localized row number. | 可点击行的可访问名称；默认使用本地化的行序号。 */
+  rowLabel?: (row: Row, index: number) => string
   virtual?: boolean
   rowHeight?: number
   height?: string | number
@@ -499,6 +628,7 @@ export function YdTable({
   sortDirection = 'asc',
   onSortChange,
   onRowClick,
+  rowLabel,
   virtual = false,
   rowHeight = 40,
   height = '26rem',
@@ -508,7 +638,11 @@ export function YdTable({
   caption,
 }: YdTableProps) {
   const { t } = useYdI18n()
-  const rowIds = rows.map((row, index) => String(row[rowKey] ?? index))
+  const rowId = (row: Row, index: number): string => {
+    if (typeof rowKey === 'function') return String(rowKey(row, index))
+    return String(row[rowKey as string] ?? index)
+  }
+  const rowIds = rows.map((row, index) => rowId(row, index))
   const selectedSet = new Set(selected)
   const allSelected = rowIds.length > 0 && rowIds.every((id) => selectedSet.has(id))
   const someSelected = selected.length > 0 && !allSelected
@@ -530,6 +664,13 @@ export function YdTable({
   const bottomSpacer = virtualEnabled ? Math.max(0, totalSize - (lastItem?.end ?? 0)) : 0
   const columnCount = columns.length + (selectable ? 1 : 0) + (actions ? 1 : 0)
   const heightValue = typeof height === 'number' ? `${height}px` : height
+  useYdDomStyle(containerRef, virtual ? { height: heightValue } : null)
+  const actionsColumnStyle =
+    actionsWidth === undefined
+      ? undefined
+      : { width: typeof actionsWidth === 'number' ? `${actionsWidth}px` : actionsWidth }
+  const rowAccessibleName = (row: Row, index: number): string =>
+    rowLabel?.(row, index) ?? `${t('table.row_number')} ${index + 1}`
 
   const toggleAll = (checked: boolean) => onSelectedChange?.(checked ? rowIds : [])
   const toggleRow = (id: string, checked: boolean) => {
@@ -558,18 +699,31 @@ export function YdTable({
   }
 
   return (
-    <div ref={containerRef} className="yd-table-wrap" style={virtual ? { height: heightValue } : undefined} onScroll={virtualEnabled ? onScroll : undefined}>
+    <div ref={containerRef} className="yd-table-wrap" onScroll={virtualEnabled ? onScroll : undefined}>
       <table className="yd-table" data-virtual={virtualEnabled ? 'true' : undefined} aria-rowcount={rows.length + 1} aria-busy={loading || undefined}>
         <caption className="sr-only">{caption || t('table.caption')}</caption>
         <thead>
-          <tr>
+          <tr aria-rowindex={1}>
             {selectable && (
               <th scope="col" className="w-11">
                 <YdCheckbox checked={allSelected} indeterminate={someSelected} hideLabel label={t('table.select_all')} ariaLabel={t('table.select_all')} disabled={rows.length === 0} onChange={toggleAll} />
               </th>
             )}
             {columns.map((column) => (
-              <th key={column.key} scope="col" className={column.align === 'center' ? 'text-center' : column.align === 'right' ? 'text-right' : 'text-left'} style={column.width ? { width: typeof column.width === 'number' ? `${column.width}px` : column.width } : undefined} aria-sort={column.sortable ? (sortKey === column.key ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none') : undefined}>
+              <th
+              key={column.key}
+              scope="col"
+              className={column.align === 'center' ? 'text-center' : column.align === 'right' ? 'text-right' : 'text-left'}
+              ref={(node) =>
+                applyYdStyle(
+                  node,
+                  column.width
+                    ? { width: typeof column.width === 'number' ? `${column.width}px` : column.width }
+                    : null,
+                )
+              }
+              aria-sort={column.sortable ? (sortKey === column.key ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none') : undefined}
+            >
                 {column.sortable ? (
                   <button type="button" className="yd-table-sort" onClick={() => toggleSort(column.key)}>
                     {column.label}
@@ -584,7 +738,7 @@ export function YdTable({
               <th
                 scope="col"
                 className="text-right"
-                style={actionsWidth !== undefined ? { width: typeof actionsWidth === 'number' ? `${actionsWidth}px` : actionsWidth } : undefined}
+                ref={(node) => applyYdStyle(node, actionsColumnStyle)}
               >
                 {t('common.actions')}
               </th>
@@ -607,20 +761,43 @@ export function YdTable({
           ) : (
             <>
               {virtualEnabled && topSpacer > 0 && (
-                <tr aria-hidden="true"><td colSpan={columnCount} style={{ height: `${topSpacer}px`, padding: 0, border: 0 }} /></tr>
+                <tr aria-hidden="true">
+                  <td
+                    colSpan={columnCount}
+                    ref={(node) =>
+                      applyYdStyle(node, {
+                        height: `${topSpacer}px`,
+                        padding: '0',
+                        border: '0',
+                      })
+                    }
+                  />
+                </tr>
               )}
               {displayRows.map(({ row, index, key }) => (
-                <tr key={key} className={onRowClick ? 'cursor-pointer outline-none focus-visible:bg-surface-2' : undefined} data-selected={selectedSet.has(rowIds[index]) || undefined} style={virtualEnabled ? { height: `${rowHeight}px` } : undefined} tabIndex={onRowClick ? 0 : undefined} onClick={(event) => {
-                  const target = event.target
-                  if (target instanceof Element && target.closest('a, button, input, select, textarea, label, [role="button"]')) return
-                  onRowClick?.(row, index)
-                }} onKeyDown={(event) => {
-                  if (event.target !== event.currentTarget || !onRowClick) return
-                  if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault()
-                    onRowClick(row, index)
+                <tr
+                  key={key}
+                  className={onRowClick ? 'cursor-pointer outline-none focus-visible:bg-surface-2' : undefined}
+                  data-selected={selectedSet.has(rowIds[index]) || undefined}
+                  ref={(node) =>
+                    applyYdStyle(node, virtualEnabled ? { height: `${rowHeight}px` } : null)
                   }
-                }}>
+                  tabIndex={onRowClick ? 0 : undefined}
+                  aria-rowindex={index + 2}
+                  aria-label={onRowClick ? rowAccessibleName(row, index) : undefined}
+                  onClick={(event) => {
+                    const target = event.target
+                    if (target instanceof Element && target.closest('a, button, input, select, textarea, label, [role="button"]')) return
+                    onRowClick?.(row, index)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget || !onRowClick) return
+                    if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+                      event.preventDefault()
+                      onRowClick(row, index)
+                    }
+                  }}
+                >
                   {selectable && (
                     <td onClick={(event) => event.stopPropagation()}>
                       <YdCheckbox checked={selectedSet.has(rowIds[index])} hideLabel label={t('table.select_row')} ariaLabel={t('table.select_row')} onChange={(checked) => toggleRow(rowIds[index], checked)} />
@@ -631,11 +808,22 @@ export function YdTable({
                       {format(row, column, index)}
                     </td>
                   ))}
-                  {actions && <td className="text-right" onClick={(event) => event.stopPropagation()}>{actions(row, index)}</td>}
+                  {actions && <td className="text-right" ref={(node) => applyYdStyle(node, actionsColumnStyle)} onClick={(event) => event.stopPropagation()}>{actions(row, index)}</td>}
                 </tr>
               ))}
               {virtualEnabled && bottomSpacer > 0 && (
-                <tr aria-hidden="true"><td colSpan={columnCount} style={{ height: `${bottomSpacer}px`, padding: 0, border: 0 }} /></tr>
+                <tr aria-hidden="true">
+                  <td
+                    colSpan={columnCount}
+                    ref={(node) =>
+                      applyYdStyle(node, {
+                        height: `${bottomSpacer}px`,
+                        padding: '0',
+                        border: '0',
+                      })
+                    }
+                  />
+                </tr>
               )}
             </>
           )}
@@ -643,4 +831,18 @@ export function YdTable({
       </table>
     </div>
   )
+}
+
+export type YdVirtualTableProps = Omit<YdTableProps, 'virtual'>
+
+/*
+ * High-performance table entry: always virtualizes rows and forwards every table prop.
+ * 高性能表格入口：始终虚拟化行，并透传全部表格属性。
+ */
+export function YdVirtualTable({
+  height = '26rem',
+  rowHeight = 40,
+  ...props
+}: YdVirtualTableProps) {
+  return <YdTable {...props} virtual height={height} rowHeight={rowHeight} />
 }
