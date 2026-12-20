@@ -1,6 +1,6 @@
 {
   "name": "@yd-uikit/icons",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Offline Iconify icon subset and renderer core for YD-UIKit",
   "license": "Apache-2.0",
   "repository": {

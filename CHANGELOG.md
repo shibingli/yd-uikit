@@ -1,5 +1,11 @@
 # 变更日志
 
+## 0.3.1 — 2026-12-20
+
+### 修复
+
+- `@yd-uikit/headless` 将 `acorn` 从可选 peer 改为运行时依赖，修复干净安装下 `@yd-uikit/headless/script/go` 因缺少 `acorn` 无法导入的问题；`quickjs-emscripten` 仍为可选 peer，仅 QuickJS 后端需要。
+
 ## 0.3.0 — 2026-12-20
 
 ### 破坏性变更

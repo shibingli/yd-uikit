@@ -1,6 +1,6 @@
 {
   "name": "@yd-uikit/headless",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Framework-neutral behaviour for YD-UIKit (virtualizer, i18n, theme, streams, A2UI, workflow)",
   "license": "Apache-2.0",
   "repository": {
@@ -46,20 +46,18 @@
     "test": "node -e \"console.log('headless: run root pnpm test')\"",
     "prepack": "node ../../scripts/copy-notices.mjs"
   },
+  "dependencies": {
+    "acorn": "8.19.2"
+  },
   "peerDependencies": {
-    "acorn": "^8.0.0",
     "quickjs-emscripten": "^0.32.0"
   },
   "peerDependenciesMeta": {
-    "acorn": {
-      "optional": true
-    },
     "quickjs-emscripten": {
       "optional": true
     }
   },
   "devDependencies": {
-    "acorn": "8.19.2",
     "quickjs-emscripten": "0.32.0"
   }
 }
