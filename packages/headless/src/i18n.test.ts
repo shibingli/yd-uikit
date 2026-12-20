@@ -148,3 +148,76 @@ describe('i18n controller persistence', () => {
     i18n.destroy()
   })
 })
+
+describe('i18n controller hydration', () => {
+  beforeEach(() => {
+    document.documentElement.lang = ''
+    localStorage.clear()
+  })
+
+  afterEach(() => {
+    document.documentElement.lang = ''
+    localStorage.clear()
+  })
+
+  it('ignores persisted locale during construction and adopts it on hydrate', () => {
+    const key = 'yd-uikit:hydrate-locale'
+    localStorage.setItem(key, 'en-US')
+    const i18n = createI18nController({ detect: false, storageKey: key })
+
+    // SSR and the first client render must both start from the documented default.
+    // SSR 与客户端首帧必须都从文档约定的默认值开始。
+    expect(i18n.locale).toBe('zh-CN')
+    expect(document.documentElement.lang).toBe('')
+
+    i18n.hydrate()
+    expect(i18n.locale).toBe('en-US')
+    expect(i18n.fallback).toBe('en-US')
+    expect(document.documentElement.lang).toBe('en-US')
+    i18n.destroy()
+  })
+
+  it('keeps an explicit locale ahead of the persisted choice', () => {
+    const key = 'yd-uikit:explicit-locale'
+    localStorage.setItem(key, 'en-US')
+    const i18n = createI18nController({ locale: 'zh-CN', detect: false, storageKey: key })
+
+    i18n.hydrate()
+    expect(i18n.locale).toBe('zh-CN')
+    expect(document.documentElement.lang).toBe('zh-CN')
+    i18n.destroy()
+  })
+
+  it('defers browser detection until hydrate and lets a persisted choice win', () => {
+    const detected = createI18nController({ detect: true, persist: false })
+    // jsdom reports en-US; detection must not run before mount. | jsdom 报告 en-US；检测不得在挂载前运行。
+    expect(detected.locale).toBe('zh-CN')
+    detected.hydrate()
+    expect(detected.locale).toBe('en-US')
+    detected.destroy()
+
+    const key = 'yd-uikit:detect-locale'
+    localStorage.setItem(key, 'zh-CN')
+    const persisted = createI18nController({ detect: true, storageKey: key })
+    persisted.hydrate()
+    // A stored choice wins even when detection would pick another locale. | 已存储的选择优先于浏览器检测。
+    expect(persisted.locale).toBe('zh-CN')
+    persisted.destroy()
+  })
+
+  it('notifies subscribers only when hydrate changes the active locale', () => {
+    const key = 'yd-uikit:notify-locale'
+    localStorage.setItem(key, 'en-US')
+    const i18n = createI18nController({ detect: false, storageKey: key })
+    const listener = vi.fn()
+    i18n.subscribe(listener)
+
+    i18n.hydrate()
+    expect(listener).toHaveBeenCalledTimes(1)
+    expect(listener).toHaveBeenLastCalledWith('en-US')
+
+    i18n.hydrate()
+    expect(listener).toHaveBeenCalledTimes(1)
+    i18n.destroy()
+  })
+})

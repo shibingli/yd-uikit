@@ -850,6 +850,12 @@
     background: var(--color-surface);
   }
 
+  /* The inner .yd-input removes its outline, so the search bar shows a token focus ring. */
+  /* 内部 .yd-input 移除了轮廓，因此由搜索栏显示基于 Token 的焦点环。 */
+  .yd-select-search:has(.yd-input:focus-visible) {
+    box-shadow: inset 0 0 0 2px var(--color-primary);
+  }
+
   .yd-select-options {
     display: flex;
     flex-direction: column;
@@ -1704,6 +1710,29 @@
 
   .yd-toast[data-tone='warning'] {
     border-left-color: var(--color-warning);
+  }
+
+  /* Imperative message stack | 命令式消息栈 */
+  .yd-message-region {
+    position: fixed;
+    top: 4.5rem;
+    left: 50%;
+    z-index: var(--yd-toast-z);
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    width: min(30rem, calc(100vw - 2rem));
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+
+  .yd-message {
+    pointer-events: auto;
+    animation: yd-slide-in var(--yd-duration-normal) var(--ease-emphasized);
+  }
+
+  .yd-message .yd-alert {
+    box-shadow: var(--shadow-overlay);
   }
 
   /* Feedback and states | 反馈与状态 */
@@ -2899,7 +2928,10 @@
       grid-column-end: span
         var(
           --yd-col-xl,
-          var(--yd-col-lg, var(--yd-col-md, var(--yd-col-sm, var(--yd-col-xs, var(--yd-col-span, 24)))))
+          var(
+            --yd-col-lg,
+            var(--yd-col-md, var(--yd-col-sm, var(--yd-col-xs, var(--yd-col-span, 24))))
+          )
         );
     }
   }
@@ -2911,7 +2943,10 @@
           --yd-col-2xl,
           var(
             --yd-col-xl,
-            var(--yd-col-lg, var(--yd-col-md, var(--yd-col-sm, var(--yd-col-xs, var(--yd-col-span, 24)))))
+            var(
+              --yd-col-lg,
+              var(--yd-col-md, var(--yd-col-sm, var(--yd-col-xs, var(--yd-col-span, 24))))
+            )
           )
         );
     }
@@ -2990,6 +3025,13 @@
     color: var(--color-foreground);
     font: inherit;
     font-size: 1rem;
+  }
+
+  /* Restore a keyboard-only focus ring on the input that hides the native outline. */
+  /* 为隐藏原生轮廓的输入恢复仅键盘焦点环。 */
+  .yd-command-input:focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: -2px;
   }
 
   .yd-command-list {
@@ -3130,6 +3172,14 @@
 
 .yd-select-trigger[data-invalid='true']:focus-visible {
   outline-color: var(--color-danger);
+}
+
+/* Pagination jump inputs use the outline-none utility; keep keyboard focus visible. */
+/* 分页跳转输入使用 outline-none 工具类；保持键盘焦点可见。 */
+input.outline-none:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
 }
 
 .yd-menu-item:hover:not(:disabled) {
@@ -3343,5 +3393,21 @@
 
   .yd-table-sort {
     padding-block: 0.5rem;
+  }
+}
+
+/*
+ * Reduced motion: keep the animation declarations but cap their duration so toasts, messages
+ * and every other component settle instantly for users who request less motion.
+ * 减少动效：保留动画声明但压缩时长，使轻提示、消息与所有其他组件在用户要求减少动效时立即稳定。
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
   }
 }

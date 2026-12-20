@@ -1,5 +1,50 @@
 # 变更日志
 
+## 未发布
+
+### 新增
+
+- 工作流条件引入安全表达式引擎：支持字面量、作用域路径、算术、比较（`==`/`===` 均为严格相等）、`&&`/`||`/`??`、三元、属性/索引、`.length` 与白名单纯方法；限制 2000 字符/512 token/48 层/8 参数，不执行 `eval`/`new Function`，不调用数据中的函数，并阻断原型污染键。
+- 工作流引擎补齐 `branchPolicy`（condition/approval 缺失或未知分支显式失败）、`maxParallel` 1–16、30 分钟/1000 次尝试运行预算（调用方仅可下调）、`rootIds`（空集合拒绝）、配置类型/范围校验、结果完整性（未运行节点均为 `skipped`）、归一化警告、坐标钳制与安全的 `onEvent`；触发器被跳过时不再预激活下游；原型类节点 ID 与结果/输入映射使用空原型防护；默认执行器支持中止。
+- React `YdWorkflowDesigner` 拆分为 `@yd-uikit/react/flow` 可选入口并提供 `flow.css`，核心入口不再打包设计器；新增受控 `viewport`/`defaultViewport`/`onViewportChange`、命令式画布句柄、带连线的迷你地图、导入警告与 `onValidate`/`onNodeSelect`/`onRunStart`/`onRun`/`onImportError`/`onSave` 事件；完善指针捕获、菜单焦点归还、只读/编辑时取消运行与未知节点过滤。
+- Vue `YdWorkflowDesigner` 快照撤销/重做覆盖配置、标题、连线、拖拽、自动布局与图名；新增背景取消连线选中、运行中切只读取消、`role="region"`/问题区 `aria-live`、循环安全配置序列化与窗口级 pointerup/pointerId 过滤。
+- Vue 与 React `YdMessage` 同时支持行内消息与 ref 命令式消息栈（`show`/`open`、`dismiss`/`close`、`clear`、`success`/`error`/`warning`/`info`），共享 `.yd-message-region`/`.yd-message` 类、`status`/`alert` 角色及悬停/焦点暂停；React 保留 `.yd-toast` 兼容类。
+- 会话与 A2UI：聊天流保留原始空白/基元 token、冲刷 SSE 尾块、单事件 1 MiB 上限且 `done` 后不再派发；A2UI 增加 64 surface/2000 组件等硬限额、模板根推断、JSON Pointer 转义、超长 ID 拒绝、Vue 布尔绑定、只读对齐与 Tabs 环检测。
+- 聊天面板新增 `submitOnEnter`、附件数量/总量/MIME 限制、无冲突附件 ID、对象 URL 释放、乐观反馈与 ARIA、错误指示与实时区调整；Markdown 改为 100 KB/512 KB 有界缓存与流式节流，KaTeX 样式去重，Vue 编辑器补齐撤销/重做与 `aria-pressed`。
+- 数据/导航/表单/SSR：Transfer 栏标题可配置，React MenuTree 增量索引与虚拟化、Tabs 方向/关闭/新增、LogViewer `wrapLines`/`virtual`/`overscan`，Vue Table 粘性表头与列宽/固定列、分页钳制、Tooltip 传送目标；React Input 支持 Escape 清除与密码显隐，Select 搜索框可访问名称与浮层 Escape 栈，Vue 表单尺寸传播；控制器挂载后再采纳持久化语言/主题，修复 SSR 水合不一致。
+- Vue `YdWorkflowDesigner` 新增迷你地图（`showMinimap` 默认 `true`）：绘制节点、连线与视口矩形，支持点击/拖拽居中与键盘 Enter/Space 居中内容；新增受控 `viewport` 与 `update:viewport`/`viewport-change`（屏幕像素，含 `scale`）、`ResizeObserver` 画布尺寸测量与极端坐标/视口钳制，Vue 与 React 设计器的迷你地图能力对齐。React 节点菜单新增“重命名”（聚焦并选中检查器标题），菜单触发器输出 `aria-expanded`。
+- React `YdChatPanel` 新增 `renderHeader`、`renderHeaderActions`、`renderEmpty`、`renderAvatar`、`renderMessageActions`、`renderComposerActions` 渲染属性，补齐 Vue 区域插槽等价能力；Vue/React 面板新增 `windowSize`（默认 100，`0` 关闭）窗口化渲染，“加载更早消息”保持滚动位置与焦点（React 以消息 ID 锚定已展开窗口），Vue 插槽载荷继续使用原始消息索引。React 图标渲染将 kebab-case SVG 属性映射为 camelCase，开发态不再输出 “Invalid DOM property” 警告。
+- 会话流新增可选重连 `ChatStreamOptions.reconnect`（`attempts` 0–5、`baseDelayMs`、`maxDelayMs`，默认关闭）与 `reconnect` 事件 `{ attempt, delayMs }`；SSE 重连携带 `Last-Event-ID`，WebSocket 仅在尚未产生输出时安全重试，面板等待期间显示 `chat.reconnecting`。默认值保持关闭，不改变既有调用方行为。
+- DatePicker/TimePicker（Vue + React）新增 F2 单元格编辑：日期单元格与时间时/分/秒均可切换为数字输入，Enter 提交，Escape/失焦/Tab 取消，非法输入以 `aria-invalid` 与 `role="alert"` 错误文案反馈并恢复焦点。
+- 新增 `pnpm bench`（支持 `--json`）可复现性能基准，覆盖虚拟化、模糊检索、分页、工作流校验/运行、A2UI、图标查找/渲染、Vue resolver 与会话 SSE 解析；仅输出参考数据，不设阈值、不阻断构建。
+- 新增可选工作流脚本沙箱入口 `@yd-uikit/headless/script`：`createQuickJsWorkflowRuntime`（QuickJS WASM）、`auditWorkflowScript`（acorn AST 审计）、`WorkflowScriptError`、`WORKFLOW_SCRIPT_AUDIT_LIMITS`/`WORKFLOW_SCRIPT_RUNTIME_LIMITS` 与契约类型。loop 新增 `conditionMode: 'safe' | 'javascript'`（默认 `safe`），condition 新增 `mode: 'executor' | 'safe' | 'javascript'`（默认 `executor`）；`javascript` 仅通过 `RunWorkflowOptions.scriptRuntime` 启用，支持 `scriptFunctions`（同步、JSON、≤32 个）、`scriptTimeoutMs`（默认 500，最大 5000）与 `scriptMemoryLimitMb`（默认 16，最大 64）。静态审计覆盖禁用语法/标识符/成员/构造器与宿主函数白名单，QuickJS 每次求值使用全新运行时/上下文并限制内存、栈、中断、调用次数与结果大小；缺失运行时、非布尔结果分别以 `flow.script_runtime_missing`/`flow.script_result_invalid` 失败。可选 peer：`quickjs-emscripten@^0.32`、`acorn@^8`；浏览器需随包发布 wasm 资产，同步执行可能阻塞主线程，不可信多租户建议服务端隔离执行。Vue/React 设计器同步接受 `scriptRuntime`/`scriptFunctions`/`scriptTimeoutMs`/`scriptMemoryLimitMb`，无运行时且选择 `javascript` 时显示非阻断警告。
+- 新增纯 Go Goja 工作流脚本服务 `services/workflow-script-runtime`（模块 `github.com/yd-uikit/workflow-script-runtime`，Go 1.27.5，`github.com/dop251/goja`，`CGO_ENABLED=0`，加载 `goja` 编译缓存）。HTTP：`GET /healthz`、`POST /v1/audit`、`POST /v1/evaluate`；Bearer 常量时间比较、2 MiB 请求体、并发信号量满 `429`、默认 `127.0.0.1:8787`、非回环绑定必须配置令牌、可选精确 CORS 源、请求日志仅 `method/path/status/duration_ms/error_code`。服务版本 `1.0.0`；策略版本 `2026-12-20.1`；源码 10,000 字符/AST 5,000 节点/64 层；单次默认 500 ms/16 MiB，服务端硬上限 5 s/64 MiB；栈 1,024；宿主调用 1,000、参数 64 KiB、结果 1 MiB；作用域/结果各 1 MiB。内置 11 个启用宿主函数（`len`/`contains`/`startsWith`/`endsWith`/`lower`/`upper`/`trim`/`number`/`string`/`bool`/`jsonGet`），`now` 描述符保留但禁用；`seed/samples.json` 10 个示例、`seed/workflows/approval-loop.json` 与 `quality-gate.json` 2 个工作流示例；`-policy/-functions/-samples` 可覆盖，拒绝优先于允许，未知函数不启用。新增 JS 客户端 `createGoWorkflowRuntime`（`@yd-uikit/headless/script/go` 与 `@yd-uikit/headless/script`）：默认 `http://127.0.0.1:8787`、可选健康检查、本地 acorn 预审后调用服务、只发送函数名、映射 401/429/网络/超时，**不支持 JavaScript 宿主回调**。新增 `pnpm go:test`/`go:vet`/`go:build`/`go:bench`/`verify:go`；CI 新增 `go-runtime` 任务（Go 1.27.x、`CGO_ENABLED=0`、静态门禁、vet/test/build、二进制产物）。
+
+### 验证
+
+- `pnpm typecheck`、`pnpm lint`、`pnpm build` 与 `pnpm verify` exit 0；`pnpm test`（103 文件/1096 Vitest 用例，另 12 个 Node 门禁测试）、`pnpm verify:go`（55 测试/4 包）、`verify:cjs/types/offline/size/icons/fonts`、Playwright 三引擎 51/51 均通过；新增脚本审计/QuickJS 沙箱/Goja 服务/Go HTTP 客户端/工作流集成/设计器警告测试。
+- `pnpm verify:go` 通过：55 个 Go 测试/4 个包，静态门禁（拒绝 cgo、`os/exec`、`plugin`、QuickJS/v8go/duktape 依赖）、`go vet`、`go test`、`CGO_ENABLED=0 go build`；CI `go-runtime` 任务使用 Go 1.27.x。
+- `verify:cjs` 14 个入口/9 个样式（含 `@yd-uikit/headless/script` 与 `@yd-uikit/headless/script/go`）、`verify:types` 224 个声明、`verify:fonts` 40 个 WOFF2、`verify:offline` 191 个资产、`verify:icons` 218 图标/13 别名/45 资产与 `verify:supply-chain` 通过。
+- Goja 基准（Windows amd64 / i9-10980HK，`CGO_ENABLED=0`，`-count=3`）：简单表达式约 139–143 µs/op、56.4 KB/op、705 allocs；箭头函数约 128–132 µs、60.1 KB、741 allocs；宿主函数约 129–136 µs、60.8 KB、771–772 allocs；编译缓存命中约 106–112 µs、55.0 KB、672 allocs；未命中约 126–131 µs、62.3 KB、793 allocs。
+- 图标子集 JSON 采用无损压缩（重复描边默认值提升到根 SVG、紧凑属性、移除运行时不使用的元数据），由 64,186 B 降至 32,836 B；图标、别名与发布资产数量不变。
+- 体积：`vue-core` 46.4 KB gzip（高于 45 KB 目标 约 1.4 KB、低于 50 KB 硬上限，告警）、`vue-button` 26.5 KB（30/32 KB 预算）、`react-core` 44.4 KB；可选入口 `vue-flow` 68.8、`vue-markdown` 87.0、`vue-a2ui` 56.9、`react-flow` 61.3、`react-markdown` 93.8、`react-a2ui` 43.9 KB。
+- Playwright：Chromium、Firefox、WebKit 三引擎 51/51 通过（每引擎 17 项：7 个响应式视口 375/683/960/1366/1920/2560/3840、6 个演示页 axe、1 个 200% 缩放模型、3 个视觉证据截图）；CI 安装三浏览器，WebKit DPR 固定为 1。
+- `pnpm bench` 输出虚拟化/检索/分页/工作流/A2UI/图标/会话解析参考数据；基准不设阈值。
+
+### 已知边界
+
+- 工作流条件默认使用安全表达式子集（`safe`），`==` 与 `===` 行为一致；任意 JavaScript 为显式可选沙箱，仅在注入 `WorkflowScriptRuntime` 后启用，并受静态审计、资源上限与宿主函数白名单约束。可选后端为纯 Go Goja 服务（服务端优先）与 QuickJS WASM（浏览器/离线）。
+- Go 服务为纯 Go：无 cgo、QuickJS、v8go、duktape 或 purego；`CGO_ENABLED=0` 由脚本与 CI 强制。服务只执行脚本条件，不执行工作流图；`seed/workflows/*.json` 仅为宿主映射示例。种子策略/函数/示例是示例数据，不是租户数据。
+- Goja 静态审计是纵深防御，动态属性/反射可能绕过审计；权威边界是全新 Goja 运行时、JSON/宿主函数边界与资源限额，被绕过的代码仍不能访问宿主对象、DOM、网络或文件。内存看门狗基于进程级 `HeapAlloc` 近似采样（约 10 ms），不是 cgroup，并发求值共享基线；不可信多租户应使用容器/进程隔离与内存限制。Goja 原生内建（超大字符串操作、复杂正则等）在返回前可能无法被中断，进程内截止时间不是恶意代码的硬墙钟保证。
+- HTTP 客户端只发送函数名，不支持 JavaScript 宿主回调；需要 `scriptFunctions` 时使用 QuickJS 运行时。Go 服务只注册 11 个纯函数，`now` 禁用；拒绝列表与基线拒绝不可被覆盖移除。
+- QuickJS 沙箱在调用线程同步执行，可能阻塞浏览器主线程；浏览器打包器必须自行发布 QuickJS wasm 资产。该沙箱不构成正式安全认证。
+- acorn/Goja 审计均可被动态反射绕过；被绕过的代码仍受各自运行时、JSON 边界与资源上限约束。不要以“审计不可绕过”或“构造器已移除”作为安全前提。
+- 脚本宿主函数必须是显式注册的同步函数，参数/结果为 JSON 值；脚本不能访问 DOM、网络、文件或 Node 全局对象，QuickJS 宿主函数自身仍拥有宿主权限，需最小权限审查。
+- `vue-core` 46.4 KB gzip 仍高于 45 KB 目标 约 1.4 KB，主要来自共享离线图标子集与中英词表；低于 50 KB 硬上限，继续按告警跟踪。
+- 真实屏幕阅读器走查与真实业务 SSE/WS 端点（鉴权、错误流、停流）仍需人工/外部联调；本地已有真实 WebSocket 集成测试与模拟端点。
+- Playwright 视觉用例只采集 1366/1920/3840 审查截图，不做像素差异基线；200% 缩放以 683×384 CSS 视口模型近似，浏览器原生缩放与读屏仍需人工确认。
+- axe 浏览器扫描仍禁用布局相关的对比度规则，对比度需独立工具或人工复核。
+
 ## 0.2.0 — 2026-12-19
 
 本版本完成 0.1.7 后的多轮全仓审计、React 对等补全、工作流引擎/画布、可访问性与浏览器回归。
@@ -60,14 +105,14 @@
 - `@yd-uikit/icons` 构建前清理 `dist` 并排除测试文件；图标渲染器内置，运行时不再依赖 `@iconify/utils`；各发布包附带 `THIRD-PARTY-NOTICES.md`，根声明补充 KaTeX/Lucide/BaklavaJS/Iconify 完整许可证文本。
 - `verify:size` 为 vue-button/react-core 增加硬上限；Vue/React Markdown 在 SSR 下统一使用占位输出，水合后升级。
 - 全部发布包增加 CJS 产物与 `require` 导出条件：headless/icons/tokens 输出 `dist/cjs`，Vue/React 输出 `.cjs` 入口；`flow.cjs` 内联 BaklavaJS 依赖，CJS 消费不再触发 ESM-only require 失败。新增 `verify:cjs` 门禁覆盖 11 个入口。
-- 体积优化：中英词表改为共享键表 + 按序值串；最小离线图标渲染器下沉到 `@yd-uikit/icons`，Vue/React 共用，`@iconify/utils` 转为仅测试 devDependency。`vue-core` 降至 44.2 KB gzip、`react-core` 40.6 KB、`vue-button` 13.6 KB。
+- 体积优化：中英词表改为共享键表 + 按序值串；最小离线图标渲染器下沉到 `@yd-uikit/icons`，Vue/React 共用，`@iconify/utils` 转为仅测试 devDependency。`vue-core` 降至 44.5 KB gzip、`react-core` 40.6 KB、`vue-button` 13.6 KB。
 - 新增本地真实 WebSocket 集成测试（`ws`，仅 devDependency）与 axe-core 结构可访问性测试（Vue/React 各 6 个核心组件）；测试中发现的结构/ARIA 问题已修复。
 - Vue peer 依赖提升为 `^3.5.0`（使用 `useId` 等 3.5 API）；文档更新 ESM/CJS 双格式、React SSR 的 CSSOM 方案与 Markdown/KaTeX 的 CSP 注意事项。
 
 ### 验证
 
 - `pnpm typecheck`、`pnpm lint`、`pnpm test`（341 个单元测试）通过；新增本地真实 WebSocket 集成与 axe-core 结构可访问性测试。
-- Vue/React/演练场构建、`verify:offline`、`verify:icons`、`verify:fonts`、`verify:flow-esm`、`verify:cjs`、`verify:types` 通过；`vue-core` 44.2 KB gzip（目标 ≤45 KB），`react-core` 40.6 KB，`vue-button` 13.6 KB。
+- Vue/React/演练场构建、`verify:offline`、`verify:icons`、`verify:fonts`、`verify:flow-esm`、`verify:cjs`、`verify:types` 通过；`vue-core` 44.5 KB gzip（目标 ≤45 KB），`react-core` 40.6 KB，`vue-button` 13.6 KB。
 
 ## 0.1.6 — 2026-12-18
 

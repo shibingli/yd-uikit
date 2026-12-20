@@ -14,6 +14,7 @@ export function YdAlert({
   title,
   icon,
   dismissible = false,
+  showIcon = true,
   code,
   requestId,
   onDismiss,
@@ -24,6 +25,8 @@ export function YdAlert({
   title?: string
   icon?: string
   dismissible?: boolean
+  /** Hide the leading semantic icon. | 隐藏前置语义图标。 */
+  showIcon?: boolean
   /** Machine-readable error code for structured inline errors. | 结构化行内错误的机器可读错误码。 */
   code?: string
   /** Request ID for support correlation; never contains user data. | 用于支持排查的请求 ID，不含用户数据。 */
@@ -48,15 +51,17 @@ export function YdAlert({
       data-tone={tone}
       role={tone === 'danger' || tone === 'warning' ? 'alert' : 'status'}
     >
-      <YdIcon
-        name={icon ?? icons[tone] ?? 'info'}
-        size={16}
-        decorative
-        className={cx(
-          'mt-0.5 shrink-0',
-          tone === 'danger' ? 'text-danger' : tone === 'success' ? 'text-success' : tone === 'warning' ? 'text-warning' : 'text-info',
-        )}
-      />
+      {showIcon && (
+        <YdIcon
+          name={icon ?? icons[tone] ?? 'info'}
+          size={16}
+          decorative
+          className={cx(
+            'mt-0.5 shrink-0',
+            tone === 'danger' ? 'text-danger' : tone === 'success' ? 'text-success' : tone === 'warning' ? 'text-warning' : 'text-info',
+          )}
+        />
+      )}
       <div className="min-w-0 flex-1">
         {title && <p className="font-semibold">{title}</p>}
         {children ? (

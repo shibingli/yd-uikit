@@ -1,8 +1,12 @@
 /*
  * Theme and density controller shared by Vue and React. Applies resolved state to
  * <html data-theme> / <html data-density> and persists only user preference, never tokens.
+ * Ordering: themeInitScript() applies the persisted theme before first paint; the controller keeps
+ * deterministic defaults for SSR/first render and adopts storage in hydrate() after mount.
  * Vue 与 React 共享的主题与密度控制器。将解析后的状态写入 <html data-theme> / <html data-density>，
  * 只持久化用户偏好，不持久化 Token。
+ * 顺序：themeInitScript() 在首屏绘制前应用已存主题；控制器在 SSR/首帧保持确定默认值，
+ * 挂载后由 hydrate() 采纳存储值。
  */
 
 export type YdThemeMode = 'system' | 'light' | 'dark'
@@ -53,47 +57,32 @@ export class ThemeController {
   private currentMode: YdThemeMode
   private currentDensity: YdDensity
   private readonly options: ThemeControllerOptions
+  private readonly storageKey: string
+  private readonly densityStorageKey: string
   private readonly listeners = new Set<Listener>()
-  private readonly media: MediaQueryList | null
+  private media: MediaQueryList | null = null
   private systemListener: ((event: MediaQueryListEvent) => void) | null = null
   private storageListener: ((event: StorageEvent) => void) | null = null
-  private attached = false
+  private storageAttached = false
+  private mediaAttached = false
 
   constructor(options: ThemeControllerOptions = {}) {
     this.options = options
-    const storageKey = options.storageKey ?? 'yd-uikit:theme'
-    const densityKey = options.densityStorageKey ?? 'yd-uikit:density'
-    const storedMode = options.persist === false ? null : readStorage(storageKey)
-    const storedDensity = options.persist === false ? null : readStorage(densityKey)
-    this.currentMode =
-      options.mode ??
-      (isThemeMode(storedMode) ? storedMode : options.detect === false ? 'light' : 'system')
-    this.currentDensity =
-      options.density ??
-      (storedDensity === 'compact' || storedDensity === 'comfortable'
-        ? storedDensity
-        : 'comfortable')
-    this.media =
-      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        ? window.matchMedia('(prefers-color-scheme: dark)')
-        : null
-    if (this.media) {
-      this.systemListener = () => {
-        if (this.currentMode === 'system') {
-          this.apply()
-          this.emit()
-        }
-      }
-    }
+    this.storageKey = options.storageKey ?? 'yd-uikit:theme'
+    this.densityStorageKey = options.densityStorageKey ?? 'yd-uikit:density'
+    // Constructors stay deterministic for SSR: explicit options or documented defaults only.
+    // 构造函数为 SSR 保持确定性：仅使用显式选项或文档约定的默认值。
+    this.currentMode = options.mode ?? (options.detect === false ? 'light' : 'system')
+    this.currentDensity = options.density ?? 'comfortable'
     if (typeof window !== 'undefined') {
       this.storageListener = (event) => {
-        if (event.key === storageKey && isThemeMode(event.newValue)) {
+        if (event.key === this.storageKey && isThemeMode(event.newValue)) {
           this.currentMode = event.newValue
           this.apply()
           this.emit()
         }
         if (
-          event.key === densityKey &&
+          event.key === this.densityStorageKey &&
           (event.newValue === 'compact' || event.newValue === 'comfortable')
         ) {
           this.currentDensity = event.newValue
@@ -102,19 +91,68 @@ export class ThemeController {
         }
       }
     }
-    this.attach()
-    if (options.applyToDocument !== false) this.apply()
+    this.attachStorage()
   }
 
-  private attach(): void {
-    if (this.attached) return
-    if (this.media && this.systemListener) {
+  /**
+   * Applies persisted preferences and starts observing system changes after mount. Constructors
+   * keep deterministic defaults so SSR markup matches the first client render; providers call this
+   * from effects, and explicit `mode` / `density` always win over storage.
+   * 挂载后应用持久化偏好并开始监听系统变化。构造函数保持确定默认值，使 SSR 标记与客户端首帧一致；
+   * Provider 在副作用中调用；显式 `mode` / `density` 始终优先于存储。
+   */
+  hydrate(): void {
+    this.attachStorage()
+    this.attachMedia()
+    let changed = false
+    if (this.options.persist !== false) {
+      if (this.options.mode === undefined) {
+        const stored = readStorage(this.storageKey)
+        if (isThemeMode(stored) && stored !== this.currentMode) {
+          this.currentMode = stored
+          changed = true
+        }
+      }
+      if (this.options.density === undefined) {
+        const stored = readStorage(this.densityStorageKey)
+        if (
+          (stored === 'compact' || stored === 'comfortable') &&
+          stored !== this.currentDensity
+        ) {
+          this.currentDensity = stored
+          changed = true
+        }
+      }
+    }
+    this.apply()
+    // System mode resolves only after matchMedia is attached, so always notify in that case.
+    // system 模式只有在挂载 matchMedia 后才能解析，因此这种情况始终通知订阅者。
+    if (changed || this.currentMode === 'system') this.emit()
+  }
+
+  private attachStorage(): void {
+    if (this.storageAttached || !this.storageListener || typeof window === 'undefined') return
+    window.addEventListener('storage', this.storageListener)
+    this.storageAttached = true
+  }
+
+  private attachMedia(): void {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    if (!this.media) {
+      this.media = window.matchMedia('(prefers-color-scheme: dark)')
+    }
+    if (!this.systemListener) {
+      this.systemListener = () => {
+        if (this.currentMode === 'system') {
+          this.apply()
+          this.emit()
+        }
+      }
+    }
+    if (!this.mediaAttached) {
       this.media.addEventListener?.('change', this.systemListener)
+      this.mediaAttached = true
     }
-    if (typeof window !== 'undefined' && this.storageListener) {
-      window.addEventListener('storage', this.storageListener)
-    }
-    this.attached = true
   }
 
   /**
@@ -123,7 +161,8 @@ export class ThemeController {
    * 在 destroy 后重新挂载监听。React StrictMode 会卸载并重新挂载副作用，因此由 Provider 复活控制器。
    */
   revive(): void {
-    this.attach()
+    this.attachStorage()
+    this.attachMedia()
   }
 
   get mode(): YdThemeMode {
@@ -149,7 +188,7 @@ export class ThemeController {
     if (!isThemeMode(mode) || mode === this.currentMode) return
     this.currentMode = mode
     if (this.options.persist !== false) {
-      writeStorage(this.options.storageKey ?? 'yd-uikit:theme', mode)
+      writeStorage(this.storageKey, mode)
     }
     this.apply()
     this.emit()
@@ -174,7 +213,7 @@ export class ThemeController {
     if (density === this.currentDensity) return
     this.currentDensity = density
     if (this.options.persist !== false) {
-      writeStorage(this.options.densityStorageKey ?? 'yd-uikit:density', density)
+      writeStorage(this.densityStorageKey, density)
     }
     this.apply()
     this.emit()
@@ -200,14 +239,14 @@ export class ThemeController {
   }
 
   destroy(): void {
-    if (!this.attached) return
-    if (this.media && this.systemListener) {
+    if (this.mediaAttached && this.media && this.systemListener) {
       this.media.removeEventListener?.('change', this.systemListener)
     }
-    if (typeof window !== 'undefined' && this.storageListener) {
+    this.mediaAttached = false
+    if (this.storageAttached && typeof window !== 'undefined' && this.storageListener) {
       window.removeEventListener('storage', this.storageListener)
     }
-    this.attached = false
+    this.storageAttached = false
     this.listeners.clear()
   }
 }
@@ -215,6 +254,11 @@ export class ThemeController {
 /** Shared controller for standalone components; providers may supply another instance. */
 export const ydTheme = new ThemeController({ detect: true })
 
+/**
+ * Creates a controller with deterministic SSR defaults. Call `hydrate()` after mount to adopt
+ * persisted preferences and start observing the system color scheme.
+ * 创建具有确定性 SSR 默认值的控制器。挂载后调用 `hydrate()` 采纳持久化偏好并开始监听系统配色。
+ */
 export function createThemeController(options: ThemeControllerOptions = {}): ThemeController {
   return new ThemeController(options)
 }

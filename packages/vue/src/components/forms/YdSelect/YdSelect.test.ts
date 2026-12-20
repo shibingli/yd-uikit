@@ -4,8 +4,9 @@
  */
 import { mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
-import { nextTick } from 'vue'
+import { h, nextTick } from 'vue'
 import { expectNoSeriousA11yViolations } from '../../../../../../test/a11y'
+import YdConfigProvider from '../../config/YdConfigProvider/YdConfigProvider.vue'
 import YdFormField from '../../primitives/YdFormField/YdFormField.vue'
 import YdSelect from './YdSelect.vue'
 
@@ -145,6 +146,33 @@ describe('YdSelect keyboard clear', () => {
     })
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([null])
 
+    wrapper.unmount()
+  })
+})
+describe('YdSelect control size', () => {
+  it('inherits the provider size and lets an explicit size win', async () => {
+    const wrapper = mount(YdConfigProvider, {
+      props: { size: 'xl', persist: false, withToasts: false },
+      slots: {
+        default: () =>
+          h('div', null, [
+            h(YdSelect, { options: groupedOptions, ariaLabel: 'Status' }),
+            h(YdSelect, { options: groupedOptions, size: 'sm', ariaLabel: 'Small status' }),
+          ]),
+      },
+    })
+    await settle()
+
+    const triggers = wrapper.findAll('.yd-select-trigger')
+    expect(triggers[0].attributes('data-size')).toBe('xl')
+    expect(triggers[1].attributes('data-size')).toBe('sm')
+
+    wrapper.unmount()
+  })
+
+  it('keeps the default data-size output stable without a provider', () => {
+    const wrapper = mount(YdSelect, { props: { options: groupedOptions, ariaLabel: 'Status' } })
+    expect(wrapper.get('.yd-select-trigger').attributes('data-size')).toBeUndefined()
     wrapper.unmount()
   })
 })

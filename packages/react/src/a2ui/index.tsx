@@ -506,7 +506,15 @@ function A2uiNode({
             </button>
           ))}
         </div>
-        {active ? <A2uiNode key={active} nodeId={active} scope={scope} /> : null}
+        {active ? (
+          <A2uiNode
+            key={active}
+            nodeId={active}
+            scope={scope}
+            depth={depth + 1}
+            ancestors={nextAncestors}
+          />
+        ) : null}
       </div>,
     )
   }
@@ -518,7 +526,13 @@ function A2uiNode({
     return wrap(
       <>
         {trigger ? (
-          <div onClick={() => runtime.setModal(key, true)}>
+          <div
+            onClick={() => {
+              // Readonly surfaces must not open modals from their trigger.
+              // 只读表面不得通过触发器打开模态框。
+              if (!runtime.readonly) runtime.setModal(key, true)
+            }}
+          >
             <A2uiNode nodeId={trigger.id} scope={trigger.scope} depth={depth + 1} ancestors={nextAncestors} />
           </div>
         ) : null}

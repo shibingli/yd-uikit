@@ -3,6 +3,14 @@
   "version": "0.2.0",
   "description": "Framework-neutral behaviour for YD-UIKit (virtualizer, i18n, theme, streams, A2UI, workflow)",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shibingli/yd-uikit.git"
+  },
+  "homepage": "https://github.com/shibingli/yd-uikit#readme",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": false,
   "files": [
@@ -20,12 +28,38 @@
       "import": "./dist/index.js",
       "require": "./dist/cjs/index.js"
     },
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./script": {
+      "types": "./dist/script/index.d.ts",
+      "import": "./dist/script/index.js",
+      "require": "./dist/cjs/script/index.js"
+    },
+    "./script/go": {
+      "types": "./dist/script/go.d.ts",
+      "import": "./dist/script/go.js",
+      "require": "./dist/cjs/script/go.js"
+    }
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.cjs.json && node ../../scripts/write-cjs-package.mjs dist/cjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node -e \"console.log('headless: run root pnpm test')\"",
     "prepack": "node ../../scripts/copy-notices.mjs"
+  },
+  "peerDependencies": {
+    "acorn": "^8.0.0",
+    "quickjs-emscripten": "^0.32.0"
+  },
+  "peerDependenciesMeta": {
+    "acorn": {
+      "optional": true
+    },
+    "quickjs-emscripten": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "acorn": "8.19.2",
+    "quickjs-emscripten": "0.32.0"
   }
 }

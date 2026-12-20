@@ -538,3 +538,6 @@ export function YdPopover({
     </>
   )
 }
+
+/** Alias matching the Vue `YdModal` name. | 与 Vue `YdModal` 名称一致的别名。 */
+export { YdDialog as YdModal }

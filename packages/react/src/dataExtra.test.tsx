@@ -349,6 +349,57 @@ describe('YdMessage', () => {
     const markup = renderToString(createElement(YdMessage))
     expect(markup).toBe('')
   })
+
+  it('exposes open/close aliases and honors the duration alias', async () => {
+    const ref = createRef<YdMessageHandle>()
+    await mount(withProvider(createElement(YdMessage, { ref, duration: 500 })))
+    act(() => {
+      ref.current?.open({ id: 'alias', message: 'Alias', tone: 'info' })
+    })
+    expect(document.querySelector('.yd-toast')?.textContent).toContain('Alias')
+    act(() => vi.advanceTimersByTime(500))
+    expect(document.querySelector('.yd-toast')).toBeNull()
+
+    act(() => ref.current?.show({ id: 'alias-2', message: 'Close me' }))
+    expect(document.querySelector('.yd-toast')).not.toBeNull()
+    act(() => ref.current?.close('alias-2'))
+    expect(document.querySelector('.yd-toast')).toBeNull()
+  })
+
+  it('accepts the Vue closable alias for inline messages', async () => {
+    await mount(
+      withProvider(
+        createElement(YdMessage, {
+          message: 'Closable alias',
+          closable: true,
+        }),
+      ),
+    )
+    expect(document.querySelector('.yd-alert button')).not.toBeNull()
+  })
+
+  it('renders an inline message alongside the imperative stack', async () => {
+    const ref = createRef<YdMessageHandle>()
+    await mount(
+      withProvider(
+        createElement(YdMessage, {
+          ref,
+          message: 'Inline body',
+          title: 'Inline title',
+          tone: 'warning',
+        }),
+      ),
+    )
+    const alert = document.querySelector('.yd-alert')
+    expect(alert?.getAttribute('data-tone')).toBe('warning')
+    expect(alert?.textContent).toContain('Inline title')
+    expect(alert?.textContent).toContain('Inline body')
+
+    await act(async () => {
+      ref.current?.success('Stacked')
+    })
+    expect(document.querySelector('[data-yd-message="true"]')?.textContent).toContain('Stacked')
+  })
 })
 
 describe('SSR and CSP safety', () => {

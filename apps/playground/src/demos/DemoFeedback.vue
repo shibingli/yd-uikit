@@ -9,17 +9,25 @@ import {
   YdConfirmDialog,
   YdDialog,
   YdDrawer,
+  YdEmptyState,
+  YdErrorState,
   YdFormField,
   YdInput,
+  YdLoadingState,
   YdMessage,
   YdPageHeader,
   YdPopover,
   YdRow,
+  YdSpinner,
+  YdStateShell,
   YdTextarea,
   YdTooltip,
+  YdUnauthorizedState,
   message,
   useToast,
   type YdCommandItem,
+  type YdContentState,
+  type YdMessageApi,
 } from '@yd-uikit/vue'
 import { usePlaygroundI18n } from '../i18n'
 
@@ -32,6 +40,16 @@ const commandOpen = ref(false)
 const showMessage = ref(true)
 const dialogName = ref('')
 const messageText = ref('')
+const messageRef = ref<YdMessageApi | null>(null)
+const shellState = ref<YdContentState>('empty')
+const shellStates = computed<Array<{ value: YdContentState; label: string }>>(() => [
+  { value: 'loading', label: t('feedback.state_loading') },
+  { value: 'empty', label: t('feedback.state_empty') },
+  { value: 'error', label: t('feedback.state_error') },
+  { value: 'unauthorized', label: t('feedback.state_unauthorized') },
+  { value: 'partial', label: t('feedback.state_partial') },
+  { value: 'success', label: t('feedback.state_success') },
+])
 
 const commands = computed<YdCommandItem[]>(() => [
   {
@@ -103,6 +121,30 @@ function showUndoToast(): void {
       },
     },
   })
+}
+
+function openMessage(): void {
+  messageRef.value?.open({
+    title: t('feedback.message_open_title'),
+    message: t('feedback.message_open_text'),
+    tone: 'info',
+  })
+}
+
+function showSuccessMessage(): void {
+  messageRef.value?.success(t('feedback.message_success_text'), t('feedback.message_success_title'))
+}
+
+function showErrorMessage(): void {
+  messageRef.value?.error(t('feedback.message_error_text'), t('feedback.message_error_title'))
+}
+
+function retryState(): void {
+  toast.info(t('feedback.state_retried'))
+}
+
+function createEmptyProject(): void {
+  toast.info(t('feedback.project_created'))
 }
 </script>
 
@@ -203,6 +245,81 @@ function showUndoToast(): void {
         </YdCard>
       </YdCol>
     </YdRow>
+
+    <YdRow :gutter="16" :row-gutter="16">
+      <YdCol :span="24" :xl="14">
+        <YdCard :title="t('feedback.states_title')" :description="t('feedback.states_desc')">
+          <div class="grid gap-3 sm:grid-cols-2">
+            <div class="rounded-card border border-border p-3">
+              <p class="demo-label">{{ t('feedback.spinner_title') }}</p>
+              <div class="demo-row">
+                <YdSpinner :size="14" decorative />
+                <YdSpinner :size="20" />
+                <YdSpinner :size="28" :label="t('overview.processing')" />
+              </div>
+            </div>
+            <div class="rounded-card border border-border">
+              <YdEmptyState
+                compact
+                :action-label="t('feedback.create_project')"
+                @action="createEmptyProject"
+              />
+            </div>
+            <div class="rounded-card border border-border">
+              <YdErrorState compact code="ERR_LOAD_FAILED" @retry="retryState" />
+            </div>
+            <div class="rounded-card border border-border">
+              <YdLoadingState />
+            </div>
+            <div class="rounded-card border border-border sm:col-span-2">
+              <YdUnauthorizedState />
+            </div>
+          </div>
+        </YdCard>
+      </YdCol>
+      <YdCol :span="24" :xl="10">
+        <YdCard
+          :title="t('feedback.state_shell_title')"
+          :description="t('feedback.state_shell_desc')"
+        >
+          <div
+            class="yd-segmented mb-3 flex-wrap"
+            role="group"
+            :aria-label="t('feedback.state_shell_aria')"
+          >
+            <button
+              v-for="option in shellStates"
+              :key="option.value"
+              type="button"
+              class="yd-tab px-2.5 text-xs"
+              data-variant="segment"
+              :aria-pressed="shellState === option.value ? 'true' : 'false'"
+              @click="shellState = option.value"
+            >
+              {{ option.label }}
+            </button>
+          </div>
+          <YdStateShell :state="shellState" @retry="retryState">
+            <div class="rounded-card bg-surface-2 p-4 text-sm text-muted">
+              {{ t('feedback.state_content') }}
+            </div>
+          </YdStateShell>
+        </YdCard>
+      </YdCol>
+    </YdRow>
+
+    <YdCard :title="t('feedback.message_api_title')" :description="t('feedback.message_api_desc')">
+      <YdMessage ref="messageRef" />
+      <div class="demo-row">
+        <YdButton icon="info" @click="openMessage">{{ t('feedback.message_open') }}</YdButton>
+        <YdButton variant="soft" tone="success" icon="circle-check" @click="showSuccessMessage">
+          {{ t('feedback.message_success') }}
+        </YdButton>
+        <YdButton variant="soft" tone="danger" icon="circle-x" @click="showErrorMessage">
+          {{ t('feedback.message_error') }}
+        </YdButton>
+      </div>
+    </YdCard>
 
     <YdCard :title="t('feedback.overlay_title')">
       <div class="demo-row">

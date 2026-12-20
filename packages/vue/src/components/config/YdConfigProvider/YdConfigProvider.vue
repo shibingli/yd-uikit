@@ -146,8 +146,15 @@ watch(
 )
 
 onMounted(() => {
-  // Sync only after mount so SSR never mutates the host document. | 仅挂载后同步，避免 SSR 改写宿主文档。
+  // Hydrate only after mount so SSR and the first client render share deterministic defaults;
+  // explicit props were applied during setup, so they stay ahead of persisted values.
+  // 仅在挂载后采纳持久化状态，使 SSR 与客户端首帧共享确定默认值；
+  // 显式 props 已在 setup 阶段生效，因此始终优先于持久化值。
+  i18n.revive()
+  if (ownsI18n) i18n.hydrate()
   i18n.syncDocumentLang()
+  theme.revive()
+  if (ownsTheme) theme.hydrate()
 })
 
 onBeforeUnmount(() => {

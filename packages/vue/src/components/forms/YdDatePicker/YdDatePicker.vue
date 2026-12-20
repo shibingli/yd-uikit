@@ -3,8 +3,8 @@
  * Calendar date picker with localised labels, bounds and roving keyboard focus.
  * 日历日期选择器，提供本地化标签、范围边界与漫游键盘焦点。
  */
-import { computed, nextTick, ref, useId, watch } from 'vue'
-import { useYdConfig, useYdI18n } from '../../../config'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { useYdConfig, useYdControlSize, useYdI18n } from '../../../config'
 import type { YdSize } from '../../../types'
 import { useFloating } from '../../../composables/useFloating'
 import YdIcon from '../../primitives/YdIcon/YdIcon.vue'
@@ -29,7 +29,7 @@ const props = withDefaults(
   {
     id: undefined,
     name: undefined,
-    size: 'md',
+    size: undefined,
     min: undefined,
     max: undefined,
     placeholder: undefined,
@@ -48,6 +48,7 @@ const model = defineModel<string>()
 const emit = defineEmits<{ change: [value: string] }>()
 const { t, locale } = useYdI18n()
 const config = useYdConfig()
+const resolvedSize = useYdControlSize(() => props.size)
 const autoId = useId()
 const inputId = computed(() => props.id ?? `yd-date-${autoId}`)
 const valueId = computed(() => `${inputId.value}-value`)
@@ -103,6 +104,13 @@ const showClear = computed(
 const viewYear = ref(today.getFullYear())
 const viewMonth = ref(today.getMonth())
 const focusedIso = ref(formatISO(today))
+
+// F2 turns the focused day cell into a text editor; only one cell can be edited at a time.
+// F2 将聚焦的日期单元格切换为文本编辑器；同一时间只允许一个单元格处于编辑状态。
+const editingIso = ref<string | null>(null)
+const editValue = ref('')
+const editInvalid = ref(false)
+const editErrorId = computed(() => `${inputId.value}-edit-error`)
 
 const monthLabel = computed(() =>
   new Intl.DateTimeFormat(locale.value, { year: 'numeric', month: 'long' }).format(
@@ -216,11 +224,102 @@ function openPanel(): void {
 }
 
 function closePanel(focusTrigger = false): void {
+  resetEditState()
   if (!isOpen.value) return
   isOpen.value = false
   floating.hide()
   if (focusTrigger) triggerRef.value?.focus()
 }
+
+function resetEditState(): void {
+  editingIso.value = null
+  editValue.value = ''
+  editInvalid.value = false
+}
+
+function startCellEdit(): void {
+  if (props.disabled || props.readonly || editingIso.value !== null) return
+  const cell = cells.value.find((item) => item.iso === focusedIso.value)
+  if (!cell || cell.disabled) return
+  editingIso.value = cell.iso
+  // Outside cells seed the full ISO date so Enter keeps that exact day; digits still target
+  // the visible month.
+  // 外部单元格以完整 ISO 日期初始化，Enter 保持该日期；输入数字仍按可见月份解析。
+  editValue.value = cell.inMonth ? String(cell.date.getDate()) : cell.iso
+  editInvalid.value = false
+  void nextTick(() => {
+    const editor = gridRef.value?.querySelector<HTMLInputElement>('[data-editing="true"] input')
+    editor?.focus()
+    editor?.select()
+  })
+}
+
+// A day number selects within the visible month; a full ISO date may target another month.
+// 日期数字在可见月份内选择；完整 ISO 日期可定位到其他月份。
+function commitCellEdit(): void {
+  if (editingIso.value === null) return
+  const raw = editValue.value.trim()
+  let target: Date | null = null
+  if (/^\d{1,2}$/.test(raw)) {
+    const day = Number(raw)
+    const lastDay = new Date(viewYear.value, viewMonth.value + 1, 0).getDate()
+    if (day >= 1 && day <= lastDay) target = new Date(viewYear.value, viewMonth.value, day)
+  } else {
+    target = parseDate(raw)
+  }
+  if (!target || isDateDisabled(target)) {
+    editInvalid.value = true
+    return
+  }
+  resetEditState()
+  selectDate(target)
+}
+
+function cancelCellEdit(restoreFocus = false): void {
+  if (editingIso.value === null) return
+  const iso = editingIso.value
+  resetEditState()
+  if (restoreFocus) focusCell(iso)
+}
+
+// Tab leaves the editor without committing and advances the roving focus one day. When the
+// bound blocks the move, focus returns to the edited cell instead of falling to the body.
+// Tab 不提交并退出编辑器，同时把漫游焦点前移一天；边界阻断移动时焦点回到原单元格，而非落到 body。
+function leaveCellEdit(direction: 1 | -1): void {
+  if (editingIso.value === null) return
+  const iso = editingIso.value
+  resetEditState()
+  focusedIso.value = iso
+  if (!moveFocus(direction)) focusCell(iso)
+}
+
+function onEditKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    commitCellEdit()
+  } else if (event.key === 'Escape') {
+    // Capture guard normally handles Escape; keep this for environments without window capture.
+    // 通常由捕获阶段守卫处理 Escape；为无 window 捕获的环境保留此分支。
+    event.preventDefault()
+    cancelCellEdit(true)
+  } else if (event.key === 'Tab') {
+    event.preventDefault()
+    leaveCellEdit(event.shiftKey ? -1 : 1)
+  }
+}
+
+// The popover listens for Escape at document capture; a window capture guard cancels the editor
+// first and stops the panel from closing.
+// 弹层在 document 捕获阶段监听 Escape；window 捕获守卫先取消编辑并阻止弹层关闭。
+function onEditEscapeCapture(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || editingIso.value === null) return
+  event.preventDefault()
+  event.stopPropagation()
+  cancelCellEdit(true)
+}
+
+onMounted(() => window.addEventListener('keydown', onEditEscapeCapture, true))
+onBeforeUnmount(() => window.removeEventListener('keydown', onEditEscapeCapture, true))
 
 function toggle(): void {
   if (isOpen.value) closePanel()
@@ -230,7 +329,10 @@ function toggle(): void {
 watch(
   () => floating.open.value,
   (value) => {
-    if (!value && isOpen.value) isOpen.value = false
+    if (!value && isOpen.value) {
+      isOpen.value = false
+      resetEditState()
+    }
   },
 )
 
@@ -323,11 +425,13 @@ function changeMonth(delta: number): void {
   void nextTick(() => focusCell(focusedIso.value))
 }
 
-function moveFocus(days: number): void {
+// Returns whether the move focused a cell; callers can fall back to the current focus target.
+// 返回是否已聚焦单元格；调用方可在失败时回退到当前焦点目标。
+function moveFocus(days: number): boolean {
   const base = parseDate(focusedIso.value) ?? selectedDate.value ?? today
   if (days === 0) {
     focusCell(focusedIso.value)
-    return
+    return true
   }
   const limit = days > 0 ? maxDate.value : minDate.value
   const limitTime = limit ? startOfDay(limit).getTime() : null
@@ -340,17 +444,18 @@ function moveFocus(days: number): void {
       limitTime !== null &&
       (days > 0 ? startOfDay(next).getTime() > limitTime : startOfDay(next).getTime() < limitTime)
     ) {
-      return
+      return false
     }
     next = new Date(next.getFullYear(), next.getMonth(), next.getDate() + days)
   }
-  if (isDateDisabled(next)) return
+  if (isDateDisabled(next)) return false
   focusedIso.value = formatISO(next)
   if (next.getMonth() !== viewMonth.value || next.getFullYear() !== viewYear.value) {
     viewYear.value = next.getFullYear()
     viewMonth.value = next.getMonth()
   }
   focusCell(focusedIso.value)
+  return true
 }
 
 function onGridKeydown(event: KeyboardEvent): void {
@@ -381,6 +486,9 @@ function onGridKeydown(event: KeyboardEvent): void {
   } else if (key === 'PageDown') {
     event.preventDefault()
     changeMonth(1)
+  } else if (key === 'F2') {
+    event.preventDefault()
+    startCellEdit()
   } else if (key === 'Enter' || key === ' ') {
     event.preventDefault()
     const date = parseDate(focusedIso.value)
@@ -424,7 +532,7 @@ defineExpose({ focus: () => triggerRef.value?.focus(), open: openPanel, close: c
         ref="triggerRef"
         class="yd-input-shell yd-select-trigger"
         :class="showClear ? 'pr-9' : undefined"
-        :data-size="size === 'md' ? undefined : size"
+        :data-size="resolvedSize === 'md' ? undefined : resolvedSize"
         :data-invalid="invalid ? 'true' : undefined"
         :data-disabled="disabled ? 'true' : undefined"
         :data-readonly="readonly ? 'true' : undefined"
@@ -502,26 +610,59 @@ defineExpose({ focus: () => triggerRef.value?.focus(), open: openPanel, close: c
           @keydown="onGridKeydown"
         >
           <div v-for="(week, weekIndex) in weeks" :key="weekIndex" role="row" class="contents">
-            <button
-              v-for="cell in week"
-              :key="cell.iso"
-              type="button"
-              class="yd-calendar-day"
-              role="gridcell"
-              :data-date="cell.iso"
-              :data-outside="cell.inMonth ? undefined : 'true'"
-              :data-selected="cell.selected ? 'true' : undefined"
-              :data-today="cell.today ? 'true' : undefined"
-              :aria-selected="cell.selected ? 'true' : 'false'"
-              :aria-current="cell.today ? 'date' : undefined"
-              :aria-label="cell.label"
-              :disabled="cell.disabled"
-              :tabindex="tabbableIso === cell.iso ? 0 : -1"
-              @click="selectDate(cell.date)"
-              @focus="onFocusCell(cell.iso)"
-            >
-              {{ cell.date.getDate() }}
-            </button>
+            <template v-for="cell in week" :key="cell.iso">
+              <div
+                v-if="editingIso === cell.iso"
+                class="yd-calendar-day relative p-0"
+                role="gridcell"
+                :data-date="cell.iso"
+                data-editing="true"
+                :data-outside="cell.inMonth ? undefined : 'true'"
+                :data-selected="cell.selected ? 'true' : undefined"
+                :data-today="cell.today ? 'true' : undefined"
+                :aria-selected="cell.selected ? 'true' : 'false'"
+                :aria-current="cell.today ? 'date' : undefined"
+                :aria-label="cell.label"
+                tabindex="-1"
+              >
+                <input
+                  v-model="editValue"
+                  type="text"
+                  inputmode="numeric"
+                  autocomplete="off"
+                  class="h-full w-full min-w-0 bg-transparent p-0 text-center text-[0.8125rem] tabular-nums focus-visible:outline-2 focus-visible:outline-primary"
+                  :class="editInvalid ? 'text-danger' : undefined"
+                  :aria-label="`${cell.label}, ${t('common.edit')}`"
+                  :aria-invalid="editInvalid ? 'true' : undefined"
+                  :aria-describedby="editInvalid ? editErrorId : undefined"
+                  @input="editInvalid = false"
+                  @keydown.stop="onEditKeydown"
+                  @blur="cancelCellEdit()"
+                />
+                <span v-if="editInvalid" :id="editErrorId" class="sr-only" role="alert">
+                  {{ t('input.invalid') }}
+                </span>
+              </div>
+              <button
+                v-else
+                type="button"
+                class="yd-calendar-day"
+                role="gridcell"
+                :data-date="cell.iso"
+                :data-outside="cell.inMonth ? undefined : 'true'"
+                :data-selected="cell.selected ? 'true' : undefined"
+                :data-today="cell.today ? 'true' : undefined"
+                :aria-selected="cell.selected ? 'true' : 'false'"
+                :aria-current="cell.today ? 'date' : undefined"
+                :aria-label="cell.label"
+                :disabled="cell.disabled"
+                :tabindex="tabbableIso === cell.iso ? 0 : -1"
+                @click="selectDate(cell.date)"
+                @focus="onFocusCell(cell.iso)"
+              >
+                {{ cell.date.getDate() }}
+              </button>
+            </template>
           </div>
         </div>
         <div class="flex items-center justify-between border-t border-border px-2 py-1.5">

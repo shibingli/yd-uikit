@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify and browser regression
+    name: Verify
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -33,22 +33,134 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build libraries
-        run: pnpm build:lib
-
+      # `pnpm verify` builds the libraries once before typecheck, then builds the
+      # playground for the offline gate. No separate pre-build step is needed.
+      # `pnpm verify` 先构建一次库供类型检查，再构建演练场供离线门禁使用；无需额外预构建。
       - name: Verify
         run: pnpm verify
 
-      - name: Install Chromium
-        run: pnpm exec playwright install --with-deps chromium
+  e2e:
+    name: Browser regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Browser binaries are cached by lockfile so pinned Playwright upgrades refresh them.
+      # 浏览器二进制按锁文件缓存，Playwright 版本升级时会自动刷新。
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+
+      # All three engines run the suite, so install Chromium, Firefox and WebKit together.
+      # 三种引擎都运行该套件，因此一并安装 Chromium、Firefox 与 WebKit。
+      - name: Install browsers
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
+        run: pnpm exec playwright install --with-deps chromium firefox webkit
+
+      - name: Install Playwright system dependencies
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: pnpm exec playwright install-deps chromium firefox webkit
+
+      # Build libraries and the playground so the suite can also run against a preview build.
+      # 构建库与演练场，使回归套件也能针对预览构建运行。
+      - name: Build workspace
+        run: pnpm build
 
       - name: Browser regression
         run: pnpm test:e2e
+
+      # Keep the viewport screenshots as review evidence even when the run passes.
+      # 即使运行通过也保留视口截图作为评审证据。
+      - name: Upload visual screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-visual
+          path: test-results/**/*.png
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report
-          path: .cache/playwright-report
+          path: |
+            .cache/playwright-report
+            test-results
+          retention-days: 7
+
+  go-runtime:
+    name: Go workflow runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Keep the service pure Go in every step; cgo is forbidden by the static gate.
+      # 所有步骤保持服务为纯 Go；静态门禁禁止 cgo。
+      CGO_ENABLED: '0'
+    defaults:
+      run:
+        working-directory: services/workflow-script-runtime
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.x'
+          cache: true
+          cache-dependency-path: services/workflow-script-runtime/go.sum
+
+      # Static gate checks cgo-free imports, the goja dependency and seed JSON without
+      # rerunning the vet and test steps below. | 静态门禁检查无 cgo 导入、goja 依赖与
+      # 种子 JSON，不重复运行下方 vet 与测试步骤。
+      - name: Go static gate
+        run: node ../../scripts/verify-go.mjs --static-only
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go test
+        run: go test ./...
+
+      # `go build -o <file> ./...` rejects modules that also contain library packages, so
+      # resolve the first main package explicitly. | 当模块同时包含库包时 `go build -o <file> ./...`
+      # 会被拒绝，因此显式解析第一个主包。
+      - name: Build runtime binary
+        run: |
+          target=""
+          for candidate in $(go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./...); do
+            target="$candidate"
+            break
+          done
+          if [ -z "$target" ]; then
+            echo "No main package found under services/workflow-script-runtime" >&2
+            exit 1
+          fi
+          go build -trimpath -o workflow-script-runtime "$target"
+
+      - name: Upload runtime binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: workflow-script-runtime-linux-amd64
+          path: services/workflow-script-runtime/workflow-script-runtime
+          if-no-files-found: error
           retention-days: 7

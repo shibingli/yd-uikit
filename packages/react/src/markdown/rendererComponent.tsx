@@ -12,7 +12,13 @@ import {
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { useYdI18n } from '../provider'
 import { useYdIsomorphicLayoutEffect } from '../style'
-import { renderMarkdown, renderMarkdownPlaceholder, renderMermaidBlocks } from './renderer'
+import {
+  createMarkdownRenderThrottle,
+  renderMarkdown,
+  renderMarkdownPlaceholder,
+  renderMermaidBlocks,
+  type MarkdownRenderThrottle,
+} from './renderer'
 
 type ThemeListener = () => void
 const themeListeners = new Set<ThemeListener>()
@@ -57,10 +63,28 @@ export const YdMarkdownRenderer = memo(function YdMarkdownRenderer({
   useEffect(() => {
     setHydrated(true)
   }, [])
+  // Rapid changes mark the message as streaming so snapshots bypass the cache.
+  // 快速变更说明消息仍在流式输出，快照不进入缓存。
+  const streamingRef = useRef(false)
+  const lastSourceChangeAtRef = useRef(0)
+  const previousSourceRef = useRef(source)
+  const throttleRef = useRef<MarkdownRenderThrottle | null>(null)
+  if (!throttleRef.current) {
+    throttleRef.current = createMarkdownRenderThrottle(source, (value) => {
+      setDisplaySource(value)
+    })
+  }
   useEffect(() => {
-    const timer = setTimeout(() => setDisplaySource(source), 48)
-    return () => clearTimeout(timer)
+    if (source === previousSourceRef.current) return
+    const now = Date.now()
+    streamingRef.current = now - lastSourceChangeAtRef.current < 1000
+    lastSourceChangeAtRef.current = now
+    previousSourceRef.current = source
+    // Throttled updates and unchanged snapshots never force a full re-parse.
+    // 节流更新与未变更快照不会触发完整重新解析。
+    throttleRef.current?.push(source)
   }, [source])
+  useEffect(() => () => throttleRef.current?.cancel(), [])
   const prepared = useMemo(() => {
     if (!hydrated) {
       // SSR and the first client render share the placeholder, which has no inline styles.
@@ -69,7 +93,7 @@ export const YdMarkdownRenderer = memo(function YdMarkdownRenderer({
     }
     // Strip CSP-blocked style attributes and <style> blocks before the browser parses them.
     // 在浏览器解析前剥离会被 CSP 拦截的 style 属性与 <style> 块。
-    return prepareInlineStyleHtml(renderMarkdown(displaySource))
+    return prepareInlineStyleHtml(renderMarkdown(displaySource, { partial: streamingRef.current }))
   }, [displaySource, hydrated])
   const container = useRef<HTMLDivElement | null>(null)
   const diagramGeneration = useRef(0)

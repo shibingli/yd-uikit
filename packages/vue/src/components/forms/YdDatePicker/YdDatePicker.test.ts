@@ -1,7 +1,8 @@
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
-import { nextTick } from 'vue'
+import { h, nextTick } from 'vue'
 import { expectNoSeriousA11yViolations } from '../../../../../../test/a11y'
+import YdConfigProvider from '../../config/YdConfigProvider/YdConfigProvider.vue'
 import YdDatePicker from './YdDatePicker.vue'
 
 interface PickerOptions {
@@ -38,10 +39,10 @@ function cell(iso: string): HTMLElement {
   return element
 }
 
-async function press(key: string): Promise<void> {
+async function press(key: string, init: KeyboardEventInit = {}): Promise<void> {
   const target = document.activeElement
   if (!(target instanceof HTMLElement)) throw new Error('no active element')
-  target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
+  target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, ...init }))
   await settle()
 }
 
@@ -266,6 +267,196 @@ describe('YdDatePicker keyboard navigation', () => {
     expect(activeDate()).toBe('2026-02-10')
     expect(cell('2026-02-10').getAttribute('tabindex')).toBe('0')
 
+    wrapper.unmount()
+  })
+})
+
+describe('YdDatePicker cell editing', () => {
+  async function editorInput(): Promise<HTMLInputElement> {
+    const input = document.querySelector<HTMLInputElement>('[data-editing="true"] input')
+    if (!input) throw new Error('cell editor not found')
+    return input
+  }
+
+  async function type(value: string): Promise<void> {
+    const input = await editorInput()
+    input.value = value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await settle()
+  }
+
+  it('opens an editor with F2 and commits a day number', async () => {
+    const wrapper = await openPicker({ modelValue: '2026-03-15' })
+    await press('F2')
+
+    const input = await editorInput()
+    expect(document.activeElement).toBe(input)
+    expect(input.getAttribute('aria-label')).toContain('2026')
+    expect(input.getAttribute('aria-label')).toContain('编辑')
+    expect(document.querySelectorAll('[data-editing="true"]')).toHaveLength(1)
+    await expectNoSeriousA11yViolations(document.body)
+
+    await type('20')
+    await press('Enter')
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['2026-03-20'])
+    expect(wrapper.emitted('change')?.at(-1)).toEqual(['2026-03-20'])
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+
+    wrapper.unmount()
+  })
+
+  it('accepts a full ISO date when it is in range', async () => {
+    const wrapper = await openPicker({ modelValue: '2026-03-15' })
+    await press('F2')
+    await type('2026-04-02')
+    await press('Enter')
+
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['2026-04-02'])
+    expect(wrapper.emitted('change')?.at(-1)).toEqual(['2026-04-02'])
+
+    wrapper.unmount()
+  })
+
+  it('shows an inline error and keeps the selection for invalid input', async () => {
+    const wrapper = await openPicker({ modelValue: '2026-03-15' })
+    await press('F2')
+    await type('32')
+    await press('Enter')
+
+    const input = await editorInput()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    const describedBy = input.getAttribute('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    expect(document.getElementById(describedBy ?? '')?.textContent).toContain('输入内容无效')
+    expect(document.activeElement).toBe(input)
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    await expectNoSeriousA11yViolations(document.body)
+
+    wrapper.unmount()
+  })
+
+  it('rejects dates outside the bounds', async () => {
+    const wrapper = await openPicker({ modelValue: '2026-03-15', min: '2026-03-10' })
+    await press('F2')
+    await type('2026-03-01')
+    await press('Enter')
+
+    const input = await editorInput()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+
+    wrapper.unmount()
+  })
+
+  it('cancels with Escape and returns focus to the cell', async () => {
+    const wrapper = await openPicker({ modelValue: '2026-03-15' })
+    await press('F2')
+    await type('20')
+    await press('Escape')
+
+    expect(document.querySelector('[data-editing="true"]')).toBeNull()
+    expect(activeDate()).toBe('2026-03-15')
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+
+    wrapper.unmount()
+  })
+
+  it('cancels when the editor loses focus', async () => {
+    const wrapper = await openPicker({ modelValue: '2026-03-15' })
+    await press('F2')
+    const input = await editorInput()
+    input.blur()
+    await settle()
+
+    expect(document.querySelector('[data-editing="true"]')).toBeNull()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+
+    wrapper.unmount()
+  })
+
+  it('leaves the editor with Tab and advances one day without committing', async () => {
+    const wrapper = await openPicker({ modelValue: '2026-03-15' })
+    await press('F2')
+    await type('20')
+    await press('Tab')
+
+    expect(document.querySelector('[data-editing="true"]')).toBeNull()
+    expect(activeDate()).toBe('2026-03-16')
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+
+    wrapper.unmount()
+  })
+
+  it('keeps arrow keys inside the editor instead of moving the grid', async () => {
+    const wrapper = await openPicker({ modelValue: '2026-03-15' })
+    await press('F2')
+    await press('ArrowRight')
+
+    expect(document.querySelector('[data-editing="true"] input')).not.toBeNull()
+    expect(activeDate()).toBeNull()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+
+    wrapper.unmount()
+  })
+
+  it('returns focus to the edited lower bound cell when Shift+Tab cannot move earlier', async () => {
+    const wrapper = await openPicker({ modelValue: '2026-01-12', min: '2026-01-12' })
+    expect(activeDate()).toBe('2026-01-12')
+    await press('F2')
+    await editorInput()
+
+    await press('Tab', { shiftKey: true })
+
+    expect(document.querySelector('[data-editing="true"]')).toBeNull()
+    expect(document.activeElement).not.toBe(document.body)
+    expect(activeDate()).toBe('2026-01-12')
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+
+    wrapper.unmount()
+  })
+
+  it('returns focus to the edited upper bound cell when Tab cannot move later', async () => {
+    const wrapper = await openPicker({ modelValue: '2026-01-31', max: '2026-01-31' })
+    expect(activeDate()).toBe('2026-01-31')
+    await press('F2')
+    await editorInput()
+
+    await press('Tab')
+
+    expect(document.querySelector('[data-editing="true"]')).toBeNull()
+    expect(document.activeElement).not.toBe(document.body)
+    expect(activeDate()).toBe('2026-01-31')
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+
+    wrapper.unmount()
+  })
+})
+
+describe('YdDatePicker control size', () => {
+  it('inherits the provider size and lets an explicit size win', async () => {
+    const wrapper = mount(YdConfigProvider, {
+      props: { size: 'xl', persist: false, withToasts: false },
+      slots: {
+        default: () =>
+          h('div', null, [
+            h(YdDatePicker, { modelValue: '', ariaLabel: 'date' }),
+            h(YdDatePicker, { modelValue: '', size: 'sm', ariaLabel: 'small date' }),
+          ]),
+      },
+    })
+    await nextTick()
+
+    const triggers = wrapper.findAll('.yd-select-trigger')
+    expect(triggers[0].attributes('data-size')).toBe('xl')
+    expect(triggers[1].attributes('data-size')).toBe('sm')
+
+    wrapper.unmount()
+  })
+
+  it('keeps the default data-size output stable without a provider', () => {
+    const wrapper = mount(YdDatePicker, { props: { modelValue: '', ariaLabel: 'date' } })
+    expect(wrapper.get('.yd-select-trigger').attributes('data-size')).toBeUndefined()
     wrapper.unmount()
   })
 })

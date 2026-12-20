@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import {
   adoptInlineStyleElements,
@@ -12,8 +14,10 @@ function nextFrame(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 16))
 }
 
-function pressKey(key: string, shiftKey = false): void {
-  document.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true }))
+function pressKey(key: string, shiftKey = false): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true })
+  document.dispatchEvent(event)
+  return event
 }
 
 describe('focus trap', () => {
@@ -106,6 +110,124 @@ describe('focus trap', () => {
     drawer.remove()
   })
 
+  it('leaves Tab to a portalled overlay registered above the dialog', async () => {
+    const dialog = document.createElement('div')
+    const dialogFirst = document.createElement('button')
+    const dialogLast = document.createElement('button')
+    dialog.append(dialogFirst, dialogLast)
+    const selectPanel = document.createElement('div')
+    const search = document.createElement('input')
+    selectPanel.append(search)
+    document.body.append(dialog, selectPanel)
+
+    const releaseDialog = createFocusTrap(dialog)
+    await nextFrame()
+    // YdSelect renders its panel through a portal after the dialog trap exists.
+    // YdSelect 在对话框陷阱之后通过传送门渲染面板。
+    const selectLayer = createOverlayEscapeGuard({ container: selectPanel })
+    search.focus()
+
+    const allowed = pressKey('Tab')
+    expect(allowed.defaultPrevented).toBe(false)
+    expect(document.activeElement).toBe(search)
+
+    // Releasing the newer layer restores dialog trapping.
+    // 释放更新的层后恢复对话框陷阱。
+    selectLayer.release()
+    const trapped = pressKey('Tab')
+    expect(trapped.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(dialogFirst)
+
+    releaseDialog()
+    dialog.remove()
+    selectPanel.remove()
+  })
+
+  it('defers Tab to an unregistered floating layer while focus is outside the dialog', async () => {
+    const dialog = document.createElement('div')
+    const dialogFirst = document.createElement('button')
+    dialog.append(dialogFirst)
+    const panel = document.createElement('div')
+    const search = document.createElement('input')
+    panel.append(search)
+    document.body.append(dialog, panel)
+
+    const releaseDialog = createFocusTrap(dialog)
+    await nextFrame()
+    // Floating panels guard Escape without exposing a container.
+    // 浮动面板只守护 Escape，不暴露容器。
+    const floatingLayer = createOverlayEscapeGuard()
+    search.focus()
+
+    let propagationReached = false
+    const probe = (): void => {
+      propagationReached = true
+    }
+    document.addEventListener('keydown', probe, true)
+    const event = pressKey('Tab')
+    document.removeEventListener('keydown', probe, true)
+
+    expect(event.defaultPrevented).toBe(false)
+    expect(propagationReached).toBe(true)
+    expect(document.activeElement).toBe(search)
+
+    floatingLayer.release()
+    releaseDialog()
+    dialog.remove()
+    panel.remove()
+  })
+
+  it('keeps cycling inside the dialog at its edges while a floating layer is open', async () => {
+    const dialog = document.createElement('div')
+    const dialogFirst = document.createElement('button')
+    const dialogLast = document.createElement('button')
+    dialog.append(dialogFirst, dialogLast)
+    const panel = document.createElement('div')
+    panel.append(document.createElement('button'))
+    document.body.append(dialog, panel)
+
+    const releaseDialog = createFocusTrap(dialog)
+    await nextFrame()
+    const floatingLayer = createOverlayEscapeGuard()
+    dialogLast.focus()
+
+    const forward = pressKey('Tab')
+    expect(forward.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(dialogFirst)
+
+    pressKey('Tab', true)
+    expect(document.activeElement).toBe(dialogLast)
+
+    floatingLayer.release()
+    releaseDialog()
+    dialog.remove()
+    panel.remove()
+  })
+
+  it('ignores containers registered before the dialog trap', async () => {
+    const panel = document.createElement('div')
+    const search = document.createElement('input')
+    panel.append(search)
+    const dialog = document.createElement('div')
+    const dialogFirst = document.createElement('button')
+    dialog.append(dialogFirst)
+    document.body.append(panel, dialog)
+
+    const olderLayer = createOverlayEscapeGuard({ container: panel })
+    const releaseDialog = createFocusTrap(dialog)
+    await nextFrame()
+    search.focus()
+
+    const event = pressKey('Tab')
+    expect(event.defaultPrevented).toBe(true)
+    expect(document.activeElement).toBe(dialogFirst)
+
+    releaseDialog()
+    olderLayer.release()
+    panel.remove()
+    dialog.remove()
+  })
+
   it('defers Escape to a newer floating layer and resumes afterwards', async () => {
     const container = document.createElement('div')
     container.append(document.createElement('button'))
@@ -124,6 +246,32 @@ describe('focus trap', () => {
 
     release()
     container.remove()
+  })
+})
+
+describe('component accessibility styles', () => {
+  const componentsCss = readFileSync(
+    resolve(process.cwd(), 'packages/tokens/src/components.css'),
+    'utf8',
+  )
+
+  it('keeps keyboard focus visible on inputs that suppress the native outline', () => {
+    expect(componentsCss).toMatch(
+      /\.yd-command-input:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--color-primary\)/,
+    )
+    expect(componentsCss).toMatch(
+      /\.yd-select-search:has\(\.yd-input:focus-visible\)\s*\{[^}]*box-shadow:\s*inset 0 0 0 2px var\(--color-primary\)/,
+    )
+    expect(componentsCss).toMatch(
+      /input\.outline-none:focus-visible\s*\{[^}]*outline:\s*2px solid var\(--color-primary\)/,
+    )
+  })
+
+  it('caps motion for reduced-motion users in the shared component layer', () => {
+    expect(componentsCss).toMatch(
+      /@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*animation-duration:\s*0\.01ms !important/,
+    )
+    expect(componentsCss).toMatch(/transition-duration:\s*0\.01ms !important/)
   })
 })
 
@@ -212,9 +360,7 @@ describe('restoreInlineStyles', () => {
   })
 
   it('restores data-yd-style attributes produced before insertion', () => {
-    const prepared = prepareInlineStyleHtml(
-      '<div id="node" style="height: 10px; top: 2px"></div>',
-    )
+    const prepared = prepareInlineStyleHtml('<div id="node" style="height: 10px; top: 2px"></div>')
     const host = document.createElement('div')
     host.innerHTML = prepared.html
     document.body.append(host)
@@ -294,6 +440,65 @@ describe('restoreInlineStyles', () => {
 })
 
 describe('adoptInlineStyleElements', () => {
+  it('reuses one constructed stylesheet for identical CSS across roots', () => {
+    Object.defineProperty(document, 'adoptedStyleSheets', {
+      configurable: true,
+      writable: true,
+      value: [] as CSSStyleSheet[],
+    })
+    const css = '.node { fill: red; }'
+    const first = document.createElement('div')
+    const second = document.createElement('div')
+    first.innerHTML = `<style>${css}</style><svg><rect class="node"></rect></svg>`
+    second.innerHTML = `<style>${css}</style><svg><rect class="node"></rect></svg>`
+    document.body.append(first, second)
+    try {
+      expect(adoptInlineStyleElements(first)).toBe(1)
+      const sheet = document.adoptedStyleSheets[0]
+      expect(document.adoptedStyleSheets).toHaveLength(1)
+
+      expect(adoptInlineStyleElements(second)).toBe(1)
+      expect(document.adoptedStyleSheets).toHaveLength(1)
+      expect(document.adoptedStyleSheets[0]).toBe(sheet)
+
+      releaseInlineStyleElements(first)
+      expect(document.adoptedStyleSheets).toHaveLength(1)
+      expect(document.adoptedStyleSheets[0]).toBe(sheet)
+
+      releaseInlineStyleElements(second)
+      expect(document.adoptedStyleSheets).toHaveLength(0)
+    } finally {
+      Reflect.deleteProperty(document, 'adoptedStyleSheets')
+      first.remove()
+      second.remove()
+    }
+  })
+
+  it('reuses the existing sheet when the same root adopts identical CSS twice', () => {
+    Object.defineProperty(document, 'adoptedStyleSheets', {
+      configurable: true,
+      writable: true,
+      value: [] as CSSStyleSheet[],
+    })
+    const host = document.createElement('div')
+    document.body.append(host)
+    try {
+      expect(adoptInlineStyleElements(host, '.extra { fill: blue; }')).toBe(1)
+      const sheet = document.adoptedStyleSheets[0]
+      expect(document.adoptedStyleSheets).toHaveLength(1)
+
+      expect(adoptInlineStyleElements(host, '.extra { fill: blue; }')).toBe(1)
+      expect(document.adoptedStyleSheets).toHaveLength(1)
+      expect(document.adoptedStyleSheets[0]).toBe(sheet)
+
+      releaseInlineStyleElements(host)
+      expect(document.adoptedStyleSheets).toHaveLength(0)
+    } finally {
+      Reflect.deleteProperty(document, 'adoptedStyleSheets')
+      host.remove()
+    }
+  })
+
   it('keeps style elements when constructed stylesheets are unavailable', () => {
     const host = document.createElement('div')
     host.innerHTML = '<svg><style>.node { fill: red; }</style><rect class="node"></rect></svg>'

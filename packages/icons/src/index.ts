@@ -48,9 +48,7 @@ interface YdIconCollectionData {
 /** Curated local collection. | 精选本地图标集合。 */
 export const ydIconCollection = lucideSubset as unknown as YdIconCollectionData
 
-export type YdIconName =
-  | keyof typeof lucideSubset.icons
-  | keyof typeof lucideSubset.aliases
+export type YdIconName = keyof typeof lucideSubset.icons | keyof typeof lucideSubset.aliases
 
 export const YD_ICON_PREFIX = 'lucide'
 
@@ -182,18 +180,12 @@ function applyTransforms(icon: IconifyIcon): { body: string; box: IconBox } {
     if (vFlip) {
       rotation += 2
     } else {
-      transformations.push(
-        `translate(${box.width + box.left} ${0 - box.top})`,
-        'scale(-1 1)',
-      )
+      transformations.push(`translate(${box.width + box.left} ${0 - box.top})`, 'scale(-1 1)')
       box.top = 0
       box.left = 0
     }
   } else if (vFlip) {
-    transformations.push(
-      `translate(${0 - box.left} ${box.height + box.top})`,
-      'scale(1 -1)',
-    )
+    transformations.push(`translate(${0 - box.left} ${box.height + box.top})`, 'scale(1 -1)')
     box.top = 0
     box.left = 0
   }
@@ -204,9 +196,7 @@ function applyTransforms(icon: IconifyIcon): { body: string; box: IconBox } {
     const value = box.height / 2 + box.top
     transformations.unshift(`rotate(90 ${value} ${value})`)
   } else if (rotation === 2) {
-    transformations.unshift(
-      `rotate(180 ${box.width / 2 + box.left} ${box.height / 2 + box.top})`,
-    )
+    transformations.unshift(`rotate(180 ${box.width / 2 + box.left} ${box.height / 2 + box.top})`)
   } else if (rotation === 3) {
     const value = box.width / 2 + box.left
     transformations.unshift(`rotate(-90 ${value} ${value})`)
@@ -242,15 +232,25 @@ export function renderYdIcon(
 ): RenderedYdIcon | null {
   const icon = getYdIcon(name)
   if (!icon) return null
-  const size =
-    typeof options.size === 'number' ? `${options.size}px` : (options.size ?? '1em')
-  const { body: iconBody, box } = applyTransforms(icon)
+  const size = typeof options.size === 'number' ? `${options.size}px` : (options.size ?? '1em')
+  const { body, box } = applyTransforms(icon)
+  /*
+   * The curated bodies omit Lucide's repeated stroke defaults; applying them once on the root
+   * keeps rendering identical, and explicit element attributes in a body still override them.
+   * 精选主体已省略 Lucide 重复的描边默认值；在根节点统一应用可保持渲染一致，
+   * 主体内的元素级显式属性仍会覆盖根节点默认值。
+   */
   const attributes: Record<string, string | number | undefined> = {
     width: size,
     height: size,
     viewBox: `${box.left} ${box.top} ${box.width} ${box.height}`,
     xmlns: 'http://www.w3.org/2000/svg',
     focusable: 'false',
+    fill: 'none',
+    stroke: 'currentColor',
+    'stroke-width': options.strokeWidth ?? 2,
+    'stroke-linecap': 'round',
+    'stroke-linejoin': 'round',
     ...(options.color ? { color: options.color } : {}),
     ...(options.className ? { class: options.className } : {}),
     ...(options.decorative
@@ -258,10 +258,6 @@ export function renderYdIcon(
       : options.title
         ? { role: 'img', 'aria-label': options.title }
         : { 'aria-hidden': 'true' }),
-  }
-  let body = iconBody
-  if (options.strokeWidth !== undefined) {
-    body = body.replaceAll('stroke-width="2"', `stroke-width="${options.strokeWidth}"`)
   }
   return {
     name: normalizeYdIconName(name),

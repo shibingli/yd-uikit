@@ -1,20 +1,24 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   YdBadge,
   YdButton,
   YdCard,
   YdChart,
+  YdChatPanel,
   YdCol,
   YdLogViewer,
   YdPageHeader,
   YdPagination,
   YdRow,
   YdTable,
+  YdVirtualList,
   YdVirtualPagination,
   YdVirtualTable,
   useToast,
   type YdChartSeries,
+  type YdChatAttachment,
+  type YdChatMessage,
   type YdLogEntry,
   type YdSortDirection,
   type YdTableColumn,
@@ -87,6 +91,24 @@ const virtualRows = computed(() =>
     updated: `2026-12-18 ${String(index % 24).padStart(2, '0')}:00`,
   })),
 )
+
+interface ListRow {
+  id: string
+  label: string
+  status: StatusKey
+}
+
+const listRows = computed<ListRow[]>(() =>
+  Array.from({ length: 1000 }, (_, index) => ({
+    id: `LIST-${index + 1}`,
+    label: t('data.virtual_event', { index: index + 1 }),
+    status: statusKeys[index % statusKeys.length],
+  })),
+)
+
+function listItemKey(item: ListRow): string {
+  return item.id
+}
 
 const sortedRows = computed(() => {
   const copy = [...rows.value]
@@ -187,6 +209,91 @@ function statusLabel(status: unknown): string {
 
 function formatNumber(value: unknown): string {
   return new Intl.NumberFormat(locale.value).format(Number(value))
+}
+
+let chatSequence = 0
+
+function buildChatMessages(): YdChatMessage[] {
+  const now = Date.now()
+  return [
+    {
+      id: 'demo-chat-user',
+      role: 'user',
+      content: t('advanced.suggestion_2'),
+      createdAt: now - 120_000,
+      status: 'complete',
+    },
+    {
+      id: 'demo-chat-assistant',
+      role: 'assistant',
+      content: t('advanced.chat_chart_message'),
+      createdAt: now - 90_000,
+      status: 'complete',
+    },
+    {
+      id: 'demo-chat-caption',
+      role: 'assistant',
+      content: t('advanced.chat_chart_caption'),
+      createdAt: now - 60_000,
+      status: 'complete',
+    },
+  ]
+}
+
+const chatMessages = ref<YdChatMessage[]>(buildChatMessages())
+const chatSuggestions = computed(() => [
+  t('advanced.suggestion_1'),
+  t('advanced.suggestion_2'),
+  t('advanced.suggestion_3'),
+])
+
+watch(locale, () => {
+  const seeds = new Map(buildChatMessages().map((message) => [message.id, message.content]))
+  chatMessages.value = chatMessages.value.map((message) => {
+    const content = seeds.get(message.id)
+    return content === undefined ? message : { ...message, content }
+  })
+})
+
+function sendChat(payload: {
+  text: string
+  attachments: YdChatAttachment[]
+  thinking: boolean
+}): void {
+  chatSequence += 1
+  const now = Date.now()
+  chatMessages.value = [
+    ...chatMessages.value,
+    {
+      id: `demo-chat-user-${chatSequence}`,
+      role: 'user',
+      content: payload.text,
+      createdAt: now,
+      status: 'complete',
+      attachments: payload.attachments.length > 0 ? payload.attachments : undefined,
+    },
+    {
+      id: `demo-chat-assistant-${chatSequence}`,
+      role: 'assistant',
+      content: t('advanced.chat_chart_caption'),
+      createdAt: now,
+      status: 'complete',
+    },
+  ]
+}
+
+function clearChat(): void {
+  chatMessages.value = []
+}
+
+function onChatFeedback(_message: YdChatMessage, value: 'up' | 'down' | null): void {
+  const label =
+    value === 'up'
+      ? t('advanced.feedback_up')
+      : value === 'down'
+        ? t('advanced.feedback_down')
+        : t('advanced.feedback_cancelled')
+  toast.info(t('advanced.feedback_value', { value: label }), t('advanced.feedback_title'))
 }
 </script>
 
@@ -304,6 +411,49 @@ function formatNumber(value: unknown): string {
         />
       </template>
     </YdCard>
+
+    <YdRow :gutter="16" :row-gutter="16">
+      <YdCol :span="24" :lg="12">
+        <YdCard :title="t('data.virtual_list_title')" :description="t('data.virtual_list_desc')">
+          <YdVirtualList
+            :items="listRows"
+            :item-height="36"
+            height="20rem"
+            :item-key="listItemKey"
+            :aria-label="t('data.virtual_list_aria')"
+            tabindex="0"
+          >
+            <template #default="{ item, index }">
+              <div class="flex h-full items-center gap-3 border-b border-border px-2 text-xs">
+                <span class="w-12 shrink-0 font-mono text-subtle">
+                  {{ String(index + 1).padStart(4, '0') }}
+                </span>
+                <span class="min-w-0 flex-1 truncate text-foreground">{{ item.label }}</span>
+                <YdBadge :tone="statusTone(item.status)" variant="soft">
+                  {{ statusLabel(item.status) }}
+                </YdBadge>
+              </div>
+            </template>
+          </YdVirtualList>
+        </YdCard>
+      </YdCol>
+      <YdCol :span="24" :lg="12">
+        <YdCard :title="t('data.chat_title')" :description="t('data.chat_desc')">
+          <YdChatPanel
+            v-model="chatMessages"
+            :title="t('advanced.chat_assistant_name')"
+            :suggestions="chatSuggestions"
+            height="20rem"
+            :allow-attachments="false"
+            :allow-regenerate="false"
+            :allow-edit="false"
+            @send="sendChat"
+            @feedback="onChatFeedback"
+            @clear="clearChat"
+          />
+        </YdCard>
+      </YdCol>
+    </YdRow>
 
     <YdRow :gutter="16" :row-gutter="16">
       <YdCol :span="24" :lg="16">

@@ -90,25 +90,46 @@ export class I18nController {
     }
     this.storageKey = options.storageKey ?? 'yd-uikit:locale'
     const available = Object.keys(this.messages)
-    const stored = options.persist === false ? null : safeStorageGet(this.storageKey)
-    // Detection is opt-in so the documented zh-CN default also holds during SSR.
-    // 仅在显式开启时检测浏览器语言，使文档约定的默认 zh-CN 在 SSR 下同样成立。
-    const initial =
-      options.locale ??
-      (stored && this.messages[stored]
-        ? stored
-        : options.detect === true
-          ? detectLocale(available)
-          : available[0])
+    // Constructors stay deterministic for SSR: explicit options or built-in defaults only.
+    // 构造函数为 SSR 保持确定性：仅使用显式选项或内置默认值。
+    const initial = options.locale ?? available[0]
     this.currentLocale = initial && this.messages[initial] ? initial : available[0] ?? 'zh-CN'
     this.fallbackLocale =
       options.fallbackLocale && this.messages[options.fallbackLocale]
         ? options.fallbackLocale
-        : this.currentLocale.startsWith('zh')
-          ? 'zh-CN'
-          : 'en-US'
+        : this.deriveFallback(this.currentLocale)
     // Never rewrite the host document during module evaluation. | 模块求值阶段绝不改写宿主文档。
     this.attachStorage()
+  }
+
+  /**
+   * Applies persisted or detected preferences after the host mounts. Constructors keep deterministic
+   * defaults so SSR markup matches the first client render; providers call this from effects
+   * (React `useEffect` / Vue `onMounted`), and an explicit `locale` always wins over storage.
+   * 宿主挂载后应用持久化或检测到的偏好。构造函数保持确定默认值，使 SSR 标记与客户端首帧一致；
+   * Provider 在副作用（React `useEffect` / Vue `onMounted`）中调用；显式 `locale` 始终优先于存储。
+   */
+  hydrate(): void {
+    this.attachStorage()
+    const hasExplicitLocale = this.options.locale !== undefined
+    const stored =
+      !hasExplicitLocale && this.options.persist !== false
+        ? safeStorageGet(this.storageKey)
+        : null
+    const previous = this.currentLocale
+    const next =
+      !hasExplicitLocale && stored && this.messages[stored]
+        ? stored
+        : !hasExplicitLocale && this.options.detect === true
+          ? detectLocale(Object.keys(this.messages))
+          : previous
+    this.currentLocale = next
+    this.syncDocumentLang()
+    if (next === previous) return
+    if (this.options.fallbackLocale === undefined) {
+      this.fallbackLocale = this.deriveFallback(next)
+    }
+    this.emit(next)
   }
 
   get locale(): string {
@@ -219,6 +240,10 @@ export class I18nController {
     return new Intl.DateTimeFormat(this.currentLocale, options).format(date)
   }
 
+  private deriveFallback(locale: string): string {
+    return locale.startsWith('zh') ? 'zh-CN' : 'en-US'
+  }
+
   private lookup(key: string, locale: string): string | undefined {
     return (
       this.messages[locale]?.[key] ??
@@ -253,6 +278,11 @@ export class I18nController {
 /** Shared controller used by standalone components. Apps can replace it via a provider. */
 export const ydI18n = new I18nController({ detect: false })
 
+/**
+ * Creates a controller with deterministic SSR defaults. Call `hydrate()` after mount to adopt
+ * persisted or detected preferences.
+ * 创建具有确定性 SSR 默认值的控制器。挂载后调用 `hydrate()` 采纳持久化或检测到的偏好。
+ */
 export function createI18nController(options: I18nControllerOptions = {}): I18nController {
   return new I18nController(options)
 }

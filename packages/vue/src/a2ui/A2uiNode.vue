@@ -9,6 +9,7 @@ import {
   collectA2uiValueWarnings,
   joinA2uiPath,
   mapA2uiIcon,
+  resolveA2uiBoolean,
   resolveA2uiNumber,
   resolveA2uiText,
   resolveA2uiValue,
@@ -268,7 +269,9 @@ const choiceValue = computed(() => {
 })
 const choiceMultiple = computed(() => nodeProps.value.variant === 'multipleSelection')
 const choiceChips = computed(() => nodeProps.value.displayStyle === 'chips')
-const choiceFilterable = computed(() => Boolean(nodeProps.value.filterable))
+const choiceFilterable = computed(() =>
+  resolveA2uiBoolean(nodeProps.value.filterable, data.value, props.scope),
+)
 
 function setChoices(values: string[]): void {
   setBound(nodeProps.value.value, 'value', values)
@@ -300,8 +303,12 @@ function updateSlider(value: number): void {
 }
 
 const dateTimeValue = computed(() => String(boundValue(nodeProps.value.value, 'value') ?? ''))
-const enableDate = computed(() => Boolean(nodeProps.value.enableDate))
-const enableTime = computed(() => Boolean(nodeProps.value.enableTime))
+const enableDate = computed(() =>
+  resolveA2uiBoolean(nodeProps.value.enableDate, data.value, props.scope),
+)
+const enableTime = computed(() =>
+  resolveA2uiBoolean(nodeProps.value.enableTime, data.value, props.scope),
+)
 const showDate = computed(() => enableDate.value || (!enableDate.value && !enableTime.value))
 const showTime = computed(() => enableTime.value || (!enableDate.value && !enableTime.value))
 const dateValue = computed(() => {
@@ -565,6 +572,7 @@ const chartType = computed<'line' | 'bar' | 'area' | 'pie' | 'sparkline'>(() => 
         :variant="buttonVariant"
         :tone="buttonTone"
         size="sm"
+        :disabled="runtime.readonly"
         :aria-label="accessLabel"
         @click="dispatch"
       >

@@ -6,7 +6,7 @@ import { vYdStyle } from '@/directives/ydStyle'
  */
 import { filterFuzzy } from '@yd-uikit/headless'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
-import { useYdConfig, useYdI18n } from '../../../config'
+import { useYdConfig, useYdControlSize, useYdI18n } from '../../../config'
 import type { YdSelectOption, YdSize } from '../../../types'
 import { useFloating } from '../../../composables/useFloating'
 import { useVirtualizer } from '../../../composables/useVirtualizer'
@@ -63,7 +63,7 @@ const props = withDefaults(
     id: undefined,
     name: undefined,
     placeholder: undefined,
-    size: 'md',
+    size: undefined,
     multiple: false,
     searchable: false,
     search: undefined,
@@ -89,6 +89,7 @@ const emit = defineEmits<{
 
 const { t } = useYdI18n()
 const config = useYdConfig()
+const resolvedSize = useYdControlSize(() => props.size)
 const autoId = useId()
 const selectId = computed(() => props.id ?? `yd-select-${autoId}`)
 const listboxId = `${selectId.value}-listbox`
@@ -756,7 +757,7 @@ defineExpose({
       :id="selectId"
       ref="triggerRef"
       class="yd-input-shell yd-select-trigger"
-      :data-size="size === 'md' ? undefined : size"
+      :data-size="resolvedSize === 'md' ? undefined : resolvedSize"
       :data-invalid="invalid ? 'true' : undefined"
       :data-disabled="disabled ? 'true' : undefined"
       :data-readonly="readonly ? 'true' : undefined"

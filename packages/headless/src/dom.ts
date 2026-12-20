@@ -48,11 +48,24 @@ export interface FocusTrapOptions {
 
 const focusTrapStack: HTMLElement[] = []
 
+interface OverlayLayer {
+  /** Container governed by this layer when the caller exposes one. | 调用方提供时表示该层管理的容器。 */
+  container: HTMLElement | null
+  token: symbol
+}
+
 /**
- * Lightweight Escape ownership layer shared by traps and floating panels.
- * 焦点陷阱与浮动面板共享的轻量 Escape 归属层。
+ * Ownership stack shared by focus traps, floating panels and portalled overlays.
+ * The newest layer owns Escape and may take Tab focus away from a lower trap.
+ * 焦点陷阱、浮动面板与传送门浮层共享的归属栈。
+ * 最新层拥有 Escape，并可以从下层陷阱接管 Tab 焦点。
  */
-const escapeLayerStack: symbol[] = []
+const overlayLayerStack: OverlayLayer[] = []
+
+export interface OverlayEscapeGuardOptions {
+  /** Container owned by this layer, so focus traps can hand Tab focus to it. | 该层拥有的容器，使焦点陷阱可以把 Tab 焦点让给它。 */
+  container?: HTMLElement | null
+}
 
 export interface OverlayEscapeGuard {
   /** True while no overlay opened after this layer is still active. | 仅当此后没有更新的浮层时返回 true。 */
@@ -60,34 +73,79 @@ export interface OverlayEscapeGuard {
   release: () => void
 }
 
-/**
- * Registers one overlay layer so only the newest surface reacts to Escape.
- * 注册一个浮层，确保只有最新的界面响应 Escape。
- */
-export function createOverlayEscapeGuard(): OverlayEscapeGuard {
-  const token = Symbol('yd-overlay-escape-layer')
-  escapeLayerStack.push(token)
+function pushOverlayLayer(container: HTMLElement | null): OverlayLayer {
+  const layer: OverlayLayer = { container, token: Symbol('yd-overlay-layer') }
+  overlayLayerStack.push(layer)
+  return layer
+}
+
+function removeOverlayLayer(layer: OverlayLayer): void {
+  const index = overlayLayerStack.lastIndexOf(layer)
+  if (index >= 0) overlayLayerStack.splice(index, 1)
+}
+
+function createOverlayLayer(container: HTMLElement | null): {
+  guard: OverlayEscapeGuard
+  layer: OverlayLayer
+} {
+  const layer = pushOverlayLayer(container)
   let released = false
   const release = (): void => {
     if (released) return
     released = true
-    const index = escapeLayerStack.lastIndexOf(token)
-    if (index >= 0) escapeLayerStack.splice(index, 1)
+    removeOverlayLayer(layer)
   }
   return {
-    isTopmost: () => !released && escapeLayerStack.at(-1) === token,
-    release,
+    guard: {
+      isTopmost: () => !released && overlayLayerStack.at(-1) === layer,
+      release,
+    },
+    layer,
   }
+}
+
+/**
+ * Registers one overlay layer so only the newest surface reacts to Escape.
+ * Pass its container to let a focus trap below hand Tab focus over to it.
+ * 注册一个浮层，确保只有最新的界面响应 Escape。
+ * 传入其容器后，位于其下的焦点陷阱会把 Tab 焦点交给该层。
+ */
+export function createOverlayEscapeGuard(
+  options: OverlayEscapeGuardOptions = {},
+): OverlayEscapeGuard {
+  return createOverlayLayer(options.container ?? null).guard
+}
+
+/**
+ * True when focus belongs to an overlay layer opened after `layer`.
+ * Layers registered without a container cannot be tested for containment, so
+ * they own focus whenever it has left the trapping container.
+ * 当焦点归属 `layer` 之后打开的浮层层时返回 true。
+ * 未提供容器的层无法判断包含关系，因此焦点离开陷阱容器后即视为由其接管。
+ */
+function newerOverlayOwnsFocus(element: Element | null, layer: OverlayLayer): boolean {
+  const index = overlayLayerStack.lastIndexOf(layer)
+  if (index < 0) return false
+  for (let cursor = index + 1; cursor < overlayLayerStack.length; cursor += 1) {
+    const newer = overlayLayerStack[cursor]
+    if (!newer.container || (element !== null && newer.container.contains(element))) {
+      return true
+    }
+  }
+  return false
 }
 
 /**
  * Traps Tab focus inside a container and restores the previous target on release.
  * 将 Tab 焦点限制在容器内，并在释放时恢复之前的焦点目标。
  */
-export function createFocusTrap(container: HTMLElement, options: FocusTrapOptions = {}): () => void {
+export function createFocusTrap(
+  container: HTMLElement,
+  options: FocusTrapOptions = {},
+): () => void {
   const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
   const initial = options.initialFocus ?? getFocusableElements(container)[0] ?? container
-  const escapeGuard = createOverlayEscapeGuard()
+  const { guard: escapeGuard, layer: trapLayer } = createOverlayLayer(container)
   const onKeydown = (event: KeyboardEvent): void => {
     if (event.key === 'Escape') {
       // Escape belongs to the newest overlay, including floating panels above this trap.
@@ -102,6 +160,10 @@ export function createFocusTrap(container: HTMLElement, options: FocusTrapOption
     // Only the topmost focus trap may manage Tab; lower traps must stay inert.
     // 仅最上层焦点陷阱处理 Tab；下层陷阱保持惰性。
     if (focusTrapStack.at(-1) !== container) return
+    const active = document.activeElement
+    // Portalled selects and popovers opened above this trap own focus; do not steal Tab.
+    // 位于该陷阱之上的传送门选择器与浮层拥有焦点；不得抢占 Tab。
+    if (!container.contains(active) && newerOverlayOwnsFocus(active, trapLayer)) return
     const focusable = getFocusableElements(container)
     if (focusable.length === 0) {
       event.preventDefault()
@@ -111,7 +173,6 @@ export function createFocusTrap(container: HTMLElement, options: FocusTrapOption
     }
     const first = focusable[0]
     const last = focusable[focusable.length - 1]
-    const active = document.activeElement
     if (event.shiftKey && (active === first || !container.contains(active))) {
       event.preventDefault()
       event.stopImmediatePropagation()
@@ -294,11 +355,7 @@ function renameStyleAttributes(tag: string): string {
         while (cursor < tag.length && tag[cursor] !== quote) cursor += 1
         if (cursor < tag.length) cursor += 1
       } else {
-        while (
-          cursor < tag.length &&
-          !isHtmlSpace(tag[cursor]) &&
-          tag[cursor] !== '>'
-        ) {
+        while (cursor < tag.length && !isHtmlSpace(tag[cursor]) && tag[cursor] !== '>') {
           cursor += 1
         }
       }
@@ -462,8 +519,7 @@ export function restoreInlineStyles(root: ParentNode): number {
       // Style elements are containers for CSS rules, not inline styles.
       // style 元素承载 CSS 规则，不属于内联样式。
       if (element.localName.toLowerCase() === 'style') continue
-      const cssText =
-        element.getAttribute(DATA_STYLE_ATTRIBUTE) ?? element.getAttribute('style')
+      const cssText = element.getAttribute(DATA_STYLE_ATTRIBUTE) ?? element.getAttribute('style')
       if (cssText === null) continue
       const styled = element as Element & ElementCSSInlineStyle
       // Non-HTML/SVG nodes may expose no inline style declaration.
@@ -481,7 +537,20 @@ export function restoreInlineStyles(root: ParentNode): number {
   return restored
 }
 
-const adoptedInlineStyleSheets = new WeakMap<ParentNode, CSSStyleSheet>()
+interface AdoptedInlineStyleSheet {
+  cssText: string
+  sheet: CSSStyleSheet
+}
+
+interface SharedInlineStyleSheet {
+  sheet: CSSStyleSheet
+  references: number
+}
+
+const adoptedInlineStyleSheets = new WeakMap<ParentNode, AdoptedInlineStyleSheet>()
+// One constructed sheet per distinct CSS text, reference-counted across roots.
+// 每种不同 CSS 文本复用一个构造样式表，并通过引用计数跨 root 共享。
+const sharedInlineStyleSheets = new Map<string, SharedInlineStyleSheet>()
 
 function supportsConstructedStyleSheets(): boolean {
   return (
@@ -503,6 +572,57 @@ function removeAdoptedStyleSheet(sheet: CSSStyleSheet): void {
   }
 }
 
+function adoptSharedStyleSheet(cssText: string): CSSStyleSheet | null {
+  const existing = sharedInlineStyleSheets.get(cssText)
+  if (existing) {
+    // A document reset can drop adopted sheets; restore the shared sheet on demand.
+    // 文档重置可能移除已采纳的样式表；按需恢复共享样式表。
+    if (!document.adoptedStyleSheets.includes(existing.sheet)) {
+      try {
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, existing.sheet]
+      } catch {
+        return null
+      }
+    }
+    existing.references += 1
+    return existing.sheet
+  }
+
+  let sheet: CSSStyleSheet
+  try {
+    sheet = new CSSStyleSheet()
+    sheet.replaceSync(cssText)
+  } catch {
+    // Keep the original elements when construction or parsing fails.
+    // 构造或解析失败时保留原有元素。
+    return null
+  }
+  try {
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+  } catch {
+    // Keep the original elements when the document rejects adoption.
+    // 文档拒绝采用时保留原有元素。
+    return null
+  }
+  sharedInlineStyleSheets.set(cssText, { sheet, references: 1 })
+  return sheet
+}
+
+function releaseSharedStyleSheet(entry: AdoptedInlineStyleSheet): void {
+  const shared = sharedInlineStyleSheets.get(entry.cssText)
+  if (shared && shared.sheet === entry.sheet) {
+    shared.references -= 1
+    if (shared.references <= 0) {
+      sharedInlineStyleSheets.delete(entry.cssText)
+      removeAdoptedStyleSheet(entry.sheet)
+    }
+    return
+  }
+  // Unknown registry state: remove the orphaned sheet defensively.
+  // 注册表状态未知时兜底移除孤立的样式表。
+  removeAdoptedStyleSheet(entry.sheet)
+}
+
 /**
  * Moves `<style>` elements under root into a constructed stylesheet and
  * appends optional extra CSS. Strict CSP blocks `<style>` blocks via
@@ -512,12 +632,14 @@ function removeAdoptedStyleSheet(sheet: CSSStyleSheet): void {
  * 严格 CSP 通过 `style-src` 拦截 `<style>` 样式块，而通过
  * `document.adoptedStyleSheets` 采用的样式表不受该限制。
  *
- * Calling again for the same root replaces the previously adopted sheet. A call
- * with neither `<style>` elements nor non-empty extra CSS clears it. When
+ * Calling again for the same root replaces the previously adopted sheet; identical
+ * CSS text is shared by every root, so N messages never add N duplicate sheets. A
+ * call with neither `<style>` elements nor non-empty extra CSS clears it. When
  * constructed stylesheets are unavailable, returns 0 and leaves the original
  * elements untouched.
- * 同一 root 再次调用会替换上一次采用的样式表；既没有 `<style>` 元素也没有
- * 非空外部 CSS 时会清理。构造样式表不可用时返回 0，并保持原有元素不变。
+ * 同一 root 再次调用会替换上一次采用的样式表；相同 CSS 文本在所有 root 间共享，
+ * 因此 N 条消息不会新增 N 个重复样式表。既没有 `<style>` 元素也没有非空外部
+ * CSS 时会清理。构造样式表不可用时返回 0，并保持原有元素不变。
  *
  * @param root Node whose `<style>` descendants should be adopted.
  * @param cssText Additional stylesheet text appended after DOM style content.
@@ -538,7 +660,7 @@ export function adoptInlineStyleElements(root: ParentNode, cssText = ''): number
   if (styleElements.length === 0 && extraCss.length === 0) {
     if (previous) {
       adoptedInlineStyleSheets.delete(root)
-      removeAdoptedStyleSheet(previous)
+      releaseSharedStyleSheet(previous)
     }
     return 0
   }
@@ -547,44 +669,48 @@ export function adoptInlineStyleElements(root: ParentNode, cssText = ''): number
     .map((element) => element.textContent ?? '')
     .filter((text) => text.length > 0)
   if (extraCss.length > 0) cssParts.push(extraCss)
+  const mergedCss = cssParts.join('\n')
+  const adoptedCount = styleElements.length + (extraCss.length > 0 ? 1 : 0)
 
-  let sheet: CSSStyleSheet
-  try {
-    sheet = new CSSStyleSheet()
-    sheet.replaceSync(cssParts.join('\n'))
-  } catch {
-    // Keep the original elements when construction or parsing fails.
-    // 构造或解析失败时保留原有元素。
-    return 0
+  if (previous && previous.cssText === mergedCss) {
+    // Identical CSS text reuses the first sheet instead of adopting a duplicate.
+    // 相同 CSS 文本复用首个样式表，避免重复采纳。
+    if (!document.adoptedStyleSheets.includes(previous.sheet)) {
+      try {
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, previous.sheet]
+      } catch {
+        return 0
+      }
+    }
+    for (const element of styleElements) element.remove()
+    return adoptedCount
   }
 
-  const nextSheets = document.adoptedStyleSheets.filter((item) => item !== previous)
-  nextSheets.push(sheet)
-  try {
-    document.adoptedStyleSheets = nextSheets
-  } catch {
-    // Keep the original elements when the document rejects adoption.
-    // 文档拒绝采用时保留原有元素。
-    return 0
+  const sheet = adoptSharedStyleSheet(mergedCss)
+  if (!sheet) return 0
+  if (previous) {
+    adoptedInlineStyleSheets.delete(root)
+    releaseSharedStyleSheet(previous)
   }
-
+  adoptedInlineStyleSheets.set(root, { cssText: mergedCss, sheet })
   for (const element of styleElements) element.remove()
-  adoptedInlineStyleSheets.set(root, sheet)
-  return styleElements.length + (extraCss.length > 0 ? 1 : 0)
+  return adoptedCount
 }
 
 /**
  * Removes the constructed stylesheet previously adopted for root.
- * Components call this on unmount to avoid leaking styles.
+ * Components call this on unmount to avoid leaking styles. Shared stylesheets
+ * leave the document only when their last reference is released.
  * 移除此前为 root 采用的构造样式表；组件卸载时调用以避免样式泄漏。
+ * 共享样式表仅在最后一个引用释放后离开文档。
  *
  * @param root Node previously passed to `adoptInlineStyleElements`.
  */
 export function releaseInlineStyleElements(root: ParentNode): void {
-  const sheet = adoptedInlineStyleSheets.get(root)
-  if (!sheet) return
+  const entry = adoptedInlineStyleSheets.get(root)
+  if (!entry) return
   adoptedInlineStyleSheets.delete(root)
-  removeAdoptedStyleSheet(sheet)
+  releaseSharedStyleSheet(entry)
 }
 
 export function clamp(value: number, min: number, max: number): number {

@@ -16,6 +16,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from 'react'
@@ -25,6 +26,7 @@ import { YdPopover } from './overlays'
 import { YdIcon } from './icon'
 import { useYdConfig, useYdI18n } from './provider'
 import { useYdDomStyle } from './style'
+import { useVirtualizer } from './useVirtualizer'
 
 function portalTarget(target: HTMLElement | string | null): HTMLElement {
   if (target instanceof HTMLElement) return target
@@ -457,6 +459,118 @@ function collectParentKeys(nodes: YdTreeNode[]): string[] {
   return keys
 }
 
+interface TreeIndex {
+  nodeMap: Map<string, { node: YdTreeNode; parentKey: string | null }>
+  parentMap: Map<string, string>
+  parentKeys: string[]
+  order: string[]
+  indexByKey: Map<string, number>
+  subtreeSize: Map<string, number>
+}
+
+type TreeCheckState = 'checked' | 'indeterminate' | 'unchecked'
+
+/** Visible rows above which YdMenuTree switches to a virtual window. | 可见行超过该数量时 YdMenuTree 切换为虚拟窗口。 */
+const MENU_TREE_VIRTUAL_THRESHOLD = 200
+const MENU_TREE_ROW_HEIGHT = 36
+const MENU_TREE_OVERSCAN = 5
+const MENU_TREE_MAX_HEIGHT = '20rem'
+
+interface TreeCheckInfo {
+  state: TreeCheckState
+  checked: boolean
+  indeterminate: boolean
+  descendantCount: number
+  /** Checked nodes in this subtree including the node itself. | 子树中含自身的已勾选节点数。 */
+  checkedCount: number
+}
+
+/*
+ * One preorder pass supplies contiguous subtree ranges, O(1) key lookups and O(subtree)
+ * check toggles. Rows then only read precomputed states instead of rescanning descendants.
+ * 一次先序遍历提供连续子树区间、O(1) 键查找与 O(子树) 勾选切换。
+ * 行渲染只读取预计算状态，不再重扫后代。
+ */
+function createTreeIndex(nodes: YdTreeNode[]): TreeIndex {
+  const nodeMap = new Map<string, { node: YdTreeNode; parentKey: string | null }>()
+  const parentMap = new Map<string, string>()
+  const parentKeys: string[] = []
+  const order: string[] = []
+  const indexByKey = new Map<string, number>()
+  const subtreeSize = new Map<string, number>()
+  const stack: Array<{ node: YdTreeNode; parentKey: string | null }> = []
+  for (let index = nodes.length - 1; index >= 0; index -= 1) {
+    const node = nodes[index]
+    if (node) stack.push({ node, parentKey: null })
+  }
+  while (stack.length > 0) {
+    const frame = stack.pop()
+    if (!frame) break
+    const { node, parentKey } = frame
+    if (indexByKey.has(node.key)) continue
+    indexByKey.set(node.key, order.length)
+    order.push(node.key)
+    subtreeSize.set(node.key, 1)
+    nodeMap.set(node.key, { node, parentKey })
+    if (parentKey !== null) parentMap.set(node.key, parentKey)
+    const children = node.children ?? []
+    if (children.length > 0) {
+      parentKeys.push(node.key)
+      for (let index = children.length - 1; index >= 0; index -= 1) {
+        const child = children[index]
+        if (child) stack.push({ node: child, parentKey: node.key })
+      }
+    }
+  }
+  // Preorder lists children after parents, so reverse accumulation folds subtree sizes. | 先序遍历中父节点先于子节点，倒序累加即可折叠出子树大小。
+  for (let index = order.length - 1; index >= 0; index -= 1) {
+    const key = order[index]
+    if (key === undefined) continue
+    const parent = parentMap.get(key)
+    if (parent === undefined) continue
+    subtreeSize.set(parent, (subtreeSize.get(parent) ?? 1) + (subtreeSize.get(key) ?? 1))
+  }
+  return { nodeMap, parentMap, parentKeys, order, indexByKey, subtreeSize }
+}
+
+/*
+ * Computes tri-state values once per checked-key change in O(n); each row reads O(1).
+ * 每次勾选键变化时以 O(n) 计算三态值；每行读取为 O(1)。
+ */
+function computeTreeCheckInfo(index: TreeIndex, checked: ReadonlySet<string>): Map<string, TreeCheckInfo> {
+  const info = new Map<string, TreeCheckInfo>()
+  const checkedDescendants = new Map<string, number>()
+  for (let position = index.order.length - 1; position >= 0; position -= 1) {
+    const key = index.order[position]
+    if (key === undefined) continue
+    const selfChecked = checked.has(key)
+    const descendants = checkedDescendants.get(key) ?? 0
+    const descendantCount = (index.subtreeSize.get(key) ?? 1) - 1
+    const state: TreeCheckState = selfChecked
+      ? 'checked'
+      : descendants === 0
+        ? 'unchecked'
+        : descendants === descendantCount
+          ? 'checked'
+          : 'indeterminate'
+    info.set(key, {
+      state,
+      checked: state === 'checked',
+      indeterminate: state === 'indeterminate',
+      descendantCount,
+      checkedCount: (selfChecked ? 1 : 0) + descendants,
+    })
+    const parent = index.parentMap.get(key)
+    if (parent !== undefined) {
+      checkedDescendants.set(
+        parent,
+        (checkedDescendants.get(parent) ?? 0) + (selfChecked ? 1 : 0) + descendants,
+      )
+    }
+  }
+  return info
+}
+
 function TreeCheckbox({
   checked,
   indeterminate,
@@ -529,7 +643,6 @@ export function YdMenuTree({
   className,
 }: YdMenuTreeProps) {
   const { t } = useYdI18n()
-  const containerRef = useRef<HTMLDivElement | null>(null)
   const [query, setQuery] = useState('')
   const [focusedKey, setFocusedKey] = useState('')
   const [internalSelected, setInternalSelected] = useState(defaultSelected)
@@ -542,39 +655,8 @@ export function YdMenuTree({
   const currentChecked = checkedKeys ?? internalChecked
   const treeLabel = ariaLabel || t('tree.label')
 
-  const { nodeMap, parentMap, descendantsMap, parentKeys } = useMemo(() => {
-    const nodeMapInner = new Map<string, { node: YdTreeNode; parentKey: string | null }>()
-    const parentMapInner = new Map<string, string>()
-    const parentKeysInner: string[] = []
-    const walk = (list: YdTreeNode[], parentKey: string | null): void => {
-      for (const node of list) {
-        nodeMapInner.set(node.key, { node, parentKey })
-        if (parentKey !== null) parentMapInner.set(node.key, parentKey)
-        if (node.children?.length) {
-          parentKeysInner.push(node.key)
-          walk(node.children, node.key)
-        }
-      }
-    }
-    walk(nodes, null)
-    const descendantsMapInner = new Map<string, string[]>()
-    const collect = (node: YdTreeNode): string[] => {
-      const keys: string[] = []
-      for (const child of node.children ?? []) {
-        keys.push(child.key)
-        for (const key of collect(child)) keys.push(key)
-      }
-      descendantsMapInner.set(node.key, keys)
-      return keys
-    }
-    for (const node of nodes) collect(node)
-    return {
-      nodeMap: nodeMapInner,
-      parentMap: parentMapInner,
-      descendantsMap: descendantsMapInner,
-      parentKeys: parentKeysInner,
-    }
-  }, [nodes])
+  const index = useMemo(() => createTreeIndex(nodes), [nodes])
+  const { nodeMap, parentMap, parentKeys, order, indexByKey, subtreeSize } = index
 
   const trimmedQuery = query.trim()
   const filteredNodes = useMemo<TreeNodeMatch[]>(() => {
@@ -619,20 +701,75 @@ export function YdMenuTree({
     return map
   }, [rows])
 
+  const virtualized = rows.length > MENU_TREE_VIRTUAL_THRESHOLD
+  // Count stays zero for small trees so the hook never competes with normal flow. | 小树保持计数为零，虚拟钩子不与正常文档流争抢布局。
+  const {
+    containerRef,
+    items: virtualItems,
+    totalSize,
+    onScroll: handleTreeScroll,
+  } = useVirtualizer({
+    count: virtualized ? rows.length : 0,
+    estimateSize: MENU_TREE_ROW_HEIGHT,
+    overscan: MENU_TREE_OVERSCAN,
+    getKey: (index) => rows[index]?.node.key ?? index,
+  })
+
+  interface RenderedTreeRow extends FlatTreeRow {
+    index: number
+    start: number
+    positioned: boolean
+  }
+
+  const renderedRows = useMemo<RenderedTreeRow[]>(() => {
+    if (!virtualized) {
+      return rows.map((row, index) => ({ ...row, index, start: 0, positioned: false }))
+    }
+    const mounted = new Set<number>()
+    const list: RenderedTreeRow[] = []
+    for (const item of virtualItems) {
+      const row = rows[item.index]
+      if (!row) continue
+      mounted.add(item.index)
+      list.push({ ...row, index: item.index, start: item.start, positioned: true })
+    }
+    // Keep the roving-focus row mounted while it scrolls outside the window. | 漫游焦点行滚出窗口时继续挂载，避免焦点目标消失。
+    const focusedIndex = rowIndexByKey.get(focusedKey) ?? -1
+    if (focusedIndex >= 0 && !mounted.has(focusedIndex)) {
+      const row = rows[focusedIndex]
+      if (row) {
+        list.push({
+          ...row,
+          index: focusedIndex,
+          start: focusedIndex * MENU_TREE_ROW_HEIGHT,
+          positioned: true,
+        })
+      }
+    }
+    list.sort((left, right) => left.index - right.index)
+    return list
+  }, [virtualized, rows, virtualItems, rowIndexByKey, focusedKey])
+
+  const treeStyle: CSSProperties | undefined = virtualized
+    ? {
+        maxHeight: MENU_TREE_MAX_HEIGHT,
+        overflowY: 'auto',
+        overscrollBehavior: 'contain',
+      }
+    : undefined
+
   const tabbableKey = rows.some((row) => row.node.key === focusedKey)
     ? focusedKey
     : (rows[0]?.node.key ?? '')
 
   const checkedSet = useMemo(() => new Set(currentChecked), [currentChecked])
+  const checkInfoByKey = useMemo(
+    () => computeTreeCheckInfo(index, checkedSet),
+    [index, checkedSet],
+  )
 
-  function checkState(node: YdTreeNode): 'checked' | 'indeterminate' | 'unchecked' {
-    if (checkedSet.has(node.key)) return 'checked'
-    const descendants = descendantsMap.get(node.key) ?? []
-    if (descendants.length === 0) return 'unchecked'
-    let count = 0
-    for (const key of descendants) if (checkedSet.has(key)) count += 1
-    if (count === 0) return 'unchecked'
-    return count === descendants.length ? 'checked' : 'indeterminate'
+  function checkState(node: YdTreeNode): TreeCheckState {
+    return checkInfoByKey.get(node.key)?.state ?? 'unchecked'
   }
 
   function commitSelected(next: string): void {
@@ -671,16 +808,41 @@ export function YdMenuTree({
   function toggleCheck(node: YdTreeNode, checked: boolean): void {
     if (!checkable || isDisabled(node)) return
     const set = new Set(currentChecked)
-    const keys = [node.key, ...(descendantsMap.get(node.key) ?? [])]
-    for (const key of keys) {
+    const start = indexByKey.get(node.key)
+    if (start === undefined) {
+      if (checked) set.add(node.key)
+      else set.delete(node.key)
+      commitChecked([...set])
+      return
+    }
+    const size = subtreeSize.get(node.key) ?? 1
+    const end = start + size
+    const previousCount = checkInfoByKey.get(node.key)?.checkedCount ?? 0
+    // The subtree occupies a contiguous preorder range, so this loop is O(subtree). | 子树在先序数组中连续，因此该循环为 O(子树大小)。
+    for (let position = start; position < end; position += 1) {
+      const key = order[position]
+      if (key === undefined) continue
       if (checked) set.add(key)
       else set.delete(key)
     }
+    let pendingDelta = checked ? size - previousCount : -previousCount
     let parent = parentMap.get(node.key)
-    while (parent) {
-      const childKeys = descendantsMap.get(parent) ?? []
-      if (childKeys.length > 0 && childKeys.every((key) => set.has(key))) set.add(parent)
-      else set.delete(parent)
+    // Walk the ancestor chain once and derive each parent from its subtree count. | 只遍历一次祖先链，并依据子树计数推导每个父节点。
+    while (parent !== undefined) {
+      const parentSize = subtreeSize.get(parent) ?? 1
+      const parentInfo = checkInfoByKey.get(parent)
+      const parentSelfChecked = parentInfo?.checked ?? false
+      const parentCount = (parentInfo?.checkedCount ?? 0) + pendingDelta
+      const descendantsChecked = parentCount - (parentSelfChecked ? 1 : 0)
+      let ownDelta = 0
+      if (!parentSelfChecked && descendantsChecked === parentSize - 1) {
+        set.add(parent)
+        ownDelta = 1
+      } else if (parentSelfChecked && descendantsChecked !== parentSize - 1) {
+        set.delete(parent)
+        ownDelta = -1
+      }
+      pendingDelta += ownDelta
       parent = parentMap.get(parent)
     }
     commitChecked([...set])
@@ -697,6 +859,12 @@ export function YdMenuTree({
 
   function focusRow(key: string): void {
     setFocusedKey(key)
+    if (virtualized) {
+      const index = rowIndexByKey.get(key) ?? -1
+      const element = containerRef.current
+      // jsdom lacks scrollTo, and the fixed row height makes the offset exact. | jsdom 不支持 scrollTo，固定行高使偏移量可直接计算。
+      if (index >= 0 && element) element.scrollTop = index * MENU_TREE_ROW_HEIGHT
+    }
     requestAnimationFrame(() => findRowElement(key)?.focus())
   }
 
@@ -761,6 +929,91 @@ export function YdMenuTree({
     commitExpanded([])
   }
 
+  function renderTreeRow(row: RenderedTreeRow): ReactNode {
+    const state = checkable ? checkState(row.node) : null
+    const checkLabel =
+      state === 'checked'
+        ? t('tree.uncheck')
+        : state === 'indeterminate'
+          ? t('tree.indeterminate')
+          : t('tree.check')
+    const rowStyle: CSSProperties | undefined = row.positioned
+      ? {
+          position: 'absolute',
+          top: 0,
+          left: 0,
+          right: 0,
+          height: `${MENU_TREE_ROW_HEIGHT}px`,
+          minHeight: `${MENU_TREE_ROW_HEIGHT}px`,
+          transform: `translateY(${row.start}px)`,
+        }
+      : undefined
+    return (
+      <div
+        key={row.node.key}
+        className="yd-tree-row"
+        data-tree-key={row.node.key}
+        data-selected={currentSelected === row.node.key ? 'true' : undefined}
+        data-disabled={isDisabled(row.node) ? 'true' : undefined}
+        style={rowStyle}
+        role="treeitem"
+        aria-level={row.level + 1}
+        aria-expanded={row.hasChildren ? row.expanded : undefined}
+        aria-selected={selectable ? currentSelected === row.node.key : undefined}
+        aria-setsize={virtualized ? rows.length : undefined}
+        aria-posinset={virtualized ? row.index + 1 : undefined}
+        aria-checked={
+          checkable
+            ? state === 'checked'
+              ? 'true'
+              : state === 'indeterminate'
+                ? 'mixed'
+                : 'false'
+            : undefined
+        }
+        aria-disabled={isDisabled(row.node) ? 'true' : undefined}
+        tabIndex={tabbableKey === row.node.key ? 0 : -1}
+        onClick={(event) => onRowClick(event, row.node)}
+        onFocus={() => setFocusedKey(row.node.key)}
+      >
+        {row.hasChildren ? (
+          <button
+            type="button"
+            className="yd-tree-toggle"
+            aria-label={row.expanded ? t('tree.collapse') : t('tree.expand')}
+            tabIndex={-1}
+            onClick={(event) => {
+              event.stopPropagation()
+              toggleExpand(row.node)
+            }}
+          >
+            <YdIcon
+              name="chevron-right"
+              size={14}
+              decorative
+              className={cx('transition-transform', row.expanded && 'rotate-90')}
+            />
+          </button>
+        ) : (
+          <span className="w-5 shrink-0" />
+        )}
+        {checkable && (
+          <TreeCheckbox
+            checked={state === 'checked'}
+            indeterminate={state === 'indeterminate'}
+            disabled={isDisabled(row.node)}
+            label={`${row.node.label}, ${checkLabel}`}
+            onChange={(checked) => toggleCheck(row.node, checked)}
+          />
+        )}
+        {row.node.icon && (
+          <YdIcon name={row.node.icon} size={15} decorative className="shrink-0 text-subtle" />
+        )}
+        <span className="min-w-0 flex-1 truncate">{row.node.label}</span>
+      </div>
+    )
+  }
+
   return (
     <section className={cx('flex min-w-0 flex-col gap-2', className)} aria-label={treeLabel}>
       {(searchable || showExpandControls) && (
@@ -819,78 +1072,20 @@ export function YdMenuTree({
           role="tree"
           aria-label={treeLabel}
           aria-multiselectable={checkable || undefined}
+          style={treeStyle}
           onKeyDown={onTreeKeyDown}
+          onScroll={virtualized ? handleTreeScroll : undefined}
         >
-          {rows.map((row) => {
-            const state = checkable ? checkState(row.node) : null
-            const checkLabel =
-              state === 'checked'
-                ? t('tree.uncheck')
-                : state === 'indeterminate'
-                  ? t('tree.indeterminate')
-                  : t('tree.check')
-            return (
-              <div
-                key={row.node.key}
-                className="yd-tree-row"
-                data-tree-key={row.node.key}
-                data-selected={currentSelected === row.node.key ? 'true' : undefined}
-                data-disabled={isDisabled(row.node) ? 'true' : undefined}
-                role="treeitem"
-                aria-level={row.level + 1}
-                aria-expanded={row.hasChildren ? row.expanded : undefined}
-                aria-selected={selectable ? currentSelected === row.node.key : undefined}
-                aria-checked={
-                  checkable
-                    ? state === 'checked'
-                      ? 'true'
-                      : state === 'indeterminate'
-                        ? 'mixed'
-                        : 'false'
-                    : undefined
-                }
-                aria-disabled={isDisabled(row.node) ? 'true' : undefined}
-                tabIndex={tabbableKey === row.node.key ? 0 : -1}
-                onClick={(event) => onRowClick(event, row.node)}
-                onFocus={() => setFocusedKey(row.node.key)}
-              >
-                {row.hasChildren ? (
-                  <button
-                    type="button"
-                    className="yd-tree-toggle"
-                    aria-label={row.expanded ? t('tree.collapse') : t('tree.expand')}
-                    tabIndex={-1}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      toggleExpand(row.node)
-                    }}
-                  >
-                    <YdIcon
-                      name="chevron-right"
-                      size={14}
-                      decorative
-                      className={cx('transition-transform', row.expanded && 'rotate-90')}
-                    />
-                  </button>
-                ) : (
-                  <span className="w-5 shrink-0" />
-                )}
-                {checkable && (
-                  <TreeCheckbox
-                    checked={state === 'checked'}
-                    indeterminate={state === 'indeterminate'}
-                    disabled={isDisabled(row.node)}
-                    label={`${row.node.label}, ${checkLabel}`}
-                    onChange={(checked) => toggleCheck(row.node, checked)}
-                  />
-                )}
-                {row.node.icon && (
-                  <YdIcon name={row.node.icon} size={15} decorative className="shrink-0 text-subtle" />
-                )}
-                <span className="min-w-0 flex-1 truncate">{row.node.label}</span>
-              </div>
-            )
-          })}
+          {virtualized ? (
+            <div
+              role="none"
+              style={{ position: 'relative', height: `${totalSize}px`, flexShrink: 0 }}
+            >
+              {renderedRows.map(renderTreeRow)}
+            </div>
+          ) : (
+            renderedRows.map(renderTreeRow)
+          )}
         </div>
       )}
     </section>

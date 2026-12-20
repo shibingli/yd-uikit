@@ -3,8 +3,8 @@
  * 24-hour time picker with hour/minute/second columns, step and min/max bounds.
  * 24 小时制时间选择器，提供时分秒列、步长与最小/最大边界。
  */
-import { computed, nextTick, ref, useId, watch } from 'vue'
-import { useYdConfig, useYdI18n } from '../../../config'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { useYdConfig, useYdControlSize, useYdI18n } from '../../../config'
 import type { YdSize } from '../../../types'
 import { useFloating } from '../../../composables/useFloating'
 import YdIcon from '../../primitives/YdIcon/YdIcon.vue'
@@ -30,7 +30,7 @@ const props = withDefaults(
   {
     id: undefined,
     name: undefined,
-    size: 'md',
+    size: undefined,
     withSeconds: false,
     step: 1,
     min: undefined,
@@ -56,6 +56,7 @@ const model = defineModel<string>()
 const emit = defineEmits<{ change: [value: string] }>()
 const { t } = useYdI18n()
 const config = useYdConfig()
+const resolvedSize = useYdControlSize(() => props.size)
 const autoId = useId()
 const inputId = computed(() => props.id ?? `yd-time-${autoId}`)
 const floating = useFloating({ placement: 'bottom-start', matchWidth: true })
@@ -158,6 +159,15 @@ const activeValues = ref<Record<TimeColumn, number | null>>({
   second: null,
 })
 
+// F2 edits one option at a time through a numeric input rendered outside the listboxes.
+// F2 通过一个位于 listbox 之外的数字输入框一次编辑一个选项。
+const editTarget = ref<{ column: TimeColumn; value: number } | null>(null)
+const editValue = ref('')
+const editInvalid = ref(false)
+const editInputRef = ref<HTMLInputElement | null>(null)
+const editInputId = computed(() => `${inputId.value}-edit`)
+const editErrorId = computed(() => `${inputId.value}-edit-error`)
+
 function columnValues(column: TimeColumn): number[] {
   if (column === 'hour') return hours
   if (column === 'minute') return minutes.value
@@ -219,6 +229,102 @@ function focusOption(column: TimeColumn, value: number, listbox: HTMLElement | n
   option?.scrollIntoView?.({ block: 'nearest' })
 }
 
+function columnLabel(column: TimeColumn): string {
+  if (column === 'hour') return t('time.hour')
+  if (column === 'minute') return t('time.minute')
+  return t('time.second')
+}
+
+function resetOptionEdit(): void {
+  editTarget.value = null
+  editValue.value = ''
+  editInvalid.value = false
+}
+
+function startOptionEdit(column: TimeColumn, value: number): void {
+  if (props.disabled || props.readonly || editTarget.value !== null) return
+  if (!columnAvailable(column, value)) return
+  editTarget.value = { column, value }
+  editValue.value = String(value).padStart(2, '0')
+  editInvalid.value = false
+  void nextTick(() => {
+    editInputRef.value?.focus()
+    editInputRef.value?.select()
+  })
+}
+
+function restoreOptionFocus(column: TimeColumn): void {
+  void nextTick(() => {
+    const listbox = columnListbox(column)
+    const value = tabbableValue(column)
+    if (value !== null) focusOption(column, value, listbox)
+    else listbox?.querySelector<HTMLElement>('[role="option"][tabindex="0"]')?.focus()
+  })
+}
+
+function cancelOptionEdit(restoreFocus = false): void {
+  const target = editTarget.value
+  if (!target) return
+  resetOptionEdit()
+  if (restoreFocus) restoreOptionFocus(target.column)
+}
+
+// Enter commits the numeric value but keeps the popover open so column navigation can continue.
+// Enter 提交数值但保持弹层打开，以便继续使用列导航。
+function commitOptionEdit(): void {
+  const target = editTarget.value
+  if (!target) return
+  const raw = editValue.value.trim()
+  const max = target.column === 'hour' ? 23 : 59
+  if (!/^\d{1,2}$/.test(raw) || Number(raw) > max) {
+    editInvalid.value = true
+    return
+  }
+  const value = Number(raw)
+  const next = withPart(target.column, value)
+  if (!boundCheck(next)) {
+    editInvalid.value = true
+    return
+  }
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const valueString = props.withSeconds
+    ? `${pad(next.hour)}:${pad(next.minute)}:${pad(next.second)}`
+    : `${pad(next.hour)}:${pad(next.minute)}`
+  model.value = valueString
+  emit('change', valueString)
+  if (columnValues(target.column).includes(value)) setActive(target.column, value)
+  resetOptionEdit()
+  restoreOptionFocus(target.column)
+}
+
+function onOptionEditKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    commitOptionEdit()
+  } else if (event.key === 'Escape') {
+    // Capture guard normally handles Escape; keep this for environments without window capture.
+    // 通常由捕获阶段守卫处理 Escape；为无 window 捕获的环境保留此分支。
+    event.preventDefault()
+    cancelOptionEdit(true)
+  } else if (event.key === 'Tab') {
+    event.preventDefault()
+    cancelOptionEdit(true)
+  }
+}
+
+// The popover listens for Escape at document capture; a window capture guard cancels the editor
+// first and stops the panel from closing.
+// 弹层在 document 捕获阶段监听 Escape；window 捕获守卫先取消编辑并阻止弹层关闭。
+function onEditEscapeCapture(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || editTarget.value === null) return
+  event.preventDefault()
+  event.stopPropagation()
+  cancelOptionEdit(true)
+}
+
+onMounted(() => window.addEventListener('keydown', onEditEscapeCapture, true))
+onBeforeUnmount(() => window.removeEventListener('keydown', onEditEscapeCapture, true))
+
 function nextAvailableIndex(column: TimeColumn, start: number, direction: 1 | -1): number {
   const values = columnValues(column)
   for (let index = start; index >= 0 && index < values.length; index += direction) {
@@ -256,6 +362,17 @@ function onColumnKeydown(column: TimeColumn, event: KeyboardEvent): void {
   if (props.disabled || props.readonly) return
   const values = columnValues(column)
   if (values.length === 0) return
+  if (event.key === 'F2') {
+    event.preventDefault()
+    const option =
+      event.target instanceof HTMLElement
+        ? event.target.closest<HTMLElement>('[role="option"][data-value]')
+        : null
+    const raw = option?.dataset.value
+    const value = raw !== undefined && raw !== '' ? Number(raw) : tabbableValue(column)
+    if (value !== null) startOptionEdit(column, value)
+    return
+  }
   if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
     event.preventDefault()
     const direction: 1 | -1 = event.key === 'ArrowRight' ? 1 : -1
@@ -328,6 +445,7 @@ function commit(part: 'hour' | 'minute' | 'second', value: number): void {
 function openPanel(): void {
   if (props.disabled || props.readonly || isOpen.value) return
   resetActive()
+  resetOptionEdit()
   isOpen.value = true
   floating.show()
   void nextTick(() => {
@@ -344,6 +462,7 @@ function openPanel(): void {
 }
 
 function closePanel(focusTrigger = false): void {
+  resetOptionEdit()
   if (!isOpen.value) return
   isOpen.value = false
   resetActive()
@@ -359,7 +478,10 @@ function toggle(): void {
 watch(
   () => floating.open.value,
   (value) => {
-    if (!value && isOpen.value) isOpen.value = false
+    if (!value && isOpen.value) {
+      isOpen.value = false
+      resetOptionEdit()
+    }
   },
 )
 
@@ -418,7 +540,7 @@ defineExpose({ focus: () => triggerRef.value?.focus(), open: openPanel, close: c
       :id="inputId"
       ref="triggerRef"
       class="yd-input-shell yd-select-trigger"
-      :data-size="size === 'md' ? undefined : size"
+      :data-size="resolvedSize === 'md' ? undefined : resolvedSize"
       :data-invalid="invalid ? 'true' : undefined"
       :data-disabled="disabled ? 'true' : undefined"
       :data-readonly="readonly ? 'true' : undefined"
@@ -461,6 +583,34 @@ defineExpose({ focus: () => triggerRef.value?.focus(), open: openPanel, close: c
         :aria-label="t('time.placeholder')"
         @keydown="onKeydown"
       >
+        <div
+          v-if="editTarget"
+          class="flex items-center gap-2 border-b border-border px-2 py-1.5"
+          data-editing="true"
+        >
+          <label :for="editInputId" class="text-xs font-semibold text-subtle">
+            {{ columnLabel(editTarget.column) }}
+          </label>
+          <input
+            :id="editInputId"
+            ref="editInputRef"
+            v-model="editValue"
+            type="text"
+            inputmode="numeric"
+            autocomplete="off"
+            class="h-7 w-16 rounded-control border bg-surface px-2 text-center text-sm text-foreground focus-visible:outline-2 focus-visible:outline-primary"
+            :class="editInvalid ? 'border-danger text-danger' : 'border-border-strong'"
+            :aria-label="`${columnLabel(editTarget.column)}, ${t('common.edit')}`"
+            :aria-invalid="editInvalid ? 'true' : undefined"
+            :aria-describedby="editInvalid ? editErrorId : undefined"
+            @input="editInvalid = false"
+            @keydown.stop="onOptionEditKeydown"
+            @blur="cancelOptionEdit()"
+          />
+          <span v-if="editInvalid" :id="editErrorId" class="text-xs text-danger" role="alert">
+            {{ t('input.invalid') }}
+          </span>
+        </div>
         <div class="yd-time-columns">
           <div class="yd-time-column">
             <p class="yd-menu-label">{{ t('time.hour') }}</p>

@@ -4,6 +4,7 @@
  * 使用 Token 的按钮，支持实心、柔和、描边、幽灵与链接变体。
  */
 import { computed, useSlots } from 'vue'
+import { useYdControlSize } from '../../../config'
 import type { YdButtonVariant, YdSize, YdTone } from '../../../types'
 import YdIcon from '../YdIcon/YdIcon.vue'
 import YdSpinner from '../YdSpinner/YdSpinner.vue'
@@ -26,7 +27,7 @@ const props = withDefaults(
   {
     variant: 'solid',
     tone: 'primary',
-    size: 'md',
+    size: undefined,
     type: 'button',
     icon: undefined,
     iconSize: undefined,
@@ -43,10 +44,12 @@ const emit = defineEmits<{ click: [event: MouseEvent] }>()
 const slots = useSlots()
 const hasText = computed(() => Boolean(slots.default))
 const isIconOnly = computed(() => props.iconOnly || (!hasText.value && Boolean(props.icon)))
+const resolvedSize = useYdControlSize(() => props.size)
 const resolvedIconSize = computed(() => {
   if (props.iconSize !== undefined) return props.iconSize
-  if (props.size === 'xs' || props.size === 'sm') return 14
-  if (props.size === 'lg' || props.size === 'xl') return 18
+  const size = resolvedSize.value
+  if (size === 'xs' || size === 'sm') return 14
+  if (size === 'lg' || size === 'xl') return 18
   return 16
 })
 
@@ -66,7 +69,7 @@ function onClick(event: MouseEvent): void {
     class="yd-btn"
     :data-variant="variant"
     :data-tone="tone"
-    :data-size="size"
+    :data-size="resolvedSize"
     :data-icon-only="isIconOnly ? 'true' : undefined"
     :data-block="block ? 'true' : undefined"
     :data-loading="loading ? 'true' : undefined"

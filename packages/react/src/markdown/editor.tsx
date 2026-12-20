@@ -192,8 +192,12 @@ export const YdMarkdownEditor = forwardRef<YdMarkdownEditorHandle, YdMarkdownEdi
     function redo(): void {
       if (disabled || readonly || history.future.length === 0) return
       const next = history.future[history.future.length - 1]
+      // Capture the pre-redo value now; reading the ref inside the updater would see
+      // the value of the render triggered by this same update.
+      // 先保存重做前的值；在更新函数中读取 ref 会拿到本次更新触发渲染后的新值。
+      const current = currentValueRef.current
       setHistory((state) => ({
-        past: [...state.past, currentValueRef.current].slice(-HISTORY_LIMIT),
+        past: [...state.past, current].slice(-HISTORY_LIMIT),
         future: state.future.slice(0, -1),
       }))
       lastTypingAt.current = 0
@@ -334,7 +338,14 @@ export const YdMarkdownEditor = forwardRef<YdMarkdownEditorHandle, YdMarkdownEdi
     function onKeyDown(event: ReactKeyboardEvent<HTMLTextAreaElement>): void {
       const modifier = event.ctrlKey || event.metaKey
       const key = event.key.toLowerCase()
-      if (modifier && key === 'b') {
+      if (modifier && key === 'z') {
+        event.preventDefault()
+        if (event.shiftKey) redo()
+        else undo()
+      } else if (modifier && key === 'y') {
+        event.preventDefault()
+        redo()
+      } else if (modifier && key === 'b') {
         event.preventDefault()
         runAction('bold')
       } else if (modifier && key === 'i') {

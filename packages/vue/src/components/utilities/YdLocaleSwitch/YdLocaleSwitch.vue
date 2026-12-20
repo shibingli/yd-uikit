@@ -47,8 +47,8 @@ const currentLabel = computed(() => {
   return option ? optionLabel(option) : locale.value
 })
 const shortLabel = computed(() => {
-  if (locale.value.startsWith('zh')) return '中'
-  if (locale.value.startsWith('en')) return 'EN'
+  if (locale.value.startsWith('zh')) return t('locale.short_zh')
+  if (locale.value.startsWith('en')) return t('locale.short_en')
   return locale.value.slice(0, 2).toUpperCase()
 })
 

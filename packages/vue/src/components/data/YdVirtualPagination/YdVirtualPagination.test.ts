@@ -39,3 +39,17 @@ describe('YdVirtualPagination accessible names', () => {
     wrapper.unmount()
   })
 })
+
+describe('YdVirtualPagination page clamp', () => {
+  it('clamps once when only the page changes beyond the page count', async () => {
+    const wrapper = mount(YdVirtualPagination, {
+      props: { pageCount: 20, modelValue: 5 },
+    })
+
+    await wrapper.setProps({ modelValue: 99 })
+
+    expect(wrapper.emitted('update:modelValue')).toEqual([[20]])
+    expect(wrapper.emitted('change')).toEqual([[20]])
+    wrapper.unmount()
+  })
+})

@@ -5,6 +5,7 @@
 import { act, createElement, useState, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { expectNoSeriousA11yViolations } from '../../../test/a11y'
 import { YdProvider } from './provider'
 import {
   YdCheckboxGroup,
@@ -48,10 +49,26 @@ async function click(element: Element | null): Promise<void> {
   await settle()
 }
 
-async function press(element: Element | null, key: string): Promise<void> {
+async function press(
+  element: Element | null,
+  key: string,
+  init: KeyboardEventInit = {},
+): Promise<void> {
   if (!element) throw new Error('keyboard target not found')
   await act(async () => {
-    element.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+    element.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init }),
+    )
+  })
+  await settle()
+}
+
+async function typeInput(input: HTMLInputElement | null, value: string): Promise<void> {
+  if (!input) throw new Error('input target not found')
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+  await act(async () => {
+    setter?.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
   })
   await settle()
 }
@@ -219,6 +236,158 @@ describe('YdDatePicker', () => {
   })
 })
 
+describe('YdDatePicker cell editing', () => {
+  function editorInput(): HTMLInputElement | null {
+    return document.querySelector<HTMLInputElement>('[data-editing="true"] input')
+  }
+
+  it('opens an editor with F2 and commits the typed day', async () => {
+    const onChange = vi.fn()
+    await mount(createElement(DateHarness, { initial: '2024-03-15', onChange }))
+    await openDatePickerAsync()
+    expect(document.activeElement?.getAttribute('data-date')).toBe('2024-03-15')
+
+    await press(document.activeElement, 'F2')
+    const input = editorInput()
+    expect(input).not.toBeNull()
+    expect(document.activeElement).toBe(input)
+    expect(input?.getAttribute('aria-label')).toContain('2024')
+    expect(input?.getAttribute('aria-label')).toContain('编辑')
+    expect(document.querySelectorAll('[data-editing="true"]')).toHaveLength(1)
+    await expectNoSeriousA11yViolations(document.body)
+
+    await typeInput(input, '20')
+    await press(input, 'Enter')
+    expect(onChange).toHaveBeenLastCalledWith('2024-03-20')
+    expect(document.querySelector('[role="grid"]')).toBeNull()
+    expect(document.body.textContent).toContain('2024-03-20')
+  })
+
+  it('accepts a full ISO date when it is in range', async () => {
+    const onChange = vi.fn()
+    await mount(createElement(DateHarness, { initial: '2024-03-15', onChange }))
+    await openDatePickerAsync()
+    await press(document.activeElement, 'F2')
+
+    await typeInput(editorInput(), '2024-04-02')
+    await press(editorInput(), 'Enter')
+    expect(onChange).toHaveBeenLastCalledWith('2024-04-02')
+    expect(document.querySelector('[role="grid"]')).toBeNull()
+  })
+
+  it('shows an inline error and keeps the selection for invalid input', async () => {
+    const onChange = vi.fn()
+    await mount(createElement(DateHarness, { initial: '2024-03-15', onChange }))
+    await openDatePickerAsync()
+    await press(document.activeElement, 'F2')
+
+    await typeInput(editorInput(), '32')
+    await press(editorInput(), 'Enter')
+    const input = editorInput()
+    expect(onChange).not.toHaveBeenCalled()
+    expect(input?.getAttribute('aria-invalid')).toBe('true')
+    const describedBy = input?.getAttribute('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    expect(document.getElementById(describedBy ?? '')?.textContent).toContain('输入内容无效')
+    expect(document.activeElement).toBe(input)
+    expect(document.querySelector('[role="grid"]')).not.toBeNull()
+    await expectNoSeriousA11yViolations(document.body)
+  })
+
+  it('rejects dates outside the bounds', async () => {
+    const onChange = vi.fn()
+    await mount(
+      createElement(DateHarness, { initial: '2024-03-15', min: '2024-03-10', onChange }),
+    )
+    await openDatePickerAsync()
+    await press(document.activeElement, 'F2')
+
+    await typeInput(editorInput(), '2024-03-01')
+    await press(editorInput(), 'Enter')
+    expect(onChange).not.toHaveBeenCalled()
+    expect(editorInput()?.getAttribute('aria-invalid')).toBe('true')
+  })
+
+  it('cancels with Escape and returns focus to the cell', async () => {
+    const onChange = vi.fn()
+    await mount(createElement(DateHarness, { initial: '2024-03-15', onChange }))
+    await openDatePickerAsync()
+    await press(document.activeElement, 'F2')
+    await typeInput(editorInput(), '20')
+
+    await press(editorInput(), 'Escape')
+    expect(editorInput()).toBeNull()
+    expect(document.activeElement?.getAttribute('data-date')).toBe('2024-03-15')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('cancels when the editor loses focus', async () => {
+    const onChange = vi.fn()
+    await mount(createElement(DateHarness, { initial: '2024-03-15', onChange }))
+    await openDatePickerAsync()
+    await press(document.activeElement, 'F2')
+    editorInput()?.blur()
+    await settle()
+
+    expect(editorInput()).toBeNull()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('leaves the editor with Tab and advances one day without committing', async () => {
+    const onChange = vi.fn()
+    await mount(createElement(DateHarness, { initial: '2024-03-15', onChange }))
+    await openDatePickerAsync()
+    await press(document.activeElement, 'F2')
+    await typeInput(editorInput(), '20')
+
+    await press(editorInput(), 'Tab')
+    expect(editorInput()).toBeNull()
+    expect(document.activeElement?.getAttribute('data-date')).toBe('2024-03-16')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('keeps arrow keys inside the editor instead of moving the grid', async () => {
+    const onChange = vi.fn()
+    await mount(createElement(DateHarness, { initial: '2024-03-15', onChange }))
+    await openDatePickerAsync()
+    await press(document.activeElement, 'F2')
+
+    const input = editorInput()
+    await press(input, 'ArrowRight')
+    expect(editorInput()).toBe(input)
+    expect(document.activeElement).toBe(input)
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('returns focus to the edited lower bound cell when Shift+Tab cannot move earlier', async () => {
+    const onChange = vi.fn()
+    await mount(createElement(DateHarness, { initial: '2024-03-15', min: '2024-03-15', onChange }))
+    await openDatePickerAsync()
+    expect(document.activeElement?.getAttribute('data-date')).toBe('2024-03-15')
+    await press(document.activeElement, 'F2')
+    await press(editorInput(), 'Tab', { shiftKey: true })
+
+    expect(editorInput()).toBeNull()
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement?.getAttribute('data-date')).toBe('2024-03-15')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('returns focus to the edited upper bound cell when Tab cannot move later', async () => {
+    const onChange = vi.fn()
+    await mount(createElement(DateHarness, { initial: '2024-03-31', max: '2024-03-31', onChange }))
+    await openDatePickerAsync()
+    expect(document.activeElement?.getAttribute('data-date')).toBe('2024-03-31')
+    await press(document.activeElement, 'F2')
+    await press(editorInput(), 'Tab')
+
+    expect(editorInput()).toBeNull()
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement?.getAttribute('data-date')).toBe('2024-03-31')
+    expect(onChange).not.toHaveBeenCalled()
+  })
+})
+
 // ---------------------------------------------------------------------------
 // Time picker | 时间选择器
 // ---------------------------------------------------------------------------
@@ -339,6 +508,168 @@ describe('YdTimePicker', () => {
     await openTimePickerAsync()
     expect(document.querySelector('[role="listbox"]')?.getAttribute('aria-label')).toBe('Hour')
     expect(buttonByLabel('Clear')).toBeNull()
+  })
+})
+
+describe('YdTimePicker option editing', () => {
+  function editorInput(): HTMLInputElement | null {
+    return document.querySelector<HTMLInputElement>('[data-editing="true"] input')
+  }
+
+  function option(column: string, value: string): HTMLElement | null {
+    return document.querySelector<HTMLElement>(`[data-col="${column}"][data-value="${value}"]`)
+  }
+
+  function dialog(): Element {
+    const element = document.querySelector('[role="dialog"]')
+    if (!element) throw new Error('time dialog not found')
+    return element
+  }
+
+  it('opens a numeric editor with F2 and commits an hour', async () => {
+    const onChange = vi.fn()
+    await mount(
+      createElement(TimeHarness, { initial: '09:30:15', withSeconds: true, onChange }),
+    )
+    await openTimePickerAsync()
+    expect(document.activeElement?.getAttribute('data-col')).toBe('hour')
+    expect(document.activeElement?.getAttribute('data-value')).toBe('9')
+
+    await press(document.activeElement, 'F2')
+    const input = editorInput()
+    expect(input).not.toBeNull()
+    expect(document.activeElement).toBe(input)
+    expect(input?.getAttribute('aria-label')).toContain('时')
+    expect(input?.getAttribute('aria-label')).toContain('编辑')
+    expect(document.querySelectorAll('[data-editing="true"]')).toHaveLength(1)
+    await expectNoSeriousA11yViolations(dialog())
+
+    await typeInput(input, '14')
+    await press(input, 'Enter')
+    expect(onChange).toHaveBeenLastCalledWith('14:30:15')
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull()
+    expect(document.activeElement).toBe(option('hour', '14'))
+    expect(option('hour', '14')?.getAttribute('tabindex')).toBe('0')
+
+    // Column navigation continues from the committed value.
+    // 列导航从已确认的值继续。
+    await press(option('hour', '14'), 'ArrowRight')
+    expect(document.activeElement).toBe(option('minute', '30'))
+  })
+
+  it('commits a minute value', async () => {
+    const onChange = vi.fn()
+    await mount(
+      createElement(TimeHarness, { initial: '09:30:15', withSeconds: true, onChange }),
+    )
+    await openTimePickerAsync()
+    await press(option('minute', '30'), 'F2')
+
+    await typeInput(editorInput(), '45')
+    await press(editorInput(), 'Enter')
+    expect(onChange).toHaveBeenLastCalledWith('09:45:15')
+    expect(document.activeElement).toBe(option('minute', '45'))
+  })
+
+  it('rejects an out-of-range value with aria-invalid', async () => {
+    const onChange = vi.fn()
+    await mount(
+      createElement(TimeHarness, { initial: '09:30:15', withSeconds: true, onChange }),
+    )
+    await openTimePickerAsync()
+    await press(document.activeElement, 'F2')
+
+    await typeInput(editorInput(), '24')
+    await press(editorInput(), 'Enter')
+    const input = editorInput()
+    expect(onChange).not.toHaveBeenCalled()
+    expect(input?.getAttribute('aria-invalid')).toBe('true')
+    const describedBy = input?.getAttribute('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    expect(document.getElementById(describedBy ?? '')?.textContent).toContain('输入内容无效')
+    expect(document.activeElement).toBe(input)
+    await expectNoSeriousA11yViolations(dialog())
+  })
+
+  it('rejects values outside the min/max bounds', async () => {
+    const onChange = vi.fn()
+    await mount(
+      createElement(TimeHarness, {
+        initial: '09:30',
+        withSeconds: false,
+        min: '09:30',
+        onChange,
+      }),
+    )
+    await openTimePickerAsync()
+    await press(document.activeElement, 'F2')
+
+    await typeInput(editorInput(), '08')
+    await press(editorInput(), 'Enter')
+    expect(onChange).not.toHaveBeenCalled()
+    expect(editorInput()?.getAttribute('aria-invalid')).toBe('true')
+  })
+
+  it('cancels with Escape and returns focus to the option', async () => {
+    const onChange = vi.fn()
+    await mount(
+      createElement(TimeHarness, { initial: '09:30:15', withSeconds: true, onChange }),
+    )
+    await openTimePickerAsync()
+    await press(document.activeElement, 'F2')
+    await typeInput(editorInput(), '14')
+
+    await press(editorInput(), 'Escape')
+    expect(editorInput()).toBeNull()
+    expect(document.activeElement).toBe(option('hour', '9'))
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('cancels when the editor loses focus', async () => {
+    const onChange = vi.fn()
+    await mount(
+      createElement(TimeHarness, { initial: '09:30:15', withSeconds: true, onChange }),
+    )
+    await openTimePickerAsync()
+    await press(document.activeElement, 'F2')
+    editorInput()?.blur()
+    await settle()
+
+    expect(editorInput()).toBeNull()
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  it('keeps focus on the edited boundary option after Tab and Shift+Tab', async () => {
+    const onChange = vi.fn()
+    await mount(
+      createElement(TimeHarness, {
+        initial: '09:30',
+        withSeconds: false,
+        min: '09:30',
+        max: '12:00',
+        onChange,
+      }),
+    )
+    await openTimePickerAsync()
+
+    // The lower bound is the first selectable hour; Shift+Tab must not drop focus to body.
+    // 下界是首个可选小时；Shift+Tab 不得把焦点丢到 body。
+    await press(document.activeElement, 'F2')
+    await press(editorInput(), 'Tab', { shiftKey: true })
+    expect(editorInput()).toBeNull()
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement).toBe(option('hour', '9'))
+
+    // The upper bound is the last selectable hour; Tab must keep focus on the same option.
+    // 上界是最后一个可选小时；Tab 必须保持焦点在同一选项。
+    await press(option('hour', '9'), 'End')
+    expect(document.activeElement).toBe(option('hour', '12'))
+    await press(document.activeElement, 'F2')
+    await press(editorInput(), 'Tab')
+    expect(document.querySelector('[data-editing="true"]')).toBeNull()
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement).toBe(option('hour', '12'))
+    expect(onChange).not.toHaveBeenCalled()
   })
 })
 

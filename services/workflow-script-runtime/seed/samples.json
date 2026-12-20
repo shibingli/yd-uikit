@@ -1,0 +1,167 @@
+{
+  "version": "2026-12-20.1",
+  "samples": [
+    {
+      "id": "expr-basic",
+      "description": "Expression using scope fields and comparison operators.",
+      "mode": "expression",
+      "source": "iteration < 3 && output.score >= 0.8 && inputs.region === 'cn'",
+      "functions": [],
+      "scope": {
+        "iteration": 2,
+        "output": { "score": 0.9 },
+        "previousOutput": null,
+        "inputs": { "region": "cn" },
+        "config": {}
+      },
+      "expected": true
+    },
+    {
+      "id": "arrow-function",
+      "description": "Top-level arrow function receives the scope object.",
+      "mode": "expression",
+      "source": "(scope) => scope.inputs.items.some((item) => item.enabled)",
+      "functions": [],
+      "scope": {
+        "iteration": 1,
+        "output": null,
+        "inputs": {
+          "items": [
+            { "id": "a", "enabled": false },
+            { "id": "b", "enabled": true }
+          ]
+        },
+        "config": {}
+      },
+      "expected": true
+    },
+    {
+      "id": "host-function",
+      "description": "Whitelisted host functions are called synchronously.",
+      "mode": "expression",
+      "source": "functions.startsWith(inputs.customerId, 'vip-') && functions.number(inputs.score) > 10",
+      "functions": ["startsWith", "number"],
+      "scope": {
+        "iteration": 1,
+        "output": null,
+        "inputs": { "customerId": "vip-42", "score": "12.5" },
+        "config": {}
+      },
+      "expected": true
+    },
+    {
+      "id": "input-access",
+      "description": "Reads nested values from aggregated inputs.",
+      "mode": "expression",
+      "source": "inputs.customer.tier === 'vip' && inputs.customer.active === true",
+      "functions": [],
+      "scope": {
+        "iteration": 0,
+        "output": null,
+        "inputs": {
+          "customer": { "tier": "vip", "active": true }
+        },
+        "config": {}
+      },
+      "expected": true
+    },
+    {
+      "id": "body-transform",
+      "description": "Body mode uses return and can produce a JSON object.",
+      "mode": "body",
+      "source": "const total = inputs.items.reduce((sum, item) => sum + item.price, 0);\nreturn { total, eligible: total > 100 };",
+      "functions": [],
+      "scope": {
+        "iteration": 1,
+        "output": null,
+        "inputs": {
+          "items": [
+            { "price": 40 },
+            { "price": 60 },
+            { "price": 50 }
+          ]
+        },
+        "config": {}
+      },
+      "expected": { "total": 150, "eligible": true }
+    },
+    {
+      "id": "json-get",
+      "description": "jsonGet performs a safe dotted-path read without executing path text.",
+      "mode": "expression",
+      "source": "functions.jsonGet(inputs, 'customer.tier') === 'vip' && functions.jsonGet(inputs, 'items.0.id') === 'a'",
+      "functions": ["jsonGet"],
+      "scope": {
+        "iteration": 0,
+        "output": null,
+        "inputs": {
+          "customer": { "tier": "vip" },
+          "items": [{ "id": "a" }]
+        },
+        "config": {}
+      },
+      "expected": true
+    },
+    {
+      "id": "string-helpers",
+      "description": "String host functions are deterministic Unicode operations.",
+      "mode": "expression",
+      "source": "functions.lower(functions.trim(inputs.label)) === 'approval' && functions.upper(inputs.code) === 'CN' && functions.contains(inputs.note, 'review')",
+      "functions": ["lower", "trim", "upper", "contains"],
+      "scope": {
+        "iteration": 1,
+        "output": null,
+        "inputs": { "label": "  Approval  ", "code": "cn", "note": "manual review" },
+        "config": {}
+      },
+      "expected": true
+    },
+    {
+      "id": "previous-output",
+      "description": "Uses previousOutput for loop state.",
+      "mode": "expression",
+      "source": "previousOutput && previousOutput.status === 'ready' && output === null",
+      "functions": [],
+      "scope": {
+        "iteration": 4,
+        "output": null,
+        "previousOutput": { "status": "ready", "attempt": 3 },
+        "inputs": {},
+        "config": { "maxIterations": 10 }
+      },
+      "expected": true
+    },
+    {
+      "id": "object-keys",
+      "description": "Built-in Object helpers remain available inside the sandbox.",
+      "mode": "expression",
+      "source": "Object.keys(inputs).length === 2 && functions.len(inputs.items) === 2 && functions.bool(inputs.items)",
+      "functions": ["len", "bool"],
+      "scope": {
+        "iteration": 1,
+        "output": null,
+        "inputs": {
+          "name": "demo",
+          "items": [1, 2]
+        },
+        "config": {}
+      },
+      "expected": true
+    },
+    {
+      "id": "invalid-audit-fetch",
+      "description": "The static audit must reject host network globals even though Goja has none.",
+      "mode": "expression",
+      "source": "fetch('https://example.invalid/approval')",
+      "functions": [],
+      "scope": {
+        "iteration": 0,
+        "output": null,
+        "inputs": {},
+        "config": {}
+      },
+      "auditOk": false,
+      "expectedIssue": "script_forbidden_identifier"
+    }
+  ]
+}

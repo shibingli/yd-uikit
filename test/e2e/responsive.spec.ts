@@ -9,11 +9,21 @@ const VIEWPORTS = [
   { name: 'phone-portrait', width: 375, height: 667 },
   { name: 'phone-landscape', width: 683, height: 384 },
   { name: 'small-desktop', width: 960, height: 540 },
+  { name: 'laptop', width: 1366, height: 768 },
+  { name: 'full-hd', width: 1920, height: 1080 },
   { name: 'wide-desktop', width: 2560, height: 1440 },
+  { name: 'ultra-hd', width: 3840, height: 2160 },
 ] as const
+
+// Overflow is asserted from layout metrics, never screenshots; disabling failure capture
+// avoids a multi-megapixel image when the 3840x2160 viewport fails. Traces remain enabled.
+// 溢出断言基于布局指标而非截图；关闭失败截图以免 4K 视口失败时写出数百万像素的大图，trace 仍保留。
+test.use({ screenshot: 'off' })
 
 const THEME_TRIGGER = /切换主题|Switch theme/
 const LOCALE_TRIGGER = /切换语言|Switch language/
+
+type Viewport = { readonly name: string; readonly width: number; readonly height: number }
 
 async function expectNoPageOverflow(page: Page, state: string): Promise<void> {
   // Wait for two frames so theme, locale and responsive classes have settled.
@@ -44,7 +54,7 @@ async function chooseLocale(page: Page, name: string): Promise<void> {
   await page.getByRole('menuitemradio', { name, exact: true }).click()
 }
 
-for (const viewport of VIEWPORTS) {
+function defineViewportTest(viewport: Viewport): void {
   test(`no page-level horizontal scroll at ${viewport.width}x${viewport.height}`, async ({
     page,
   }) => {
@@ -66,3 +76,5 @@ for (const viewport of VIEWPORTS) {
     await expectNoPageOverflow(page, 'dark theme en-US')
   })
 }
+
+for (const viewport of VIEWPORTS) defineViewportTest(viewport)

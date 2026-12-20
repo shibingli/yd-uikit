@@ -32,6 +32,11 @@ export {
 } from './config'
 export type { YdConfigContext, YdI18nApi, YdThemeApi, YdLocaleOption } from './config'
 export type { YdContentState } from './components/feedback/YdStateShell/types'
+export type {
+  YdMessageApi,
+  YdMessageItem,
+  YdMessageOptions,
+} from './components/feedback/YdMessage/types'
 export type { YdBreadcrumbItem } from './components/navigation/YdBreadcrumb/types'
 export type { YdVirtualListActiveItem } from './components/data/YdVirtualList/types'
 

@@ -111,9 +111,12 @@ export function YdProvider({
   const ownsI18n = useRef(!externalI18n)
 
   useEffect(() => {
-    // StrictMode remounts effects; revive restores cross-tab storage listening.
-    // StrictMode 会重跑副作用；revive 恢复跨标签页存储监听。
+    // Hydrate only after mount so server markup and the first client render share deterministic
+    // defaults; external controllers are controlled by their owner and are never re-hydrated.
+    // 仅在挂载后采纳持久化状态，使服务端标记与客户端首帧共享确定默认值；
+    // 外部控制器由其所有者控制，Provider 不重新水合。
     i18n.revive()
+    if (ownsI18n.current) i18n.hydrate()
     i18n.syncDocumentLang()
     return () => {
       if (ownsI18n.current) i18n.destroy()
@@ -124,6 +127,7 @@ export function YdProvider({
     // StrictMode runs cleanup then re-runs this effect; revive restores media/storage listeners.
     // StrictMode 会先清理再重跑该副作用；revive 恢复媒体查询与存储监听。
     theme.revive()
+    if (ownsTheme.current) theme.hydrate()
     return () => {
       if (ownsTheme.current) theme.destroy()
     }
@@ -394,10 +398,17 @@ function ToastProvider({ children, withViewport }: { children: ReactNode; withVi
   )
 }
 
+/*
+ * Toast state belongs to the nearest YdProvider. A module-level fallback would duplicate the store
+ * and split notifications between trees, so calls outside the provider fail loudly instead.
+ * 轻提示状态归属于最近的 YdProvider；模块级兜底会复制状态并拆分通知，因此 Provider 外调用会显式报错。
+ */
 export function useToast(): ToastApi {
   const context = useContext(ToastContext)
   if (!context) {
-    throw new Error('useToast must be used inside YdProvider. | useToast 必须在 YdProvider 内使用。')
+    throw new Error(
+      'useToast must be used inside <YdProvider>. Mount <YdProvider> at the application root. | useToast 必须在 <YdProvider> 内使用；请在应用根节点挂载 <YdProvider>。',
+    )
   }
   return context
 }

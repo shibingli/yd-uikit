@@ -697,7 +697,7 @@ describe('YdMessage accessibility', () => {
       ref.current?.error('Upload failed')
     })
 
-    const region = document.querySelector('.yd-toast-region')
+    const region = document.querySelector('[data-yd-message="true"]')
     expect(region?.getAttribute('aria-live')).toBe('polite')
     expect(region?.getAttribute('aria-relevant')).toBe('additions')
     const messages = Array.from(document.querySelectorAll<HTMLElement>('.yd-toast'))

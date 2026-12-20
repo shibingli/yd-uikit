@@ -13,6 +13,7 @@
 | 样式 | **Tailwind CSS v4** CSS-first；`@theme` 是设计 Token 唯一真源 |
 | 图标 | **Iconify 离线**：本地 `@iconify-json/lucide` 构建期子集化；禁止运行时图标 API |
 | 重依赖 | BaklavaJS、Markdown/KaTeX/DOMPurify/highlight.js/Mermaid 为**可选入口** |
+| 脚本运行时 | 纯 Go Goja 服务（`services/workflow-script-runtime`，服务端优先）；QuickJS WASM 保留为浏览器/离线可选后端 |
 | 包管理 | **pnpm 优先**；消费端支持 npm、yarn、bun；发布包不得依赖 pnpm 专有协议 |
 | 许可证 | Apache License 2.0；`LICENSE`、`NOTICE`、`THIRD-PARTY-NOTICES.md` |
 | 规范真源 | 本文件 + `CLAUDE.md`；冲突取更严格者 |
@@ -26,7 +27,7 @@
 - 不得删除/弱化测试、跳过验证、修改受控基线或 `docs/05-归档/`。
 - 不得提交密钥、Token、`.env`、构建产物、SBOM 私钥或大文件。
 - 不得在前端日志、控制台、错误上报、URL 中输出 Token、PII、Prompt/输出原文。
-- 不得使用 `eval`、`new Function`、内联脚本；`v-html`/`dangerouslySetInnerHTML` 只允许受控、已净化内容且需注释来源。
+- YD-UIKit 自身代码不得使用 `eval`、`new Function`、内联脚本；`v-html`/`dangerouslySetInnerHTML` 只允许受控、已净化内容且需注释来源。租户 JavaScript 默认不执行；仅允许通过显式注入的沙箱运行时（服务端优先纯 Go Goja 服务，浏览器/离线可选 QuickJS WASM），且必须启用静态审计、资源上限与宿主函数白名单（见 §8）。
 - 不得把未实现能力写成已上线/已可用；文档中的性能、兼容性与完成度必须有证据。
 
 ## 2. 仓库结构
@@ -41,7 +42,9 @@ yd-uikit/
     react/        # React 组件库；可选入口 markdown / a2ui
   apps/
     playground/   # Vue 全组件演练场
-  scripts/        # 离线/图标门禁、清理
+  services/
+    workflow-script-runtime/ # 纯 Go Goja 工作流脚本服务（独立可选进程）
+  scripts/        # 离线/图标门禁、清理、Go 命令与门禁
   docs/           # 中文目录与文件名的 CMMI 文档体系
   AGENTS.md
   CLAUDE.md
@@ -67,9 +70,15 @@ pnpm --filter @yd-uikit/react build
 pnpm verify:offline
 pnpm verify:icons
 pnpm verify:size
+pnpm verify:go
+pnpm go:test
+pnpm go:vet
+pnpm go:build
+pnpm go:bench
 ```
 
 - 修改组件后至少运行：`pnpm typecheck`、`pnpm test`、对应包 `build`、`pnpm verify:offline`、`pnpm verify:icons`。
+- Go 服务改动必须运行 `pnpm verify:go`（`CGO_ENABLED=0`，静态门禁 + `go vet` + `go test`，当前 55 个测试/4 个包）与 `pnpm go:build`；CI 的 `go-runtime` 任务使用 Go 1.27.x、`CGO_ENABLED=0` 并上传二进制产物。
 - 新增/修改交互必须同步：组件示例、i18n（中/英）、明暗主题表现、键盘与 ARIA、测试、文档。
 - 视觉变更必须检查 1366×768、1920×1080、宽屏（≥2560）与移动端；100%–200% 缩放无横向页面滚动。
 - 性能预算：核心入口按需引用后首屏 JS 目标 ≤ 45 KB gzip；Markdown/Flow/A2UI 不得进入核心首屏。
@@ -175,12 +184,22 @@ pnpm verify:size
 - 基于 BaklavaJS；模型/校验/执行计划来自 `@yd-uikit/headless`。
 - 节点目录、端口、配置字段必须显式定义；未知类型、悬空边、环路、缺失必填配置必须阻断运行。
 - 设计器必须支持：节点面板、画布、属性检查、删除/复制、撤销/重做、自动布局、适应画布、JSON 导入导出、结构校验、执行/停止、执行日志。
-- 执行器由调用方注入；默认模拟执行仅用于演示。浏览器不得执行租户任意代码。
+- 执行器由调用方注入；默认模拟执行仅用于演示。**默认不执行租户任意代码；仅允许通过显式注入的沙箱运行时，且必须启用审计与限制**（见 §8）。
+- 脚本条件：loop 使用 `conditionMode: 'safe' | 'javascript'`（默认 `safe`）；condition 使用 `mode: 'executor' | 'safe' | 'javascript'`（默认 `executor`；内置 `safe`/`javascript` 求值 `expression` 并分支 `true`/`false`）；transform 仍由执行器驱动。`javascript` 仅通过 `RunWorkflowOptions.scriptRuntime` 启用；缺失运行时节点以 `flow.script_runtime_missing` 失败，非布尔结果以 `flow.script_result_invalid` 失败。
+- 可选入口 `@yd-uikit/headless/script` 提供 `createQuickJsWorkflowRuntime`（QuickJS WASM）、`createGoWorkflowRuntime`（HTTP 客户端）、`auditWorkflowScript`、`WorkflowScriptError` 与限额常量；`@yd-uikit/headless/script/go` 仅导出 Go 运行时客户端。QuickJS 可选 peer 为 `quickjs-emscripten@^0.32`、`acorn@^8`。静态 AST 审计（10,000 字符/5,000 节点/64 层）、运行时隔离、资源上限（默认 500 ms/16 MiB，硬上限 5 s/64 MiB）与宿主函数白名单为强制项。
+- **服务端优先使用纯 Go Goja 服务** `services/workflow-script-runtime`：Go 1.27.5、`github.com/dop251/goja`、`CGO_ENABLED=0`，不使用 cgo、QuickJS 或 purego。HTTP 面为 `GET /healthz`、`POST /v1/audit`、`POST /v1/evaluate`；`/v1/*` 使用 Bearer 令牌（常量时间比较），请求体 ≤2 MiB，默认绑定 `127.0.0.1:8787`，非回环绑定必须配置令牌；并发信号量满时返回 `429`。审计拒绝 `with`/`debugger`/`this`/`await`/`yield`/`meta`、`eval`/`Function`/DOM/Node 标识符、原型类成员与非安全 `new`；宿主函数仅可经 `functions.name` 调用。
+- Go 服务限额：源码 10,000 字符、AST 5,000 节点/64 层；单次求值默认 500 ms/16 MiB，服务端硬上限 5 s/64 MiB；栈 1,024；宿主调用 1,000 次、参数 64 KiB、结果 1 MiB；输出与作用域各 1 MiB。策略版本 `2026-12-20.1`，`seed/functions.json` 启用 11 个纯函数（`len`、`contains`、`startsWith`、`endsWith`、`lower`、`upper`、`trim`、`number`、`string`、`bool`、`jsonGet`），`now` 描述符存在但禁用；`seed/samples.json` 含 10 个示例，`seed/workflows/*.json` 含 2 个工作流示例。可用 `-policy`、`-functions`、`-samples` 覆盖；拒绝列表与基线拒绝始终优先，未知函数不会启用。
+- AST 审计是纵深防御：Goja 反射可能绕过审计，但代码仍受全新运行时、JSON/宿主函数边界与资源限额约束；不得把审计描述为不可绕过。内存看门狗基于 `runtime.ReadMemStats`、约每 10 ms 采样，是**进程级近似值**，不是 cgroup；不可信多租户应使用容器/进程隔离。Goja 原生内建（如超大 `repeat` 或复杂正则）在返回前可能无法被中断。服务只执行脚本，不执行工作流图；种子数据是示例，不是租户数据。
+- QuickJS WASM 保留为浏览器/离线可选后端：每次求值新建 runtime/context，浏览器打包器必须随运行时发布 wasm 资产；同步执行可能阻塞调用线程。HTTP 客户端只发送函数名，**不支持 JavaScript 宿主回调**；需要 `scriptFunctions` 回调时使用 QuickJS 运行时。不可信多租户的服务端执行优先使用 Go 服务并配合容器/进程配额。
 - 保存图必须保留节点 ID、端口、配置与布局；加载不可信 JSON 必须限长、清洗、丢弃未知字段。
 
 ## 8. 安全
 
 - 默认转义；Markdown/Mermaid/A2UI 内容必须净化或使用安全配置。
+- 工作流脚本沙箱是**可选**能力：仅允许通过显式注入的 `WorkflowScriptRuntime` 执行租户 JavaScript，禁止用 `eval`/`new Function`/主线程直接求值。默认 `safe` 表达式不变；`javascript` 必须启用静态审计、资源上限与宿主函数白名单。服务端/不可信租户优先使用纯 Go Goja 服务（无 cgo、无 QuickJS、无 purego）；浏览器/离线可使用 QuickJS WASM。静态审计是纵深防御，动态原型反射可能绕过，**不得把审计不可绕过或构造器已移除当作安全前提**；权威边界是全新 Goja/QuickJS 运行时、JSON 边界、宿主函数桥与资源限额，被绕过的代码仍无法触达宿主对象。
+- Go 服务默认只监听回环地址，非回环绑定必须设置强 `-token` 并通过 TLS 反向代理暴露；CORS 默认关闭，仅在需要时设置精确 `-allowed-origin`。请求日志只包含 `method`/`path`/`status`/`duration_ms`/`error_code`，不得加入源码、作用域、Token 或 PII。
+- 宿主函数与种子数据都在信任边界内：Go 服务只注册 11 个纯函数，HTTP 客户端不传输 JavaScript 实现；QuickJS 的 `scriptFunctions` 在宿主领域执行，必须最小权限、同步、确定性并自行校验输入。`seed/policy.json`、`seed/functions.json`、`seed/samples.json` 与 `seed/workflows/*.json` 是示例与默认策略，不是租户数据；覆盖文件在启动时校验，非法名称/未知函数/超限值必须失败或告警，拒绝列表不可被覆盖移除。
+- 沙箱不构成正式安全认证；不可信多租户应在服务端使用独立容器/进程、CPU/内存/网络配额与每租户限流执行，并保留审计证据（错误码、行列，不记录源码/PII）。Go 内存看门狗是近似值，不能替代容器内存限制。
 - 剪贴板、下载、上传、SSE/WS 必须失败关闭并给出可操作错误。
 - 认证 Token 不进入 localStorage（长期）、URL、日志、错误消息；优先 HttpOnly Cookie 或内存刷新。
 - 前端权限判定仅影响体验；服务端逐端点鉴权。
@@ -241,7 +260,7 @@ Generated with [Yun-Dev](https://yun-dev.cn)
 ## 12. 代理工作流
 
 1. 读 `AGENTS.md` → `CLAUDE.md` → `docs/文档总览.md` 与本次相关章节。
-2. 明确变更属于哪个包/组件/规范域，是否影响公共 API、Token、离线资产、A2UI/工作流契约。
+2. 明确变更属于哪个包/组件/服务/规范域，是否影响公共 API、Token、离线资产、A2UI/工作流契约或 Go 脚本服务 HTTP/策略契约。
 3. 先写/补测试，再实现；计划不超过 10 步。
 4. 运行第 3 节验证；最多 3 轮；未收敛输出诊断报告（现象、复现、日志、已尝试、怀疑点）。
 5. 更新组件示例、i18n、文档、RTM 与变更记录。
@@ -250,7 +269,7 @@ Generated with [Yun-Dev](https://yun-dev.cn)
 
 ## 13. 何时停下来问
 
-- 需要改变设计 Token 契约、公共组件 API、A2UI/工作流协议语义。
+- 需要改变设计 Token 契约、公共组件 API、A2UI/工作流协议语义或 Go 脚本服务 HTTP/策略/种子契约。
 - 需要新增重型依赖或改变离线/安全策略。
 - 需要访问敏感数据、删除数据、修改权限或网络配置。
 - 发现需求冲突、验证无法收敛、或需要把候选能力写成已交付。
@@ -262,7 +281,8 @@ Generated with [Yun-Dev](https://yun-dev.cn)
 | 文档体系与 CMMI | `docs/文档总览.md` |
 | 需求规格与追溯 | `docs/01-需求工程/软件需求规格说明书.md`、`需求追溯矩阵.md` |
 | 架构/设计系统/组件 | `docs/02-设计工程/软件架构设计.md`、`设计系统规范.md`、`组件设计规范.md` |
-| A2UI/工作流/React | `docs/02-设计工程/A2UI适配设计.md`、`工作流编排设计.md`、`React复用设计.md` |
+| A2UI/工作流/React | `docs/02-设计工程/A2UI适配设计.md`、`工作流编排设计.md`、`安全设计与兼容性.md`、`React复用设计.md` |
+| Go 脚本服务 | `services/workflow-script-runtime/README.md`、`docs/02-设计工程/工作流编排设计.md` §5.2、`接口与事件契约.md` §4.2 |
 | 验证/验收 | `docs/03-验证与确认/验证与确认计划.md`、`测试用例.md`、`验收标准.md` |
 | 用户文档 | `docs/06-用户文档/快速开始.md`、`组件使用指南.md` |
 | 项目/质量/风险 | `docs/00-项目管理/`、`docs/04-质量保证/` |

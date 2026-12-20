@@ -4,6 +4,9 @@
  */
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import { h, nextTick } from 'vue'
+import YdConfigProvider from '../../config/YdConfigProvider/YdConfigProvider.vue'
+import YdButton from '../YdButton/YdButton.vue'
 import YdInput from './YdInput.vue'
 
 describe('YdInput attribute forwarding', () => {
@@ -70,5 +73,42 @@ describe('YdInput keyboard actions', () => {
     expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual([''])
 
     wrapper.unmount()
+  })
+})
+
+describe('control size propagation', () => {
+  it('inherits the provider size while explicit sizes win for input and button', async () => {
+    const wrapper = mount(YdConfigProvider, {
+      props: { size: 'xl', persist: false, withToasts: false },
+      slots: {
+        default: () =>
+          h('div', null, [
+            h(YdInput, { modelValue: '', ariaLabel: 'name' }),
+            h(YdInput, { modelValue: '', size: 'sm', ariaLabel: 'small name' }),
+            h(YdButton, null, { default: () => 'Save' }),
+            h(YdButton, { size: 'sm' }, { default: () => 'Small' }),
+          ]),
+      },
+    })
+    await nextTick()
+
+    const shells = wrapper.findAll('.yd-input-shell')
+    expect(shells[0].attributes('data-size')).toBe('xl')
+    expect(shells[1].attributes('data-size')).toBe('sm')
+    const buttons = wrapper.findAll('button.yd-btn')
+    expect(buttons[0].attributes('data-size')).toBe('xl')
+    expect(buttons[1].attributes('data-size')).toBe('sm')
+
+    wrapper.unmount()
+  })
+
+  it('keeps the default data-size output stable without a provider', () => {
+    const input = mount(YdInput, { props: { modelValue: '', ariaLabel: 'name' } })
+    const button = mount(YdButton, { slots: { default: () => 'Default' } })
+    expect(input.get('.yd-input-shell').attributes('data-size')).toBeUndefined()
+    expect(button.get('button.yd-btn').attributes('data-size')).toBe('md')
+
+    input.unmount()
+    button.unmount()
   })
 })

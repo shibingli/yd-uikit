@@ -13,6 +13,7 @@ const DEMOS = [
   { key: 'overview', title: '企业级组件系统，统一每一种交互' },
   { key: 'forms', title: '表单控件' },
   { key: 'data', title: '数据展示' },
+  { key: 'feedback', title: '浮层与消息' },
   { key: 'navigation', title: '导航与流程' },
   { key: 'advanced', title: '高级组件' },
 ] as const

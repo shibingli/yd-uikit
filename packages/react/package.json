@@ -3,6 +3,14 @@
   "version": "0.2.0",
   "description": "YD-UIKit React 18/19 components sharing the YD design tokens and headless core",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shibingli/yd-uikit.git"
+  },
+  "homepage": "https://github.com/shibingli/yd-uikit#readme",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": [
     "*.css"
@@ -22,6 +30,11 @@
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
     },
+    "./flow": {
+      "types": "./dist/flow.d.ts",
+      "import": "./dist/flow.js",
+      "require": "./dist/flow.cjs"
+    },
     "./a2ui": {
       "types": "./dist/a2ui.d.ts",
       "import": "./dist/a2ui.js",
@@ -33,12 +46,13 @@
       "require": "./dist/markdown.cjs"
     },
     "./style.css": "./dist/style.css",
+    "./flow.css": "./dist/flow.css",
     "./markdown.css": "./dist/markdown.css",
     "./package.json": "./package.json"
   },
   "scripts": {
     "build": "vite build && vite build --mode cjs && pnpm build:css",
-    "build:css": "tailwindcss -i src/styles.css -o dist/style.css --minify && tailwindcss -i src/markdown.css -o dist/markdown.css --minify && node scripts/copy-fonts.mjs",
+    "build:css": "tailwindcss -i src/styles.css -o dist/style.css --minify && tailwindcss -i src/markdown.css -o dist/markdown.css --minify && tailwindcss -i src/flow.css -o dist/flow.css --minify && node scripts/copy-fonts.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "node -e \"console.log('react: run root pnpm test')\"",
     "prepack": "node ../../scripts/copy-notices.mjs"

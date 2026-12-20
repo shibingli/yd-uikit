@@ -18,6 +18,8 @@ import {
   serializeWorkflowGraph,
   topologicalLevels,
   validateWorkflowGraph,
+  type WorkflowScriptFunction,
+  type WorkflowScriptRuntime,
   type YdWorkflowArrowMode,
   type YdWorkflowCategory,
   type YdWorkflowConfigField,
@@ -32,13 +34,16 @@ import {
   type YdWorkflowRunResult,
 } from '@yd-uikit/headless'
 import {
+  forwardRef,
   Fragment,
   useEffect,
   useId,
+  useImperativeHandle,
   useMemo,
   useRef,
   useState,
   type DragEvent as ReactDragEvent,
+  type ForwardedRef,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -49,6 +54,18 @@ import { YdConfirmDialog } from './overlays'
 import { YdBadge, YdButton, YdInput, YdSelect, YdSpinner, YdSwitch, YdTextarea } from './primitives'
 import { useYdI18n } from './provider'
 import { applyYdStyle, useYdDomStyle } from './style'
+
+// Re-export the opt-in script runtime contract for hosts that import the flow entry.
+// 为导入 flow 入口的宿主重新导出可选的脚本运行时契约。
+export type {
+  WorkflowScriptAudit,
+  WorkflowScriptAuditIssue,
+  WorkflowScriptEvaluateOptions,
+  WorkflowScriptFunction,
+  WorkflowScriptMode,
+  WorkflowScriptRuntime,
+  WorkflowScriptScope,
+} from '@yd-uikit/headless'
 
 const NODE_WIDTH = 240
 const NODE_HEADER_HEIGHT = 36
@@ -73,6 +90,8 @@ const MINIMAP_PADDING = 10
 // Server rendering and early test frames have no measurable canvas. | 服务端渲染与早期测试帧无法测量画布。
 const FALLBACK_CANVAS_WIDTH = 800
 const FALLBACK_CANVAS_HEIGHT = 600
+// Positions from external graphs are clamped to a finite designer range. | 外部图的节点坐标被限制在有限的设计器范围内。
+const MAX_NODE_COORDINATE = 1e6
 
 const CATEGORY_LABEL_KEYS: Record<YdWorkflowCategory, string> = {
   trigger: 'flow.category_trigger',
@@ -120,12 +139,34 @@ interface DragState {
   originY: number
   moved: boolean
   originGraph: YdWorkflowGraph
+  captureTarget: HTMLElement
 }
 
 interface ViewportState {
   scale: number
   x: number
   y: number
+}
+
+/**
+ * Canvas viewport in screen pixels: `x`/`y` translate the graph and `scale` zooms it.
+ * 画布视口（屏幕像素）：`x`/`y` 平移图，`scale` 缩放图。
+ */
+export interface YdWorkflowViewport {
+  scale: number
+  x: number
+  y: number
+}
+
+/** Imperative canvas controls exposed through `ref`. | 通过 `ref` 暴露的命令式画布控制。 */
+export interface YdWorkflowDesignerHandle {
+  getViewport(): YdWorkflowViewport
+  setViewport(viewport: YdWorkflowViewport): void
+  fitView(): void
+  zoomIn(): void
+  zoomOut(): void
+  resetZoom(): void
+  centerOn(x: number, y: number): void
 }
 
 interface CanvasSize {
@@ -140,6 +181,7 @@ interface PanState {
   originX: number
   originY: number
   moved: boolean
+  captureTarget: HTMLElement
 }
 
 interface MinimapGeometry {
@@ -158,17 +200,159 @@ function clampZoom(scale: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale))
 }
 
+/** Coerces one node coordinate to a finite value inside the designer range. | 将单个节点坐标收敛为设计器范围内的有限值。 */
+function sanitizeCoordinate(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  return Math.min(MAX_NODE_COORDINATE, Math.max(-MAX_NODE_COORDINATE, value))
+}
+
+/** Sanitizes node coordinates for rendering, fitting, dragging and minimap math. | 为渲染、适配、拖拽与迷你地图计算清洗节点坐标。 */
+function sanitizePosition(position: { x: number; y: number }): { x: number; y: number } {
+  return { x: sanitizeCoordinate(position.x), y: sanitizeCoordinate(position.y) }
+}
+
+/** Captures the pointer when the environment implements pointer capture. | 环境实现指针捕获时捕获指针。 */
+function capturePointer(target: Element, pointerId: number): void {
+  if (typeof target.setPointerCapture !== 'function') return
+  try {
+    target.setPointerCapture(pointerId)
+  } catch {
+    // Synthetic pointer ids may not be capturable. | 合成指针 ID 可能无法捕获。
+  }
+}
+
+/** Releases pointer capture when supported; a pointerup may have released it already. | 支持时释放指针捕获；pointerup 可能已经释放。 */
+function releasePointerCapture(target: Element | null, pointerId: number): void {
+  if (!target || typeof target.releasePointerCapture !== 'function') return
+  try {
+    target.releasePointerCapture(pointerId)
+  } catch {
+    // Releasing an uncaptured pointer is safe to ignore. | 释放未捕获的指针可安全忽略。
+  }
+}
+
+/** Sanitizes host-provided viewport values so NaN/Infinity never reach the DOM. | 清洗宿主视口值，NaN/Infinity 不会进入 DOM。 */
+function sanitizeViewport(
+  viewport: Partial<YdWorkflowViewport> | null | undefined,
+  fallback: ViewportState = { scale: 1, x: 0, y: 0 },
+): ViewportState {
+  const scale =
+    typeof viewport?.scale === 'number' && Number.isFinite(viewport.scale)
+      ? clampZoom(viewport.scale)
+      : fallback.scale
+  const x =
+    typeof viewport?.x === 'number' && Number.isFinite(viewport.x) ? viewport.x : fallback.x
+  const y =
+    typeof viewport?.y === 'number' && Number.isFinite(viewport.y) ? viewport.y : fallback.y
+  return { scale, x, y }
+}
+
+function sameViewport(left: ViewportState, right: ViewportState): boolean {
+  return (
+    Math.abs(left.scale - right.scale) < 0.0001 &&
+    Math.abs(left.x - right.x) < 0.0001 &&
+    Math.abs(left.y - right.y) < 0.0001
+  )
+}
+
+/**
+ * Reports JavaScript condition/loop nodes that need a host script runtime.
+ * The warning never blocks execution; the run fails the node with `flow.script_runtime_missing`.
+ * 报告需要宿主脚本运行时的 JavaScript 条件/循环节点。
+ * 该警告不阻断执行；运行时会以 `flow.script_runtime_missing` 使节点失败。
+ */
+function scriptRuntimeIssues(
+  current: YdWorkflowGraph,
+  hasRuntime: boolean,
+): YdWorkflowIssue[] {
+  if (hasRuntime) return []
+  const found: YdWorkflowIssue[] = []
+  for (const node of current.nodes) {
+    const usesJavascript =
+      node.type === 'loop'
+        ? node.config?.conditionMode === 'javascript'
+        : node.type === 'condition' && node.config?.mode === 'javascript'
+    if (!usesJavascript) continue
+    found.push({
+      severity: 'warning',
+      code: 'script_runtime_missing',
+      messageKey: 'flow.script_runtime_missing',
+      nodeId: node.id,
+    })
+  }
+  return found
+}
+
 export interface YdWorkflowDesignerProps {
   /** Controlled graph; internal edits still emit through `onChange`. | 受控图；内部编辑仍通过 `onChange` 上报。 */
   value?: YdWorkflowGraph
   onChange?: (graph: YdWorkflowGraph) => void
   definitions?: YdWorkflowNodeDefinition[]
   executor?: YdWorkflowExecutor
+  /** Opt-in sandbox runtime for `javascript` condition/loop modes. | 可选的 `javascript` 条件/循环沙箱运行时。 */
+  scriptRuntime?: WorkflowScriptRuntime
+  /** Explicit synchronous host functions exposed to scripts. | 暴露给脚本的显式同步宿主函数。 */
+  scriptFunctions?: Record<string, WorkflowScriptFunction>
+  /** Per-evaluation time cap in milliseconds. | 单次脚本求值时间上限（毫秒）。 */
+  scriptTimeoutMs?: number
+  /** Per-evaluation memory cap in MiB. | 单次脚本求值内存上限（MiB）。 */
+  scriptMemoryLimitMb?: number
   readonly?: boolean
   height?: string
   showPalette?: boolean
   showInspector?: boolean
+  showMinimap?: boolean
+  /** Controlled canvas viewport; use with `onViewportChange` to persist it. | 受控画布视口；配合 `onViewportChange` 可持久化。 */
+  viewport?: YdWorkflowViewport
+  /** Initial viewport for uncontrolled usage. | 非受控模式的初始视口。 */
+  defaultViewport?: YdWorkflowViewport
+  /** Fires whenever panning, zooming, fitting or minimap navigation changes the viewport. | 平移、缩放、适应或迷你地图导航改变视口时触发。 */
+  onViewportChange?: (viewport: YdWorkflowViewport) => void
+  /** Receives localized, non-blocking warnings collected while importing a graph. | 接收导入图时收集的本地化非阻断警告。 */
+  onImportWarning?: (warnings: string[]) => void
+  /**
+   * Fires with the structural issues found by the explicit Validate action, by the run
+   * pre-check, and when validation is surfaced after a successful import.
+   * 显式“校验”操作、运行前检查以及成功导入后展示校验结果时，携带结构性 issues 触发。
+   */
+  onValidate?: (issues: YdWorkflowIssue[]) => void
+  /**
+   * Fires when the selected node changes. Selecting an edge or clearing the selection
+   * reports `null`; re-selecting the same node does not fire again. Selection is not
+   * reported on mount.
+   * 选中节点变化时触发。选中连线或清空选中上报 `null`；重复选中同一节点不再触发。
+   * 挂载时不上报选中。
+   */
+  onNodeSelect?: (node: YdWorkflowNode | null) => void
+  /** Fires after validation passes and immediately before the executor starts. | 校验通过且执行器启动前触发。 */
+  onRunStart?: (graph: YdWorkflowGraph) => void
+  /**
+   * Fires once per run with the final result, including the cancelled result synthesized
+   * by Stop or by switching to read-only. Cancellations caused by graph replacement,
+   * import, unmount or editing do not fire because those runs are superseded.
+   * 每次运行结束时带最终结果触发一次，包括“停止”或切换只读时合成的取消结果。
+   * 图替换、导入、卸载或编辑导致的取消不会触发，因为这些运行已被取代。
+   */
+  onRun?: (result: YdWorkflowRunResult) => void
+  /**
+   * Fires with a localized message when an import fails: oversized file, invalid JSON
+   * or normalized graph errors. Non-blocking import warnings never trigger it.
+   * 导入失败时以本地化消息触发：文件超限、JSON 无效或归一化图错误。
+   * 非阻断的导入警告绝不会触发。
+   */
+  onImportError?: (message: string) => void
+  /**
+   * Optional checkpoint fired when the user exports JSON. Exporting stays fully
+   * functional whether or not this callback is provided.
+   * 用户导出 JSON 时触发的可选检查点。无论是否提供该回调，导出功能都完整可用。
+   */
+  onSave?: (graph: YdWorkflowGraph) => void
   ariaLabel?: string
+}
+
+/** Optional load warnings exposed by newer headless normalizers. | 较新无头归一化器可选的加载警告。 */
+interface WorkflowNormalizeWarnings {
+  warnings?: string[]
 }
 
 /**
@@ -189,7 +373,11 @@ function displayNodeTitle(
 /** Port centre in graph coordinates; edges and port handles share this math. | 图坐标中的端口中心；连线与端口共用该计算。 */
 function portCenterY(node: YdWorkflowNode, index: number, count: number): number {
   const safeCount = Math.max(1, count)
-  return node.position.y + NODE_HEADER_HEIGHT + ((index + 1) * NODE_BODY_HEIGHT) / (safeCount + 1)
+  return (
+    sanitizeCoordinate(node.position.y) +
+    NODE_HEADER_HEIGHT +
+    ((index + 1) * NODE_BODY_HEIGHT) / (safeCount + 1)
+  )
 }
 
 /** Builds the cubic bezier between one edge's source and target ports. | 构建一条连线源端口到目标端口的贝塞尔曲线。 */
@@ -213,9 +401,9 @@ function edgePath(
     0,
     inputs.findIndex((port) => port.id === edge.targetPort),
   )
-  const x1 = source.position.x + NODE_WIDTH
+  const x1 = sanitizeCoordinate(source.position.x) + NODE_WIDTH
   const y1 = portCenterY(source, sourceIndex, outputs.length)
-  const x2 = target.position.x
+  const x2 = sanitizeCoordinate(target.position.x)
   const y2 = portCenterY(target, targetIndex, inputs.length)
   const bend = Math.max(40, Math.abs(x2 - x1) / 2)
   return `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`
@@ -242,21 +430,49 @@ function sameFocusedItem(left: FocusedItem | null, right: FocusedItem | null): b
   return left !== null && right !== null && left.kind === right.kind && left.id === right.id
 }
 
+/** Invokes an optional host callback, isolating its exceptions from designer state. | 调用可选宿主回调，隔离其异常以免影响设计器状态。 */
+function invokeSafely<T>(callback: ((value: T) => void) | undefined, value: T): void {
+  if (!callback) return
+  try {
+    callback(value)
+  } catch {
+    // A failing host callback must never interrupt editing or execution. | 宿主回调失败绝不能中断编辑或执行。
+  }
+}
+
 function edgeKey(edge: YdWorkflowEdge): string {
   return `${edge.source}:${edge.sourcePort}->${edge.target}:${edge.targetPort}`
 }
 
-export function YdWorkflowDesigner({
-  value,
-  onChange,
-  definitions: customDefinitions,
-  executor,
-  readonly = false,
-  height = '42rem',
-  showPalette = true,
-  showInspector = true,
-  ariaLabel,
-}: YdWorkflowDesignerProps) {
+function YdWorkflowDesignerInner(
+  {
+    value,
+    onChange,
+    definitions: customDefinitions,
+    executor,
+    scriptRuntime,
+    scriptFunctions,
+    scriptTimeoutMs,
+    scriptMemoryLimitMb,
+    readonly = false,
+    height = '42rem',
+    showPalette = true,
+    showInspector = true,
+    showMinimap = true,
+    viewport: viewportProp,
+    defaultViewport,
+    onViewportChange,
+    onImportWarning,
+    onValidate,
+    onNodeSelect,
+    onRunStart,
+    onRun,
+    onImportError,
+    onSave,
+    ariaLabel,
+  }: YdWorkflowDesignerProps,
+  ref: ForwardedRef<YdWorkflowDesignerHandle>,
+) {
   const { t } = useYdI18n()
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -264,8 +480,10 @@ export function YdWorkflowDesigner({
   const stageRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
+  const menuTriggerRef = useRef<HTMLElement | null>(null)
   const nodeElements = useRef(new Map<string, HTMLDivElement>())
   const edgeElements = useRef(new Map<string, SVGGElement>())
+  const titleInputRef = useRef<HTMLInputElement | null>(null)
 
   const [graph, setGraph] = useState<YdWorkflowGraph>(() => value ?? createEmptyWorkflowGraph())
   const graphRef = useRef(graph)
@@ -273,6 +491,8 @@ export function YdWorkflowDesigner({
   const readonlyRef = useRef(readonly)
   readonlyRef.current = readonly
   const lastEmittedRef = useRef<YdWorkflowGraph | null>(null)
+  // Tracks the last selection already reported to `onNodeSelect`. | 记录已上报给 `onNodeSelect` 的上一次选中。
+  const lastSelectedNodeIdRef = useRef<string | null>(null)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null)
   const [focusedItem, setFocusedItem] = useState<FocusedItem | null>(null)
@@ -286,19 +506,25 @@ export function YdWorkflowDesigner({
   const [runLog, setRunLog] = useState<WorkflowLogEntry[]>([])
   const [notice, setNotice] = useState('')
   const [importError, setImportError] = useState('')
+  const [importWarnings, setImportWarnings] = useState<string[]>([])
   const [pendingConnection, setPendingConnection] = useState<PendingConnection | null>(null)
   const [pendingDeleteIds, setPendingDeleteIds] = useState<string[] | null>(null)
   const [menuNodeId, setMenuNodeId] = useState<string | null>(null)
   const [menuAnchor, setMenuAnchor] = useState<MenuAnchor | null>(null)
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null)
-  const [viewport, setViewport] = useState<ViewportState>({ scale: 1, x: 0, y: 0 })
+  const [viewport, setViewport] = useState<ViewportState>(() =>
+    sanitizeViewport(viewportProp ?? defaultViewport),
+  )
   const [canvasSize, setCanvasSize] = useState<CanvasSize>({ width: 0, height: 0 })
   const [panningCanvas, setPanningCanvas] = useState(false)
-  const [minimapVisible, setMinimapVisible] = useState(true)
+  const [minimapVisible, setMinimapVisible] = useState(showMinimap)
   const [historyCounts, setHistoryCounts] = useState({ undo: 0, redo: 0 })
 
   const viewportRef = useRef(viewport)
   viewportRef.current = viewport
+  const onViewportChangeRef = useRef(onViewportChange)
+  onViewportChangeRef.current = onViewportChange
+  const lastEmittedViewportRef = useRef<YdWorkflowViewport | null>(null)
   const panRef = useRef<PanState | null>(null)
   const viewportCleanupRef = useRef<(() => void) | null>(null)
   const suppressCanvasClickRef = useRef(false)
@@ -323,7 +549,30 @@ export function YdWorkflowDesigner({
     controllerRef.current = null
     runIdRef.current += 1
     runningRef.current = false
-    if (mountedRef.current) setRunning(false)
+    if (!mountedRef.current) return
+    setRunning(false)
+    // Cancelled runs must never leave nodes spinning forever. | 取消的运行不得让节点永久转圈。
+    mutateLocal((current) => {
+      if (!current.nodes.some((node) => node.status === 'running')) return current
+      return {
+        ...current,
+        nodes: current.nodes.map((node) =>
+          node.status === 'running'
+            ? { ...node, status: 'skipped', message: '', durationMs: undefined }
+            : node,
+        ),
+      }
+    })
+  }
+
+  /** Closes the node menu, optionally returning focus to its trigger. | 关闭节点菜单，可选将焦点归还触发按钮。 */
+  function closeNodeMenu(restoreFocus: boolean): void {
+    setMenuNodeId(null)
+    if (restoreFocus) {
+      const trigger = menuTriggerRef.current
+      menuTriggerRef.current = null
+      trigger?.focus()
+    }
   }
 
   const mergedDefinitions = useMemo<YdWorkflowNodeDefinition[]>(() => {
@@ -342,11 +591,17 @@ export function YdWorkflowDesigner({
   const nodeMap = useMemo(() => new Map(graph.nodes.map((node) => [node.id, node])), [graph.nodes])
 
   const issues = useMemo(
-    () => validateWorkflowGraph(graph, mergedDefinitions),
-    [graph, mergedDefinitions],
+    () => [
+      ...validateWorkflowGraph(graph, mergedDefinitions),
+      ...scriptRuntimeIssues(graph, Boolean(scriptRuntime)),
+    ],
+    // `scriptRuntime` participates because missing-runtime hints depend on the prop.
+    // 缺少运行时提示依赖该属性，因此纳入依赖。
+    [graph, mergedDefinitions, scriptRuntime],
   )
   const errorCount = issues.filter((issue) => issue.severity === 'error').length
   const warningCount = issues.length - errorCount
+  const totalWarningCount = warningCount + importWarnings.length
   const statusText = running
     ? t('flow.running')
     : runLog.length > 0
@@ -388,8 +643,9 @@ export function YdWorkflowDesigner({
     let width = 900
     let height = 560
     for (const node of graph.nodes) {
-      width = Math.max(width, node.position.x + NODE_WIDTH + 200)
-      height = Math.max(height, node.position.y + NODE_HEIGHT + 200)
+      const position = sanitizePosition(node.position)
+      width = Math.max(width, position.x + NODE_WIDTH + 200)
+      height = Math.max(height, position.y + NODE_HEIGHT + 200)
     }
     return { width, height }
   }, [graph.nodes])
@@ -409,10 +665,11 @@ export function YdWorkflowDesigner({
     let maxX = Number.NEGATIVE_INFINITY
     let maxY = Number.NEGATIVE_INFINITY
     for (const node of graph.nodes) {
-      minX = Math.min(minX, node.position.x)
-      minY = Math.min(minY, node.position.y)
-      maxX = Math.max(maxX, node.position.x + NODE_WIDTH)
-      maxY = Math.max(maxY, node.position.y + NODE_HEIGHT)
+      const position = sanitizePosition(node.position)
+      minX = Math.min(minX, position.x)
+      minY = Math.min(minY, position.y)
+      maxX = Math.max(maxX, position.x + NODE_WIDTH)
+      maxY = Math.max(maxY, position.y + NODE_HEIGHT)
     }
     const contentWidth = Math.max(1, maxX - minX)
     const contentHeight = Math.max(1, maxY - minY)
@@ -493,12 +750,21 @@ export function YdWorkflowDesigner({
     setFocusedItem(null)
     setJsonDrafts({})
     setJsonErrors({})
+    setImportWarnings([])
     setPendingConnection(null)
     pendingConnectionRef.current = null
     setMenuNodeId(null)
     // A replaced graph starts a new editing baseline. | 被替换的图开启新的编辑基线。
     resetHistory()
   }, [value])
+
+  // Report host-visible node selection changes; edges and clears report null.
+  // 上报宿主可见的节点选中变化；选中连线与清空选中报告 null。
+  useEffect(() => {
+    if (selectedNodeId === lastSelectedNodeIdRef.current) return
+    lastSelectedNodeIdRef.current = selectedNodeId
+    invokeSafely(onNodeSelect, selectedNodeId ? (nodeMap.get(selectedNodeId) ?? null) : null)
+  }, [nodeMap, onNodeSelect, selectedNodeId])
 
   // Keep the roving focus target and selections valid as the graph changes.
   // 图变化时保持漫游焦点与选中项有效。
@@ -520,24 +786,47 @@ export function YdWorkflowDesigner({
 
   useEffect(() => {
     if (!menuNodeId) return
+    // Opening the menu moves focus to its first item. | 打开菜单即把焦点移到首项。
+    const first = menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')
+    first?.focus()
+  }, [menuNodeId])
+
+  useEffect(() => {
+    if (!menuNodeId) return
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target
       if (target instanceof Node && menuRef.current?.contains(target)) return
-      setMenuNodeId(null)
+      closeNodeMenu(false)
     }
     const onKeydown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenuNodeId(null)
+      if (event.key === 'Escape') closeNodeMenu(true)
     }
     document.addEventListener('pointerdown', onPointerDown, true)
-    document.addEventListener('keydown', onKeydown, true)
+    // Bubble phase lets the menu's own Escape handler own in-menu keys. | 冒泡阶段让菜单自身处理菜单内的 Escape。
+    document.addEventListener('keydown', onKeydown)
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true)
-      document.removeEventListener('keydown', onKeydown, true)
+      document.removeEventListener('keydown', onKeydown)
     }
   }, [menuNodeId])
 
   useEffect(() => {
     if (!readonly) return
+    // Switching to read-only must also stop an in-flight drag/pan or pointer capture
+    // would keep mutating positions after the mode change.
+    // 切换只读时必须同时终止进行中的拖拽/平移，否则指针捕获会在模式切换后继续改位置。
+    dragCleanupRef.current?.()
+    dragCleanupRef.current = null
+    setDraggingNodeId(null)
+    viewportCleanupRef.current?.()
+    viewportCleanupRef.current = null
+    setPanningCanvas(false)
+    // Read-only cancellation uses Stop so `onRun` still reports the cancelled result.
+    // 只读取消复用“停止”路径，使 `onRun` 仍能上报取消结果。
+    if (runningRef.current) {
+      stop()
+      return
+    }
     cancelActiveRun()
   }, [readonly])
 
@@ -655,6 +944,8 @@ export function YdWorkflowDesigner({
     historyKey?: string,
   ): YdWorkflowGraph | null {
     if (readonlyRef.current) return null
+    // Editing during a run would race the executor's status writes. | 运行期间编辑会与执行器的状态写入竞态。
+    if (runningRef.current) cancelActiveRun()
     const previous = graphRef.current
     const next = updater(previous)
     if (next !== previous) recordHistory(previous, historyKey)
@@ -678,6 +969,7 @@ export function YdWorkflowDesigner({
 
   function undo(): void {
     if (readonlyRef.current) return
+    if (runningRef.current) cancelActiveRun()
     const snapshot = undoStackRef.current[undoStackRef.current.length - 1]
     if (!snapshot) return
     undoStackRef.current = undoStackRef.current.slice(0, -1)
@@ -687,6 +979,7 @@ export function YdWorkflowDesigner({
 
   function redo(): void {
     if (readonlyRef.current) return
+    if (runningRef.current) cancelActiveRun()
     const snapshot = redoStackRef.current[redoStackRef.current.length - 1]
     if (!snapshot) return
     redoStackRef.current = redoStackRef.current.slice(0, -1)
@@ -779,6 +1072,21 @@ export function YdWorkflowDesigner({
     if (error.startsWith('flow.')) return t(error)
     if (error === 'workflow_failed') return t('flow.failed')
     return error
+  }
+
+  /** Localizes headless load warning codes while keeping unknown diagnostics verbatim. | 本地化无头加载警告码，未知诊断保留原文。 */
+  function importWarningText(warning: string): string {
+    const separator = warning.indexOf(':')
+    const code = separator > 0 ? warning.slice(0, separator) : warning
+    switch (code) {
+      case 'invalid_node':
+        return `${t('flow.invalid')}: ${code}`
+      case 'invalid_edge':
+      case 'dangling_edge':
+        return t('flow.issue_bad_edge')
+      default:
+        return warning
+    }
   }
 
   function importErrorText(error: string): string {
@@ -884,9 +1192,42 @@ export function YdWorkflowDesigner({
   }
 
   function updateViewport(next: ViewportState): void {
+    const safe = sanitizeViewport(next, viewportRef.current)
+    if (sameViewport(safe, viewportRef.current)) return
+    viewportRef.current = safe
+    setViewport(safe)
+    lastEmittedViewportRef.current = safe
+    onViewportChangeRef.current?.(safe)
+  }
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      getViewport: () => ({ ...viewportRef.current }),
+      setViewport: (next: YdWorkflowViewport) => updateViewport(sanitizeViewport(next)),
+      fitView: fitToCanvas,
+      zoomIn: () => zoomBy(ZOOM_STEP),
+      zoomOut: () => zoomBy(1 / ZOOM_STEP),
+      resetZoom,
+      centerOn: centerViewportAt,
+    }),
+    // The handle reads live refs, so it never needs a stale closure rebuild.
+    // 句柄读取实时 ref，无需因闭包过期而重建。
+  )
+
+  // Apply host-controlled viewport changes without echoing our own updates.
+  // 应用宿主受控视口变化，同时不回声自身更新。
+  useEffect(() => {
+    if (!viewportProp) return
+    const next = sanitizeViewport(viewportProp, viewportRef.current)
+    if (sameViewport(next, viewportRef.current)) return
     viewportRef.current = next
     setViewport(next)
-  }
+  }, [viewportProp])
+
+  useEffect(() => {
+    setMinimapVisible(showMinimap)
+  }, [showMinimap])
 
   /** Zooms around a canvas-local point so the graph under the pointer stays fixed. | 围绕画布局部点缩放，指针下的图保持不动。 */
   function zoomAtLocal(localX: number, localY: number, nextScale: number): void {
@@ -925,10 +1266,11 @@ export function YdWorkflowDesigner({
     let maxX = Number.NEGATIVE_INFINITY
     let maxY = Number.NEGATIVE_INFINITY
     for (const node of nodes) {
-      minX = Math.min(minX, node.position.x)
-      minY = Math.min(minY, node.position.y)
-      maxX = Math.max(maxX, node.position.x + NODE_WIDTH)
-      maxY = Math.max(maxY, node.position.y + NODE_HEIGHT)
+      const position = sanitizePosition(node.position)
+      minX = Math.min(minX, position.x)
+      minY = Math.min(minY, position.y)
+      maxX = Math.max(maxX, position.x + NODE_WIDTH)
+      maxY = Math.max(maxY, position.y + NODE_HEIGHT)
     }
     const contentWidth = Math.max(1, maxX - minX)
     const contentHeight = Math.max(1, maxY - minY)
@@ -1014,7 +1356,7 @@ export function YdWorkflowDesigner({
     const definition = definitionMap.get(source.type)
     const copy = createWorkflowNode(
       source.type,
-      { x: source.position.x + 40, y: source.position.y + 40 },
+      sanitizePosition({ x: source.position.x + 40, y: source.position.y + 40 }),
       {
         title: displayNodeTitle(source, definition, t),
         config: cloneConfig(source.config),
@@ -1025,7 +1367,7 @@ export function YdWorkflowDesigner({
     setSelectedNodeId(copy.id)
     setSelectedEdgeId(null)
     setFocusedItem({ kind: 'node', id: copy.id })
-    setMenuNodeId(null)
+    closeNodeMenu(false)
   }
 
   function removeNodes(ids: string[]): void {
@@ -1263,24 +1605,37 @@ export function YdWorkflowDesigner({
     // Read-only keeps selection and inspection but never starts a drag. | 只读模式保留选中与查看，但不启动拖拽。
     selectNode(nodeId)
     if (readonly) return
+    // Running workflows lock node geometry without blocking selection. | 运行中的工作流锁定节点位置，但不阻止选中。
+    if (runningRef.current) return
     const node = nodeMap.get(nodeId)
     if (!node) return
+    const position = sanitizePosition(node.position)
     dragCleanupRef.current?.()
+    const captureTarget = event.currentTarget
     dragRef.current = {
       nodeId,
       pointerId: event.pointerId,
       startClientX: event.clientX,
       startClientY: event.clientY,
-      originX: node.position.x,
-      originY: node.position.y,
+      originX: position.x,
+      originY: position.y,
       moved: false,
       // Keep a pre-drag snapshot for one undo step. | 为一步撤销保留拖拽前快照。
       originGraph: graphRef.current,
+      captureTarget,
     }
+    capturePointer(captureTarget, event.pointerId)
     setDraggingNodeId(nodeId)
     const onMove = (native: PointerEvent): void => {
       const drag = dragRef.current
       if (!drag) return
+      // Another pointer must not move this node. | 其他指针不得移动该节点。
+      if (typeof native.pointerId === 'number' && native.pointerId !== drag.pointerId) return
+      // A released button means pointerup happened outside the window. | 按钮已释放说明 pointerup 发生在窗口外。
+      if (native.buttons === 0) {
+        finish()
+        return
+      }
       const dx = native.clientX - drag.startClientX
       const dy = native.clientY - drag.startClientY
       if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 3) return
@@ -1295,8 +1650,12 @@ export function YdWorkflowDesigner({
         ),
       }))
     }
-    const finish = (): void => {
+    const finish = (native?: PointerEvent): void => {
       const drag = dragRef.current
+      if (!drag) return
+      // Ignore releases from a different pointer so the drag keeps its owner. | 忽略其他指针的释放，保持拖拽归属。
+      if (native && typeof native.pointerId === 'number' && native.pointerId !== drag.pointerId)
+        return
       dragRef.current = null
       dragCleanupRef.current?.()
       dragCleanupRef.current = null
@@ -1304,20 +1663,23 @@ export function YdWorkflowDesigner({
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', finish)
       window.removeEventListener('pointercancel', finish)
-      if (drag?.moved) {
+      releasePointerCapture(drag.captureTarget, drag.pointerId)
+      if (drag.moved) {
         recordHistory(drag.originGraph)
         emitCurrentGraph()
       }
     }
     dragCleanupRef.current = () => {
+      const drag = dragRef.current
       dragRef.current = null
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', finish)
       window.removeEventListener('pointercancel', finish)
+      if (drag) releasePointerCapture(drag.captureTarget, drag.pointerId)
     }
     window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', finish, { once: true })
-    window.addEventListener('pointercancel', finish, { once: true })
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
   }
 
   function onPaletteDragStart(event: ReactDragEvent<HTMLButtonElement>, type: string): void {
@@ -1348,6 +1710,7 @@ export function YdWorkflowDesigner({
     if (!onBackground) return
     viewportCleanupRef.current?.()
     const current = viewportRef.current
+    const captureTarget = event.currentTarget
     panRef.current = {
       pointerId: event.pointerId,
       startClientX: event.clientX,
@@ -1355,12 +1718,21 @@ export function YdWorkflowDesigner({
       originX: current.x,
       originY: current.y,
       moved: false,
+      captureTarget,
     }
+    capturePointer(captureTarget, event.pointerId)
     suppressCanvasClickRef.current = false
     setPanningCanvas(true)
     const onMove = (native: PointerEvent): void => {
       const pan = panRef.current
       if (!pan) return
+      // Another pointer must not move the canvas. | 其他指针不得移动画布。
+      if (typeof native.pointerId === 'number' && native.pointerId !== pan.pointerId) return
+      // A released button means pointerup happened outside the window. | 按钮已释放说明 pointerup 发生在窗口外。
+      if (native.buttons === 0) {
+        finish()
+        return
+      }
       const dx = native.clientX - pan.startClientX
       const dy = native.clientY - pan.startClientY
       if (!pan.moved && Math.abs(dx) + Math.abs(dy) < 3) return
@@ -1375,21 +1747,27 @@ export function YdWorkflowDesigner({
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', finish)
       window.removeEventListener('pointercancel', finish)
+      const pan = panRef.current
       panRef.current = null
       viewportCleanupRef.current = null
+      if (pan) releasePointerCapture(pan.captureTarget, pan.pointerId)
     }
-    const finish = (): void => {
+    const finish = (native?: PointerEvent): void => {
       const pan = panRef.current
+      if (!pan) return
+      // Ignore releases from a different pointer. | 忽略其他指针的释放。
+      if (native && typeof native.pointerId === 'number' && native.pointerId !== pan.pointerId)
+        return
       cleanup()
       setPanningCanvas(false)
       // A completed pan must not also clear the selection via the click event.
       // 完成的平移不得再通过 click 事件清空选中。
-      if (pan?.moved) suppressCanvasClickRef.current = true
+      if (pan.moved) suppressCanvasClickRef.current = true
     }
     viewportCleanupRef.current = cleanup
     window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', finish, { once: true })
-    window.addEventListener('pointercancel', finish, { once: true })
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
   }
 
   function onCanvasClick(event: ReactMouseEvent<HTMLDivElement>): void {
@@ -1430,8 +1808,15 @@ export function YdWorkflowDesigner({
     const svg = event.currentTarget
     const point = minimapGraphPoint(svg, event.clientX, event.clientY)
     if (!point) return
+    const pointerId = event.pointerId
     centerViewportAt(point.x, point.y)
     const onMove = (native: PointerEvent): void => {
+      // Another pointer must not steer minimap navigation. | 其他指针不得操控迷你地图导航。
+      if (typeof native.pointerId === 'number' && native.pointerId !== pointerId) return
+      if (native.buttons === 0) {
+        finish()
+        return
+      }
       const next = minimapGraphPoint(svg, native.clientX, native.clientY)
       if (next) centerViewportAt(next.x, next.y)
     }
@@ -1441,11 +1826,14 @@ export function YdWorkflowDesigner({
       window.removeEventListener('pointercancel', finish)
       viewportCleanupRef.current = null
     }
-    const finish = (): void => cleanup()
+    const finish = (native?: PointerEvent): void => {
+      if (native && typeof native.pointerId === 'number' && native.pointerId !== pointerId) return
+      cleanup()
+    }
     viewportCleanupRef.current = cleanup
     window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', finish, { once: true })
-    window.addEventListener('pointercancel', finish, { once: true })
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
   }
 
   /** Plain clicks (keyboard/programmatic activation and synthetic tests) also re-centre. | 普通点击（键盘/程序激活与合成测试）同样重新居中。 */
@@ -1458,6 +1846,7 @@ export function YdWorkflowDesigner({
   function openNodeMenu(nodeId: string, trigger: HTMLElement): void {
     if (readonly) return
     const rect = trigger.getBoundingClientRect()
+    menuTriggerRef.current = trigger
     setMenuNodeId(nodeId)
     setMenuAnchor({
       x: Math.max(8, Math.round(rect.right - 176)),
@@ -1465,10 +1854,56 @@ export function YdWorkflowDesigner({
     })
   }
 
+  /** Keeps menu navigation local and restores trigger focus on Escape. | 保持菜单内导航并在 Escape 时归还触发按钮焦点。 */
+  function onMenuKeydown(event: ReactKeyboardEvent<HTMLDivElement>): void {
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [],
+    )
+    if (items.length === 0) return
+    const current = items.findIndex((item) => item === document.activeElement)
+    const focusAt = (index: number): void => {
+      const targetIndex = ((index % items.length) + items.length) % items.length
+      items[targetIndex]?.focus()
+    }
+    switch (event.key) {
+      case 'ArrowDown':
+        event.preventDefault()
+        event.stopPropagation()
+        focusAt(current < 0 ? 0 : current + 1)
+        return
+      case 'ArrowUp':
+        event.preventDefault()
+        event.stopPropagation()
+        focusAt(current < 0 ? items.length - 1 : current - 1)
+        return
+      case 'Home':
+        event.preventDefault()
+        event.stopPropagation()
+        focusAt(0)
+        return
+      case 'End':
+        event.preventDefault()
+        event.stopPropagation()
+        focusAt(items.length - 1)
+        return
+      case 'Escape':
+        event.preventDefault()
+        event.stopPropagation()
+        closeNodeMenu(true)
+        return
+      default:
+    }
+  }
+
   function validate(): YdWorkflowIssue[] {
-    const found = validateWorkflowGraph(graphRef.current, mergedDefinitions)
+    const current = graphRef.current
+    const found = [
+      ...validateWorkflowGraph(current, mergedDefinitions),
+      ...scriptRuntimeIssues(current, Boolean(scriptRuntime)),
+    ]
     setShowIssues(true)
     setImportError('')
+    invokeSafely(onValidate, found)
     return found
   }
 
@@ -1507,7 +1942,11 @@ export function YdWorkflowDesigner({
   async function run(): Promise<void> {
     if (readonly || runningRef.current) return
     const current = graphRef.current
-    const found = validateWorkflowGraph(current, mergedDefinitions)
+    const found = [
+      ...validateWorkflowGraph(current, mergedDefinitions),
+      ...scriptRuntimeIssues(current, Boolean(scriptRuntime)),
+    ]
+    invokeSafely(onValidate, found)
     if (hasWorkflowErrors(found)) {
       setShowIssues(true)
       return
@@ -1530,6 +1969,7 @@ export function YdWorkflowDesigner({
       })),
     }
     mutateLocal(() => model)
+    invokeSafely(onRunStart, model)
     pushRunLog('info', t('flow.execution_started'))
     let acceptingEvents = true
     const onEvent = (event: YdWorkflowRunEvent): void => {
@@ -1569,6 +2009,12 @@ export function YdWorkflowDesigner({
       signal: controller.signal,
       onEvent,
       definitions: mergedDefinitions,
+      // Opt-in sandbox runtime and limits configure `javascript` condition/loop modes.
+      // 可选的沙箱运行时与限制用于 `javascript` 条件/循环模式。
+      scriptRuntime,
+      scriptFunctions,
+      scriptTimeoutMs,
+      scriptMemoryLimitMb,
     })
     void execution.catch(() => undefined)
     let cancelListener: (() => void) | undefined
@@ -1589,6 +2035,9 @@ export function YdWorkflowDesigner({
       }
       acceptingEvents = false
       applyRunResult(result)
+      // One final result per settled run; superseded runs return before this point.
+      // 每次正常收尾的运行只上报一次最终结果；被取代的运行会在此之前返回。
+      invokeSafely(onRun, result)
       if (result.status === 'failed') {
         pushRunLog(
           'error',
@@ -1614,8 +2063,11 @@ export function YdWorkflowDesigner({
   }
 
   function saveExport(): void {
-    downloadText(serializeWorkflowGraph(graphRef.current), 'workflow.json', 'application/json')
+    const current = graphRef.current
+    downloadText(serializeWorkflowGraph(current), 'workflow.json', 'application/json')
     setNotice(t('flow.exported'))
+    // Export doubles as the closest React equivalent of the Vue Save checkpoint. | 导出兼作最接近 Vue Save 的检查点。
+    invokeSafely(onSave, current)
   }
 
   function triggerImport(): void {
@@ -1628,10 +2080,15 @@ export function YdWorkflowDesigner({
     const file = input.files?.[0]
     input.value = ''
     if (!file || readonly) return
-    if (file.size > MAX_IMPORT_BYTES) {
-      const message = `${t('flow.invalid')}: ${file.size}`
+    setImportWarnings([])
+    /** Surfaces one import failure to the panel and the host callback. | 将一次导入失败同时展示到面板并通知宿主回调。 */
+    const reportImportError = (message: string): void => {
       setImportError(message)
       setShowIssues(true)
+      invokeSafely(onImportError, message)
+    }
+    if (file.size > MAX_IMPORT_BYTES) {
+      reportImportError(`${t('flow.invalid')}: ${file.size}`)
       return
     }
     try {
@@ -1639,11 +2096,36 @@ export function YdWorkflowDesigner({
       const parsed: unknown = JSON.parse(text)
       const normalized = normalizeWorkflowGraph(parsed)
       if (normalized.errors.length > 0) {
-        setImportError(normalized.errors.map(importErrorText).join('; '))
-        setShowIssues(true)
+        reportImportError(normalized.errors.map(importErrorText).join('; '))
         return
       }
-      const next = normalized.graph
+      const warnings: string[] = []
+      const normalizeWarnings = (normalized as unknown as WorkflowNormalizeWarnings).warnings
+      if (Array.isArray(normalizeWarnings)) {
+        for (const warning of normalizeWarnings) {
+          if (typeof warning !== 'string') continue
+          const separator = warning.indexOf(':')
+          const code = separator > 0 ? warning.slice(0, separator) : warning
+          // The per-node pass below reports unknown types with their type name. | 下方逐节点处理会带类型名上报未知类型。
+          if (code === 'unknown_node_type') continue
+          warnings.push(warning.startsWith('flow.') ? t(warning) : importWarningText(warning))
+        }
+      }
+      // Undefined node types cannot be rendered or executed; drop them and their edges.
+      // 未定义节点类型无法渲染或执行；移除它们及其连线。
+      const knownNodes = normalized.graph.nodes.filter((node) => definitionMap.has(node.type))
+      for (const node of normalized.graph.nodes) {
+        if (definitionMap.has(node.type)) continue
+        warnings.push(t('flow.issue_unknown_type', { type: node.type }))
+      }
+      const knownIds = new Set(knownNodes.map((node) => node.id))
+      const next: YdWorkflowGraph = {
+        ...normalized.graph,
+        nodes: knownNodes,
+        edges: normalized.graph.edges.filter(
+          (edge) => knownIds.has(edge.source) && knownIds.has(edge.target),
+        ),
+      }
       cancelActiveRun()
       graphRef.current = next
       setGraph(next)
@@ -1652,6 +2134,7 @@ export function YdWorkflowDesigner({
       setFocusedItem(null)
       setJsonDrafts({})
       setJsonErrors({})
+      setImportWarnings(warnings)
       setPendingConnection(null)
       pendingConnectionRef.current = null
       setMenuNodeId(null)
@@ -1660,13 +2143,19 @@ export function YdWorkflowDesigner({
       resetHistory()
       setImportError('')
       setNotice(t('flow.imported'))
-      setShowIssues(validateWorkflowGraph(next, mergedDefinitions).length > 0)
+      // Warnings are reported but never block a structurally valid import. | 警告会被报告，但绝不阻断结构有效的导入。
+      if (warnings.length > 0) invokeSafely(onImportWarning, warnings)
+      const appliedIssues = [
+        ...validateWorkflowGraph(next, mergedDefinitions),
+        ...scriptRuntimeIssues(next, Boolean(scriptRuntime)),
+      ]
+      setShowIssues(appliedIssues.length > 0 || warnings.length > 0)
+      invokeSafely(onValidate, appliedIssues)
       lastEmittedRef.current = next
       onChange?.(next)
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error)
-      setImportError(`${t('flow.invalid_json')}: ${detail}`)
-      setShowIssues(true)
+      reportImportError(`${t('flow.invalid_json')}: ${detail}`)
     }
   }
 
@@ -1695,6 +2184,7 @@ export function YdWorkflowDesigner({
   function renderPorts(node: YdWorkflowNode): ReactNode {
     const definition = definitionMap.get(node.type)
     if (!definition) return null
+    const position = sanitizePosition(node.position)
     const ports: ReactNode[] = []
     definition.inputs.forEach((port, index) => {
       const top = portCenterY(node, index, definition.inputs.length) - 6
@@ -1715,7 +2205,7 @@ export function YdWorkflowDesigner({
           aria-label={`${t('flow.inputs')}: ${displayFieldLabel(port.labelKey)}`}
           title={`${t('flow.inputs')}: ${displayFieldLabel(port.labelKey)}`}
           ref={(element) =>
-            applyYdStyle(element, { left: `${node.position.x - 6}px`, top: `${top}px` })
+            applyYdStyle(element, { left: `${position.x - 6}px`, top: `${top}px` })
           }
           onPointerUp={(event) => completeConnection(node.id, port.id, event)}
           onClick={(event) => completeConnection(node.id, port.id, event)}
@@ -1742,7 +2232,7 @@ export function YdWorkflowDesigner({
           title={`${t('flow.outputs')}: ${displayFieldLabel(port.labelKey)}`}
           ref={(element) =>
             applyYdStyle(element, {
-              left: `${node.position.x + NODE_WIDTH - 6}px`,
+              left: `${position.x + NODE_WIDTH - 6}px`,
               top: `${top}px`,
             })
           }
@@ -1762,6 +2252,7 @@ export function YdWorkflowDesigner({
     const definition = definitionMap.get(node.type)
     const title = displayNodeTitle(node, definition, t)
     const selected = selectedNodeId === node.id
+    const position = sanitizePosition(node.position)
     return (
       <div
         key={node.id}
@@ -1769,8 +2260,8 @@ export function YdWorkflowDesigner({
           if (element) nodeElements.current.set(node.id, element)
           else nodeElements.current.delete(node.id)
           applyYdStyle(element, {
-            left: `${node.position.x}px`,
-            top: `${node.position.y}px`,
+            left: `${position.x}px`,
+            top: `${position.y}px`,
             width: `${NODE_WIDTH}px`,
             '--yd-flow-accent': nodeAccent(node),
           })
@@ -1818,6 +2309,7 @@ export function YdWorkflowDesigner({
 
   function renderNodeMenuButton(node: YdWorkflowNode): ReactNode {
     if (readonly) return null
+    const position = sanitizePosition(node.position)
     return (
       <button
         key={`menu:${node.id}`}
@@ -1826,10 +2318,11 @@ export function YdWorkflowDesigner({
         aria-label={t('flow.inspector')}
         title={displayNodeTitle(node, definitionMap.get(node.type), t)}
         aria-haspopup="menu"
+        aria-expanded={menuNodeId === node.id}
         ref={(element) =>
           applyYdStyle(element, {
-            left: `${node.position.x + NODE_WIDTH - 28}px`,
-            top: `${node.position.y + 4}px`,
+            left: `${position.x + NODE_WIDTH - 28}px`,
+            top: `${position.y + 4}px`,
           })
         }
         onClick={(event) => {
@@ -2265,24 +2758,62 @@ export function YdWorkflowDesigner({
                   onPointerDown={onMinimapPointerDown}
                   onClick={onMinimapClick}
                 >
-                  {graph.nodes.map((node) => (
-                    <rect
-                      key={`minimap:${node.id}`}
-                      className="yd-flow-minimap-node"
-                      data-selected={selectedNodeId === node.id ? 'true' : undefined}
-                      x={
-                        minimapGeometry.offsetX +
-                        (node.position.x - minimapGeometry.minX) * minimapGeometry.scale
-                      }
-                      y={
-                        minimapGeometry.offsetY +
-                        (node.position.y - minimapGeometry.minY) * minimapGeometry.scale
-                      }
-                      width={Math.max(2, NODE_WIDTH * minimapGeometry.scale)}
-                      height={Math.max(2, NODE_HEIGHT * minimapGeometry.scale)}
-                      rx={1.5}
-                    />
-                  ))}
+                  {graph.nodes.map((node) => {
+                    const position = sanitizePosition(node.position)
+                    return (
+                      <rect
+                        key={`minimap:${node.id}`}
+                        className="yd-flow-minimap-node"
+                        data-selected={selectedNodeId === node.id ? 'true' : undefined}
+                        x={
+                          minimapGeometry.offsetX +
+                          (position.x - minimapGeometry.minX) * minimapGeometry.scale
+                        }
+                        y={
+                          minimapGeometry.offsetY +
+                          (position.y - minimapGeometry.minY) * minimapGeometry.scale
+                        }
+                        width={Math.max(2, NODE_WIDTH * minimapGeometry.scale)}
+                        height={Math.max(2, NODE_HEIGHT * minimapGeometry.scale)}
+                        rx={1.5}
+                      />
+                    )
+                  })}
+                  {graph.edges.map((edge) => {
+                    const source = nodeMap.get(edge.source)
+                    const target = nodeMap.get(edge.target)
+                    if (!source || !target) return null
+                    const sourceDefinition = definitionMap.get(source.type)
+                    const targetDefinition = definitionMap.get(target.type)
+                    const outputs = sourceDefinition?.outputs ?? []
+                    const inputs = targetDefinition?.inputs ?? []
+                    const sourceIndex = Math.max(
+                      0,
+                      outputs.findIndex((port) => port.id === edge.sourcePort),
+                    )
+                    const targetIndex = Math.max(
+                      0,
+                      inputs.findIndex((port) => port.id === edge.targetPort),
+                    )
+                    const mapX = (x: number) =>
+                      minimapGeometry.offsetX +
+                      (x - minimapGeometry.minX) * minimapGeometry.scale
+                    const mapY = (y: number) =>
+                      minimapGeometry.offsetY +
+                      (y - minimapGeometry.minY) * minimapGeometry.scale
+                    return (
+                      <line
+                        key={`minimap-edge:${edge.id}`}
+                        className="yd-flow-minimap-edge"
+                        data-selected={selectedEdgeId === edge.id ? 'true' : undefined}
+                        data-animated={edge.animated ? 'true' : undefined}
+                        x1={mapX(sanitizeCoordinate(source.position.x) + NODE_WIDTH)}
+                        y1={mapY(portCenterY(source, sourceIndex, outputs.length))}
+                        x2={mapX(sanitizeCoordinate(target.position.x))}
+                        y2={mapY(portCenterY(target, targetIndex, inputs.length))}
+                      />
+                    )
+                  })}
                   <rect
                     className="yd-flow-minimap-viewport"
                     x={
@@ -2398,6 +2929,7 @@ export function YdWorkflowDesigner({
                   </label>
                   <YdInput
                     id={`${uid}-node-title`}
+                    ref={titleInputRef}
                     size="sm"
                     value={selectedNode.title}
                     disabled={readonly}
@@ -2562,14 +3094,14 @@ export function YdWorkflowDesigner({
                   label={t('flow.errors', { count: errorCount })}
                 />
               )}
-              {warningCount > 0 && (
+              {totalWarningCount > 0 && (
                 <YdBadge
                   tone="warning"
                   variant="soft"
-                  label={t('flow.warnings', { count: warningCount })}
+                  label={t('flow.warnings', { count: totalWarningCount })}
                 />
               )}
-              {errorCount === 0 && warningCount === 0 && !importError && (
+              {errorCount === 0 && totalWarningCount === 0 && !importError && (
                 <span className="text-success">{t('flow.validation_passed')}</span>
               )}
             </span>
@@ -2588,6 +3120,14 @@ export function YdWorkflowDesigner({
             </p>
           )}
           <ul className="yd-flow-issue-list">
+            {importWarnings.map((warning, index) => (
+              <li key={`import-warning-${index}`}>
+                <p className="yd-flow-issue" data-severity="warning">
+                  <YdIcon name="triangle-exclamation-point" size={12} decorative />
+                  <span>{warning}</span>
+                </p>
+              </li>
+            ))}
             {issues.map((issue, index) => (
               <li
                 key={`${issue.code}-${issue.nodeId ?? ''}-${issue.edgeId ?? ''}-${JSON.stringify(issue.params ?? {})}-${index}`}
@@ -2649,12 +3189,36 @@ export function YdWorkflowDesigner({
           className="yd-flow-node-menu"
           role="menu"
           aria-label={t('flow.inspector')}
+          aria-orientation="vertical"
+          onKeyDown={onMenuKeydown}
         >
           <button
             type="button"
             className="yd-menu-item"
             role="menuitem"
-            onClick={() => duplicateNode(menuNode.id)}
+            tabIndex={-1}
+            onClick={() => {
+              const nodeId = menuNode.id
+              closeNodeMenu(false)
+              selectNode(nodeId)
+              setInspectorVisible(true)
+              requestAnimationFrame(() => {
+                titleInputRef.current?.focus()
+                titleInputRef.current?.select()
+              })
+            }}
+          >
+            {t('flow.rename')}
+          </button>
+          <button
+            type="button"
+            className="yd-menu-item"
+            role="menuitem"
+            tabIndex={-1}
+            onClick={() => {
+              closeNodeMenu(false)
+              duplicateNode(menuNode.id)
+            }}
           >
             {t('flow.duplicate')}
           </button>
@@ -2663,7 +3227,11 @@ export function YdWorkflowDesigner({
             className="yd-menu-item"
             role="menuitem"
             data-danger="true"
-            onClick={() => requestDeleteNodes([menuNode.id])}
+            tabIndex={-1}
+            onClick={() => {
+              closeNodeMenu(false)
+              requestDeleteNodes([menuNode.id])
+            }}
           >
             {t('flow.delete')}
           </button>
@@ -2685,3 +3253,15 @@ export function YdWorkflowDesigner({
     </div>
   )
 }
+
+/**
+ * Native React workflow designer. The forwarded ref exposes viewport controls so
+ * hosts can fit, zoom or persist the canvas without reaching into component state.
+ * 原生 React 工作流设计器。转发 ref 暴露视口控制，宿主无需接触组件内部状态
+ * 即可适应画布、缩放或持久化。
+ */
+export const YdWorkflowDesigner = forwardRef<
+  YdWorkflowDesignerHandle,
+  YdWorkflowDesignerProps
+>(YdWorkflowDesignerInner)
+YdWorkflowDesigner.displayName = 'YdWorkflowDesigner'

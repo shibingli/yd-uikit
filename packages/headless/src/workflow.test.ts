@@ -4,15 +4,19 @@ import {
   createEmptyWorkflowGraph,
   createWorkflowEdge,
   createWorkflowNode,
+  getWorkflowNodeDefinition,
   normalizeWorkflowGraph,
   runWorkflowGraph,
   serializeWorkflowGraph,
   topologicalLevels,
   validateWorkflowGraph,
+  WORKFLOW_SAFETY_LIMITS,
   type YdWorkflowGraph,
+  type YdWorkflowNode,
   type YdWorkflowNodeDefinition,
   type YdWorkflowNodeResult,
   type YdWorkflowRunEvent,
+  type WorkflowScriptRuntime,
 } from './workflow'
 
 function validGraph(): YdWorkflowGraph {
@@ -168,8 +172,12 @@ describe('workflow validation', () => {
     expect(result.status).toBe('failed')
     expect(result.error).toContain('unknown_type')
     expect(executor).not.toHaveBeenCalled()
-    // Structural rejection still terminates with finish. | 结构拒绝同样以 finish 收尾。
-    expect(events.map((event) => event.type)).toEqual(['error', 'finish'])
+    // Structural rejection still terminates with finish and leaves no node idle.
+    // 结构拒绝同样以 finish 收尾，且不会让任何节点停留在空闲状态。
+    expect(events[0]?.type).toBe('error')
+    expect(events.at(-1)?.type).toBe('finish')
+    expect(events.filter((event) => event.type === 'node-skip')).toHaveLength(graph.nodes.length)
+    for (const node of graph.nodes) expect(result.nodes[node.id]?.status).toBe('skipped')
   })
 
   it('reports executor exceptions as failed nodes and emits error plus finish', async () => {
@@ -607,6 +615,59 @@ describe('workflow validation', () => {
     expect(loopCalls).toBe(2)
   })
 
+  it('evaluates arithmetic, indexes and safe methods in loop conditions', async () => {
+    const graph = createEmptyWorkflowGraph()
+    const start = graph.nodes[0]
+    const end = graph.nodes[1]
+    const loop = createWorkflowNode('loop', { x: 200, y: 0 }, {
+      id: 'loop',
+      config: {
+        maxIterations: 20,
+        // Continue while the page flag is "keep" and fewer than three rounds ran.
+        // 当分页标记为 keep 且不足三轮时继续。
+        condition:
+          "output.items[0].toLowerCase() === 'keep' && Math.ceil(iteration / 2) < 2",
+      },
+    })
+    graph.nodes = [start, loop, end]
+    graph.edges = [
+      createWorkflowEdge(start.id, 'out', loop.id, 'in'),
+      createWorkflowEdge(loop.id, 'out', end.id, 'in'),
+    ]
+    let loopCalls = 0
+    const result = await runWorkflowGraph(graph, {
+      executor: ({ node }) => {
+        if (node.id !== loop.id) return { status: 'success' }
+        loopCalls += 1
+        return { status: 'success', output: { items: ['KEEP', loopCalls] } }
+      },
+    })
+    expect(result.status).toBe('success')
+    expect(loopCalls).toBe(3)
+  })
+
+  it('rejects maxIterations beyond the documented safety cap before running', async () => {
+    const graph = createEmptyWorkflowGraph()
+    const start = graph.nodes[0]
+    const end = graph.nodes[1]
+    const loop = createWorkflowNode('loop', { x: 200, y: 0 }, {
+      id: 'loop',
+      config: { maxIterations: 100000 },
+    })
+    graph.nodes = [start, loop, end]
+    graph.edges = [
+      createWorkflowEdge(start.id, 'out', loop.id, 'in'),
+      createWorkflowEdge(loop.id, 'out', end.id, 'in'),
+    ]
+    const executor = vi.fn()
+    const result = await runWorkflowGraph(graph, { executor })
+    // Config validation now blocks out-of-range iterations before execution.
+    // 配置校验会在执行前阻止越界的迭代次数。
+    expect(result.status).toBe('failed')
+    expect(result.error).toBe('flow.issue_invalid_number')
+    expect(executor).not.toHaveBeenCalled()
+  })
+
   it('uses the default loop cap when maxIterations is absent', async () => {
     const graph = createEmptyWorkflowGraph()
     const start = graph.nodes[0]
@@ -700,6 +761,241 @@ describe('workflow validation', () => {
     expect(result.status).toBe('failed')
     expect(result.error).toBe('flow.loop_condition_invalid')
     expect(result.nodes.loop?.status).toBe('failed')
+  })
+
+  it('evaluates loop conditions through an injected script runtime', async () => {
+    const graph = createEmptyWorkflowGraph()
+    const start = graph.nodes[0]
+    const end = graph.nodes[1]
+    const loop = createWorkflowNode('loop', { x: 200, y: 0 }, {
+      id: 'loop',
+      config: { maxIterations: 10, conditionMode: 'javascript', condition: 'iteration < 2' },
+    })
+    graph.nodes = [start, loop, end]
+    graph.edges = [
+      createWorkflowEdge(start.id, 'out', loop.id, 'in'),
+      createWorkflowEdge(loop.id, 'out', end.id, 'in'),
+    ]
+    const calls: Array<{ source: string; iteration: number; functions: string[] }> = []
+    const runtime: WorkflowScriptRuntime = {
+      audit: () => ({ ok: true, issues: [], nodes: 0 }),
+      evaluate: async (source, scope) => {
+        calls.push({
+          source,
+          iteration: scope.iteration,
+          functions: Object.keys(scope.functions),
+        })
+        return scope.iteration < 2
+      },
+    }
+    const result = await runWorkflowGraph(graph, {
+      scriptRuntime: runtime,
+      scriptFunctions: { lookup: () => 'value' },
+      executor: ({ node }) => (node.id === 'loop' ? { status: 'success' } : { status: 'success' }),
+    })
+    expect(result.status, result.error).toBe('success')
+    expect(calls.map((call) => call.iteration)).toEqual([1, 2])
+    expect(calls[0]?.source).toBe('iteration < 2')
+    expect(calls[0]?.functions).toEqual(['lookup'])
+  })
+
+  it('fails a JavaScript loop without a sandbox runtime', async () => {
+    const graph = createEmptyWorkflowGraph()
+    const start = graph.nodes[0]
+    const end = graph.nodes[1]
+    const loop = createWorkflowNode('loop', { x: 200, y: 0 }, {
+      id: 'loop',
+      config: { maxIterations: 3, conditionMode: 'javascript', condition: 'true' },
+    })
+    graph.nodes = [start, loop, end]
+    graph.edges = [
+      createWorkflowEdge(start.id, 'out', loop.id, 'in'),
+      createWorkflowEdge(loop.id, 'out', end.id, 'in'),
+    ]
+    const result = await runWorkflowGraph(graph, {
+      executor: () => ({ status: 'success' }),
+    })
+    expect(result.status).toBe('failed')
+    expect(result.nodes.loop?.message).toBe('flow.script_runtime_missing')
+  })
+
+  it('requires JavaScript conditions to return a boolean', async () => {
+    const graph = createEmptyWorkflowGraph()
+    const start = graph.nodes[0]
+    const end = graph.nodes[1]
+    const loop = createWorkflowNode('loop', { x: 200, y: 0 }, {
+      id: 'loop',
+      config: { maxIterations: 3, conditionMode: 'javascript', condition: 'output' },
+    })
+    graph.nodes = [start, loop, end]
+    graph.edges = [
+      createWorkflowEdge(start.id, 'out', loop.id, 'in'),
+      createWorkflowEdge(loop.id, 'out', end.id, 'in'),
+    ]
+    const runtime: WorkflowScriptRuntime = {
+      audit: () => ({ ok: true, issues: [], nodes: 0 }),
+      evaluate: async () => 'not a boolean',
+    }
+    const result = await runWorkflowGraph(graph, {
+      scriptRuntime: runtime,
+      executor: () => ({ status: 'success' }),
+    })
+    expect(result.status).toBe('failed')
+    expect(result.nodes.loop?.message).toBe('flow.script_result_invalid')
+  })
+
+  it('maps script runtime error codes without leaking internals', async () => {
+    const graph = createEmptyWorkflowGraph()
+    const start = graph.nodes[0]
+    const end = graph.nodes[1]
+    const loop = createWorkflowNode('loop', { x: 200, y: 0 }, {
+      id: 'loop',
+      config: { maxIterations: 3, conditionMode: 'javascript', condition: 'true' },
+    })
+    graph.nodes = [start, loop, end]
+    graph.edges = [
+      createWorkflowEdge(start.id, 'out', loop.id, 'in'),
+      createWorkflowEdge(loop.id, 'out', end.id, 'in'),
+    ]
+    const runtime: WorkflowScriptRuntime = {
+      audit: () => ({ ok: true, issues: [], nodes: 0 }),
+      evaluate: async () => {
+        throw Object.assign(new Error('secret host detail'), { code: 'flow.script_timeout' })
+      },
+    }
+    const result = await runWorkflowGraph(graph, {
+      scriptRuntime: runtime,
+      executor: () => ({ status: 'success' }),
+    })
+    expect(result.status).toBe('failed')
+    expect(result.nodes.loop?.message).toBe('flow.script_timeout')
+  })
+
+  it('evaluates safe and JavaScript condition nodes without the executor', async () => {
+    const buildGraph = (mode: 'safe' | 'javascript'): YdWorkflowGraph => {
+      const start = createWorkflowNode('start', { x: 0, y: 0 }, { id: 'start' })
+      const condition = createWorkflowNode('condition', { x: 200, y: 0 }, {
+        id: 'condition',
+        config: { mode, expression: 'inputs.in > 1' },
+      })
+      const yes = createWorkflowNode('action', { x: 400, y: 0 }, {
+        id: 'yes',
+        config: { name: 'Yes branch' },
+      })
+      const no = createWorkflowNode('action', { x: 400, y: 160 }, {
+        id: 'no',
+        config: { name: 'No branch' },
+      })
+      return {
+        version: 1,
+        id: 'condition-mode',
+        name: 'Condition mode',
+        nodes: [start, condition, yes, no],
+        edges: [
+          createWorkflowEdge('start', 'out', 'condition', 'in'),
+          createWorkflowEdge('condition', 'true', 'yes', 'in'),
+          createWorkflowEdge('condition', 'false', 'no', 'in'),
+        ],
+      }
+    }
+    const runtime: WorkflowScriptRuntime = {
+      audit: () => ({ ok: true, issues: [], nodes: 0 }),
+      evaluate: async (_source, scope) => Number(scope.inputs.in) > 1,
+    }
+    for (const mode of ['safe', 'javascript'] as const) {
+      const calls: string[] = []
+      const result = await runWorkflowGraph(buildGraph(mode), {
+        scriptRuntime: runtime,
+        executor: ({ node }) => {
+          calls.push(node.id)
+          return { status: 'success', output: 5 }
+        },
+      })
+      expect(result.status, result.error).toBe('success')
+      expect(calls).toEqual(['start', 'yes'])
+      expect(calls).not.toContain('condition')
+      expect(result.nodes.condition?.branch).toBe('true')
+      expect(result.nodes.yes?.status).toBe('success')
+      expect(result.nodes.no?.status).toBe('skipped')
+    }
+  })
+
+  it('executes javascript conditions in the audited QuickJS sandbox', async () => {
+    const { createQuickJsWorkflowRuntime } = await import('./script/index.js')
+    const runtime = await createQuickJsWorkflowRuntime({ timeoutMs: 100 })
+    const start = createWorkflowNode('start', { x: 0, y: 0 }, { id: 'start' })
+    const loop = createWorkflowNode('loop', { x: 200, y: 0 }, {
+      id: 'loop',
+      config: { maxIterations: 10, conditionMode: 'javascript', condition: 'iteration < 2' },
+    })
+    const condition = createWorkflowNode('condition', { x: 400, y: 0 }, {
+      id: 'condition',
+      config: { mode: 'javascript', expression: '(scope) => inputs.in === 5 && functions.allowed(5)' },
+    })
+    const yes = createWorkflowNode('action', { x: 600, y: 0 }, {
+      id: 'yes',
+      config: { name: 'Yes' },
+    })
+    const no = createWorkflowNode('action', { x: 600, y: 160 }, {
+      id: 'no',
+      config: { name: 'No' },
+    })
+    const graph: YdWorkflowGraph = {
+      version: 1,
+      id: 'quickjs-conditions',
+      name: 'QuickJS conditions',
+      nodes: [start, loop, condition, yes, no],
+      edges: [
+        createWorkflowEdge('start', 'out', loop.id, 'in'),
+        createWorkflowEdge(loop.id, 'out', condition.id, 'in'),
+        createWorkflowEdge(condition.id, 'true', yes.id, 'in'),
+        createWorkflowEdge(condition.id, 'false', no.id, 'in'),
+      ],
+    }
+    let loopCalls = 0
+    const result = await runWorkflowGraph(graph, {
+      scriptRuntime: runtime,
+      scriptFunctions: { allowed: (value) => value === 5 },
+      executor: ({ node }) => {
+        if (node.id === loop.id) loopCalls += 1
+        return { status: 'success', output: 5 }
+      },
+    })
+    expect(result.status, result.error).toBe('success')
+    expect(loopCalls).toBe(2)
+    expect(result.nodes.condition?.branch).toBe('true')
+    expect(result.nodes.yes?.status).toBe('success')
+    expect(result.nodes.no?.status).toBe('skipped')
+  })
+
+  it('keeps executor mode for condition nodes by default', async () => {
+    const start = createWorkflowNode('start', { x: 0, y: 0 }, { id: 'start' })
+    const condition = createWorkflowNode('condition', { x: 200, y: 0 }, {
+      id: 'condition',
+      config: { expression: 'inputs.in > 1' },
+    })
+    const yes = createWorkflowNode('end', { x: 400, y: 0 }, { id: 'yes' })
+    const graph: YdWorkflowGraph = {
+      version: 1,
+      id: 'executor-condition',
+      name: 'Executor condition',
+      nodes: [start, condition, yes],
+      edges: [
+        createWorkflowEdge('start', 'out', 'condition', 'in'),
+        createWorkflowEdge('condition', 'true', 'yes', 'in'),
+      ],
+    }
+    const calls: string[] = []
+    const result = await runWorkflowGraph(graph, {
+      executor: ({ node }) => {
+        calls.push(node.id)
+        return node.id === 'condition'
+          ? { status: 'success', branch: 'true' }
+          : { status: 'success' }
+      },
+    })
+    expect(result.status).toBe('success')
+    expect(calls).toEqual(['start', 'condition', 'yes'])
   })
 
   it('fans out parallel branches concurrently and joins after both finish', async () => {
@@ -821,5 +1117,594 @@ describe('workflow validation', () => {
     expect(result.status).toBe('success')
     expect(result.nodes.skipped?.status).toBe('skipped')
     expect(executor).toHaveBeenCalledTimes(3)
+  })
+})
+
+function conditionGraph(): YdWorkflowGraph {
+  const start = createWorkflowNode('start', { x: 0, y: 0 }, { id: 'start' })
+  const condition = createWorkflowNode(
+    'condition',
+    { x: 200, y: 0 },
+    { id: 'condition', config: { expression: 'true' } },
+  )
+  const yes = createWorkflowNode('action', { x: 400, y: -80 }, { id: 'yes', config: { name: 'Yes' } })
+  const no = createWorkflowNode('action', { x: 400, y: 80 }, { id: 'no', config: { name: 'No' } })
+  return {
+    version: 1,
+    id: 'condition-graph',
+    name: 'Condition',
+    nodes: [start, condition, yes, no],
+    edges: [
+      createWorkflowEdge('start', 'out', 'condition', 'in'),
+      createWorkflowEdge('condition', 'true', 'yes', 'in'),
+      createWorkflowEdge('condition', 'false', 'no', 'in'),
+    ],
+  }
+}
+
+function fanOutGraph(count: number): YdWorkflowGraph {
+  const start = createWorkflowNode('start', { x: 0, y: 0 }, { id: 'start' })
+  const end = createWorkflowNode('end', { x: 400, y: 0 }, { id: 'end' })
+  const actions = Array.from({ length: count }, (_item, index) =>
+    createWorkflowNode(
+      'action',
+      { x: 200, y: index * 100 },
+      { id: `a${index}`, config: { name: `Action ${index}` } },
+    ),
+  )
+  return {
+    version: 1,
+    id: 'fan-out',
+    name: 'Fan out',
+    nodes: [start, ...actions, end],
+    edges: [
+      ...actions.map((action) => createWorkflowEdge('start', 'out', action.id, 'in')),
+      ...actions.map((action) => createWorkflowEdge(action.id, 'out', 'end', 'in')),
+    ],
+  }
+}
+
+function singleNodeGraph(node: YdWorkflowNode): YdWorkflowGraph {
+  const start = createWorkflowNode('start', { x: 0, y: 0 }, { id: 'start' })
+  const end = createWorkflowNode('end', { x: 300, y: 0 }, { id: 'end' })
+  return {
+    version: 1,
+    id: 'single',
+    name: 'Single',
+    nodes: [start, node, end],
+    edges: [
+      createWorkflowEdge('start', 'out', node.id, 'in'),
+      createWorkflowEdge(node.id, 'out', 'end', 'in'),
+    ],
+  }
+}
+
+describe('workflow engine hardening', () => {
+  it('exposes documented safety caps for concurrency and run budgets', () => {
+    expect(WORKFLOW_SAFETY_LIMITS.maxParallel).toBe(16)
+    expect(WORKFLOW_SAFETY_LIMITS.runDurationMs).toBe(30 * 60 * 1000)
+    expect(WORKFLOW_SAFETY_LIMITS.totalAttempts).toBe(1000)
+  })
+
+  it('marks condition and approval as required-branch nodes', () => {
+    expect(getWorkflowNodeDefinition('condition')?.branchPolicy).toBe('required')
+    expect(getWorkflowNodeDefinition('approval')?.branchPolicy).toBe('required')
+    expect(getWorkflowNodeDefinition('action')?.branchPolicy).toBeUndefined()
+  })
+
+  it('fails a condition that omits its required branch', async () => {
+    const graph = conditionGraph()
+    const events: YdWorkflowRunEvent[] = []
+    const executor = vi.fn(async ({ node }: { node: { id: string } }) =>
+      node.id === 'condition'
+        ? { status: 'success' as const }
+        : { status: 'success' as const },
+    )
+    const result = await runWorkflowGraph(graph, {
+      executor,
+      onEvent: (event) => events.push(event),
+    })
+    expect(result.status).toBe('failed')
+    expect(result.error).toBe('flow.branch_required')
+    expect(result.nodes.condition?.status).toBe('failed')
+    expect(result.nodes.condition?.message).toBe('flow.branch_required')
+    expect(result.nodes.yes?.status).toBe('skipped')
+    expect(result.nodes.no?.status).toBe('skipped')
+    expect(events.some((event) => event.type === 'node-skip' && event.nodeId === 'yes')).toBe(true)
+  })
+
+  it('fails a node that returns unknown branch ports and skips downstream', async () => {
+    const graph = conditionGraph()
+    const events: YdWorkflowRunEvent[] = []
+    const executor = vi.fn(async ({ node }: { node: { id: string } }) =>
+      node.id === 'condition'
+        ? { status: 'success' as const, branch: ['true', 'maybe'] }
+        : { status: 'success' as const },
+    )
+    const result = await runWorkflowGraph(graph, {
+      executor,
+      onEvent: (event) => events.push(event),
+    })
+    expect(result.status).toBe('failed')
+    expect(result.error).toBe('flow.branch_invalid')
+    expect(result.nodes.condition?.status).toBe('failed')
+    expect(result.nodes.condition?.message).toBe('flow.branch_invalid')
+    expect(result.nodes.yes?.status).toBe('skipped')
+    expect(result.nodes.no?.status).toBe('skipped')
+    expect(events.some((event) => event.type === 'error' && event.nodeId === 'condition')).toBe(true)
+  })
+
+  it('activates every output when an all-policy node omits its branch', async () => {
+    const graph = createEmptyWorkflowGraph()
+    const start = graph.nodes[0]
+    const parallel = createWorkflowNode('parallel', { x: 200, y: 0 }, { id: 'parallel' })
+    const left = createWorkflowNode('action', { x: 400, y: -80 }, { id: 'left', config: { name: 'L' } })
+    const right = createWorkflowNode('action', { x: 400, y: 80 }, { id: 'right', config: { name: 'R' } })
+    graph.nodes = [start, parallel, left, right]
+    graph.edges = [
+      createWorkflowEdge(start.id, 'out', 'parallel', 'in'),
+      createWorkflowEdge('parallel', 'out', 'left', 'in'),
+      createWorkflowEdge('parallel', 'out2', 'right', 'in'),
+    ]
+    const executor = vi.fn(async () => ({ status: 'success' as const }))
+    const result = await runWorkflowGraph(graph, { executor })
+    expect(result.status, result.error).toBe('success')
+    expect(result.nodes.left?.status).toBe('success')
+    expect(result.nodes.right?.status).toBe('success')
+  })
+
+  it.each([Number.NaN, 0, 2.7, Number.POSITIVE_INFINITY])(
+    'normalizes maxParallel %s without skipping execution',
+    async (maxParallel) => {
+      const graph = fanOutGraph(4)
+      const executor = vi.fn(async () => ({ status: 'success' as const }))
+      const result = await runWorkflowGraph(graph, { executor, maxParallel })
+      expect(result.status).toBe('success')
+      expect(executor).toHaveBeenCalledTimes(6)
+      for (let index = 0; index < 4; index += 1) {
+        expect(result.nodes[`a${index}`]?.status).toBe('success')
+      }
+    },
+  )
+
+  it('fails the run when the total attempt budget is exhausted', async () => {
+    const graph = validGraph()
+    const events: YdWorkflowRunEvent[] = []
+    const executor = vi.fn(async () => ({ status: 'success' as const }))
+    const result = await runWorkflowGraph(graph, {
+      executor,
+      maxTotalAttempts: 2,
+      onEvent: (event) => events.push(event),
+    })
+    expect(result.status).toBe('failed')
+    expect(result.error).toBe('flow.attempts_exceeded')
+    expect(executor).toHaveBeenCalledTimes(2)
+    expect(result.nodes.end?.status).toBe('failed')
+    expect(events.some((event) => event.type === 'error' && event.message === 'flow.attempts_exceeded')).toBe(true)
+    expect(events.at(-1)?.type).toBe('finish')
+  })
+
+  it('counts retries against the total attempt budget', async () => {
+    const graph = validGraph()
+    graph.nodes[1].config = { name: 'Notify', retries: 5 }
+    let actionCalls = 0
+    const executor = vi.fn(async ({ node }: { node: { id: string } }) => {
+      if (node.id === 'action') {
+        actionCalls += 1
+        return { status: 'failed' as const }
+      }
+      return { status: 'success' as const }
+    })
+    const result = await runWorkflowGraph(graph, { executor, maxTotalAttempts: 3 })
+    expect(result.status).toBe('failed')
+    expect(result.error).toBe('flow.attempts_exceeded')
+    expect(actionCalls).toBe(2)
+    expect(result.nodes.action?.status).toBe('failed')
+    expect(result.nodes.action?.message).toBe('flow.attempts_exceeded')
+  })
+
+  it('counts loop iterations against the total attempt budget', async () => {
+    const graph = createEmptyWorkflowGraph()
+    const start = graph.nodes[0]
+    const end = graph.nodes[1]
+    const loop = createWorkflowNode('loop', { x: 200, y: 0 }, {
+      id: 'loop',
+      config: { maxIterations: 10 },
+    })
+    graph.nodes = [start, loop, end]
+    graph.edges = [
+      createWorkflowEdge(start.id, 'out', loop.id, 'in'),
+      createWorkflowEdge(loop.id, 'out', end.id, 'in'),
+    ]
+    let loopCalls = 0
+    const executor = vi.fn(async ({ node }: { node: { id: string } }) => {
+      if (node.id === 'loop') loopCalls += 1
+      return { status: 'success' as const }
+    })
+    const result = await runWorkflowGraph(graph, { executor, maxTotalAttempts: 3 })
+    expect(result.status).toBe('failed')
+    expect(result.error).toBe('flow.attempts_exceeded')
+    expect(loopCalls).toBe(2)
+    expect(result.nodes.loop?.message).toBe('flow.attempts_exceeded')
+    expect(result.nodes[end.id]?.status).toBe('skipped')
+  })
+
+  it('aborts a run that exceeds its duration budget even when the executor hangs', async () => {
+    const graph = validGraph()
+    const events: YdWorkflowRunEvent[] = []
+    const result = await runWorkflowGraph(graph, {
+      maxRunDurationMs: 10,
+      executor: () => new Promise<YdWorkflowNodeResult>(() => undefined),
+      onEvent: (event) => events.push(event),
+    })
+    expect(result.status).toBe('failed')
+    expect(result.error).toBe('flow.run_timeout')
+    expect(result.nodes.start?.status).toBe('failed')
+    expect(events.some((event) => event.type === 'error' && event.message === 'flow.run_timeout')).toBe(true)
+    expect(events.at(-1)?.type).toBe('finish')
+    for (const node of graph.nodes) expect(result.nodes[node.id]).toBeDefined()
+  })
+
+  it.each([
+    { label: 'maxIterations 0', config: { maxIterations: 0 }, field: 'flow.config_max_iterations' },
+    { label: 'maxIterations 101', config: { maxIterations: 101 }, field: 'flow.config_max_iterations' },
+    { label: 'maxIterations NaN', config: { maxIterations: Number.NaN }, field: 'flow.config_max_iterations' },
+    {
+      label: 'maxIterations Infinity',
+      config: { maxIterations: Number.POSITIVE_INFINITY },
+      field: 'flow.config_max_iterations',
+    },
+    { label: 'maxIterations text', config: { maxIterations: 'many' }, field: 'flow.config_max_iterations' },
+  ])('rejects invalid number configs: $label', ({ config, field }) => {
+    const loop = createWorkflowNode('loop', { x: 200, y: 0 }, {
+      id: 'loop',
+      title: 'Loop',
+      config,
+    })
+    const issue = validateWorkflowGraph(singleNodeGraph(loop)).find(
+      (item) => item.code === 'invalid_number' && item.nodeId === 'loop',
+    )
+    expect(issue).toBeDefined()
+    expect(issue?.severity).toBe('error')
+    expect(issue?.messageKey).toBe('flow.issue_invalid_number')
+    expect(issue?.params).toEqual({ field, node: 'Loop' })
+  })
+
+  it('accepts numeric strings inside number bounds', () => {
+    const loop = createWorkflowNode('loop', { x: 200, y: 0 }, {
+      id: 'loop',
+      config: { maxIterations: '5' },
+    })
+    const issues = validateWorkflowGraph(singleNodeGraph(loop))
+    expect(issues.some((issue) => issue.code === 'invalid_number')).toBe(false)
+  })
+
+  it.each([
+    { label: 'timeout -1', config: { tool: 'search', timeout: -1 }, field: 'flow.config_timeout' },
+    { label: 'timeout 601', config: { tool: 'search', timeout: 601 }, field: 'flow.config_timeout' },
+    { label: 'retries -1', config: { tool: 'search', retries: -1 }, field: 'flow.config_retries' },
+    { label: 'retries 11', config: { tool: 'search', retries: 11 }, field: 'flow.config_retries' },
+  ])('rejects out-of-range tool configs: $label', ({ config, field }) => {
+    const tool = createWorkflowNode('tool', { x: 200, y: 0 }, {
+      id: 'tool',
+      title: 'Tool',
+      config,
+    })
+    const issue = validateWorkflowGraph(singleNodeGraph(tool)).find(
+      (item) => item.code === 'invalid_number' && item.nodeId === 'tool',
+    )
+    expect(issue).toBeDefined()
+    expect(issue?.messageKey).toBe('flow.issue_invalid_number')
+    expect(issue?.params).toEqual({ field, node: 'Tool' })
+  })
+
+  it('rejects select values outside the declared options', () => {
+    const webhook = createWorkflowNode('webhook', { x: 0, y: 0 }, {
+      id: 'webhook',
+      title: 'Hook',
+      config: { url: 'https://example.com/hook', method: 'PATCH' },
+    })
+    const end = createWorkflowNode('end', { x: 200, y: 0 }, { id: 'end' })
+    const graph: YdWorkflowGraph = {
+      version: 1,
+      id: 'webhook-graph',
+      name: 'Webhook',
+      nodes: [webhook, end],
+      edges: [createWorkflowEdge('webhook', 'out', 'end', 'in')],
+    }
+    const issue = validateWorkflowGraph(graph).find((item) => item.code === 'invalid_option')
+    expect(issue).toBeDefined()
+    expect(issue?.messageKey).toBe('flow.issue_invalid_option')
+    expect(issue?.params).toEqual({ field: 'flow.config_method', node: 'Hook' })
+  })
+
+  it('rejects non-boolean values for boolean config fields', () => {
+    const flagDefinition: YdWorkflowNodeDefinition = {
+      type: 'flag',
+      category: 'logic',
+      labelKey: 'flag',
+      icon: 'toggle',
+      color: '#336699',
+      inputs: [{ id: 'in', labelKey: 'flow.inputs' }],
+      outputs: [{ id: 'out', labelKey: 'flow.outputs' }],
+      config: [{ key: 'flag', type: 'boolean', labelKey: 'flow.config_name' }],
+    }
+    const invalid = createWorkflowNode('flag', { x: 200, y: 0 }, {
+      id: 'flag',
+      title: 'Flag',
+      config: { flag: 'yes' },
+    })
+    const invalidIssue = validateWorkflowGraph(singleNodeGraph(invalid), [flagDefinition]).find(
+      (item) => item.code === 'invalid_boolean',
+    )
+    expect(invalidIssue).toBeDefined()
+    expect(invalidIssue?.messageKey).toBe('flow.issue_invalid_boolean')
+    expect(invalidIssue?.params).toEqual({ field: 'flow.config_name', node: 'Flag' })
+
+    const valid = createWorkflowNode('flag', { x: 200, y: 0 }, {
+      id: 'flag',
+      config: { flag: true },
+    })
+    expect(
+      validateWorkflowGraph(singleNodeGraph(valid), [flagDefinition]).some(
+        (item) => item.code === 'invalid_boolean',
+      ),
+    ).toBe(false)
+  })
+
+  it('runs only selected roots and skips the other triggers', async () => {
+    const w1 = createWorkflowNode('webhook', { x: 0, y: 0 }, {
+      id: 'w1',
+      config: { url: 'https://example.com/one', method: 'POST' },
+    })
+    const w2 = createWorkflowNode('webhook', { x: 0, y: 200 }, {
+      id: 'w2',
+      config: { url: 'https://example.com/two', method: 'POST' },
+    })
+    const sink1 = createWorkflowNode('action', { x: 200, y: 0 }, {
+      id: 'sink1',
+      config: { name: 'Sink 1' },
+    })
+    const sink2 = createWorkflowNode('action', { x: 200, y: 200 }, {
+      id: 'sink2',
+      config: { name: 'Sink 2' },
+    })
+    const graph: YdWorkflowGraph = {
+      version: 1,
+      id: 'two-roots',
+      name: 'Two roots',
+      nodes: [w1, w2, sink1, sink2],
+      edges: [
+        createWorkflowEdge('w1', 'out', 'sink1', 'in'),
+        createWorkflowEdge('w2', 'out', 'sink2', 'in'),
+      ],
+    }
+    const events: YdWorkflowRunEvent[] = []
+    const executor = vi.fn(async (_context: { node: { id: string } }) => ({
+      status: 'success' as const,
+    }))
+    const result = await runWorkflowGraph(graph, {
+      executor,
+      rootIds: ['w1'],
+      onEvent: (event) => events.push(event),
+    })
+    expect(result.status, result.error).toBe('success')
+    expect(executor.mock.calls.map((call) => call[0].node.id).sort()).toEqual(['sink1', 'w1'])
+    expect(result.nodes.w2?.status).toBe('skipped')
+    expect(result.nodes.sink2?.status).toBe('skipped')
+    expect(events.some((event) => event.type === 'node-skip' && event.nodeId === 'w2')).toBe(true)
+  })
+
+  it('rejects non-root selections before running', async () => {
+    const graph = validGraph()
+    const executor = vi.fn()
+    const result = await runWorkflowGraph(graph, { executor, rootIds: ['action'] })
+    expect(result.status).toBe('failed')
+    expect(result.error).toBe('flow.root_invalid')
+    expect(executor).not.toHaveBeenCalled()
+    for (const node of graph.nodes) expect(result.nodes[node.id]?.status).toBe('skipped')
+  })
+
+  it('rejects an empty root selection instead of silently succeeding', async () => {
+    const graph = validGraph()
+    const executor = vi.fn()
+    const result = await runWorkflowGraph(graph, { executor, rootIds: [] })
+    expect(result.status).toBe('failed')
+    expect(result.error).toBe('flow.root_invalid')
+    expect(executor).not.toHaveBeenCalled()
+  })
+
+  it('does not activate downstream nodes when the trigger is skipped', async () => {
+    const graph = validGraph()
+    const calls: string[] = []
+    const result = await runWorkflowGraph(graph, {
+      executor: ({ node }) => {
+        calls.push(node.id)
+        return node.id === 'start' ? { status: 'skipped' } : { status: 'success' }
+      },
+    })
+    expect(result.status).toBe('success')
+    expect(calls).toEqual(['start'])
+    expect(result.nodes.start?.status).toBe('skipped')
+    expect(result.nodes.action?.status).toBe('skipped')
+    expect(result.nodes.end?.status).toBe('skipped')
+  })
+
+  it('rejects prototype-like node ids before execution', () => {
+    const graph = validGraph()
+    graph.nodes[0] = { ...graph.nodes[0]!, id: '__proto__' }
+    const issues = validateWorkflowGraph(graph)
+    expect(issues.some((issue) => issue.code === 'unsafe_node_id')).toBe(true)
+  })
+
+  it('marks every unrun node skipped after a mid-graph failure', async () => {
+    const graph = validGraph()
+    const events: YdWorkflowRunEvent[] = []
+    const result = await runWorkflowGraph(graph, {
+      executor: ({ node }) =>
+        node.id === 'action'
+          ? { status: 'failed' as const, message: 'boom' }
+          : { status: 'success' as const },
+      onEvent: (event) => events.push(event),
+    })
+    expect(result.status).toBe('failed')
+    expect(result.nodes.end?.status).toBe('skipped')
+    expect(events.some((event) => event.type === 'node-skip' && event.nodeId === 'end')).toBe(true)
+  })
+
+  it('marks every unrun node skipped after cancellation', async () => {
+    const graph = validGraph()
+    const controller = new AbortController()
+    const events: YdWorkflowRunEvent[] = []
+    const executor = vi.fn(
+      ({ signal }: { signal: AbortSignal }) =>
+        new Promise<YdWorkflowNodeResult>((resolve) => {
+          signal.addEventListener('abort', () => resolve({ status: 'skipped' }), { once: true })
+        }),
+    )
+    const execution = runWorkflowGraph(graph, {
+      executor,
+      signal: controller.signal,
+      onEvent: (event) => events.push(event),
+    })
+    await vi.waitFor(() => expect(executor).toHaveBeenCalled())
+    controller.abort()
+    const result = await execution
+    expect(result.status).toBe('cancelled')
+    for (const node of graph.nodes) expect(result.nodes[node.id]).toBeDefined()
+    expect(result.nodes.action?.status).toBe('skipped')
+    expect(result.nodes.end?.status).toBe('skipped')
+    expect(events.some((event) => event.type === 'node-skip' && event.nodeId === 'end')).toBe(true)
+  })
+
+  it('drops prototype-polluting config keys during normalization', () => {
+    const config = JSON.parse(
+      '{"name":"x","__proto__":{"polluted":true},"constructor":{"prototype":{"polluted":true}},"prototype":{"polluted":true}}',
+    ) as Record<string, unknown>
+    const { graph } = normalizeWorkflowGraph({
+      nodes: [{ id: 'a', type: 'action', position: { x: 0, y: 0 }, config }],
+      edges: [],
+    })
+    const stored = graph.nodes[0].config
+    expect(Object.prototype.hasOwnProperty.call(stored, '__proto__')).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call(stored, 'constructor')).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call(stored, 'prototype')).toBe(false)
+    expect(Object.getPrototypeOf(stored)).toBe(Object.prototype)
+    const probe: Record<string, unknown> = {}
+    expect(probe.polluted).toBeUndefined()
+  })
+
+  it('deep-clones graph metadata during normalization', () => {
+    const raw = {
+      nodes: [{ id: 'a', type: 'start', position: { x: 0, y: 0 } }],
+      edges: [],
+      metadata: { nested: { value: 1 } },
+    }
+    const { graph } = normalizeWorkflowGraph(raw)
+    expect(graph.metadata).not.toBe(raw.metadata)
+    raw.metadata.nested.value = 9
+    expect((graph.metadata?.nested as { value: number }).value).toBe(1)
+  })
+
+  it('clamps positions and treats non-finite coordinates as zero', () => {
+    const { graph } = normalizeWorkflowGraph({
+      nodes: [
+        { id: 'a', type: 'start', position: { x: 2_000_000, y: -2_000_000 } },
+        { id: 'b', type: 'start', position: { x: Number.NaN, y: Number.POSITIVE_INFINITY } },
+      ],
+      edges: [],
+    })
+    expect(graph.nodes[0].position).toEqual({ x: 1_000_000, y: -1_000_000 })
+    expect(graph.nodes[1].position).toEqual({ x: 0, y: 0 })
+  })
+
+  it('reports recoverable normalization warnings without changing errors', () => {
+    const { graph, errors, warnings } = normalizeWorkflowGraph({
+      nodes: [
+        null,
+        { id: 'a', type: 'start', position: { x: 0, y: 0 } },
+        { id: 'a', type: 'start', position: { x: 0, y: 0 } },
+        { id: 'b', type: 'mystery', position: { x: 0, y: 0 } },
+      ],
+      edges: [
+        null,
+        { id: 'e1', source: 'a', target: 'missing' },
+        { id: 'e2', source: 'a', sourcePort: 'out', target: 'b', targetPort: 'in' },
+      ],
+    })
+    expect(errors).toEqual(['duplicate_node_id'])
+    expect(warnings).toContain('invalid_node')
+    expect(warnings).toContain('duplicate_node_id')
+    expect(warnings).toContain('unknown_node_type')
+    expect(warnings).toContain('invalid_edge')
+    expect(warnings).toContain('dangling_edge')
+    expect(graph.nodes.some((node) => node.type === 'mystery')).toBe(true)
+  })
+
+  it('merges config overrides over generated defaults and keeps replacing other fields', () => {
+    const tool = createWorkflowNode('tool', { x: 1, y: 2 }, {
+      id: 'tool',
+      title: 'Tool',
+      config: { retries: 2 },
+    })
+    expect(tool.config.timeout).toBe(30)
+    expect(tool.config.retries).toBe(2)
+    expect(tool.config.args).toEqual({})
+
+    const action = createWorkflowNode('action', { x: 0, y: 0 }, { config: { name: 'Notify' } })
+    expect(action.config).toEqual({ name: 'Notify', params: {} })
+
+    const replaced = createWorkflowNode('action', { x: 0, y: 0 }, {
+      position: { x: 9, y: 9 },
+      status: 'success',
+      title: 'Custom',
+    })
+    expect(replaced.position).toEqual({ x: 9, y: 9 })
+    expect(replaced.status).toBe('success')
+    expect(replaced.title).toBe('Custom')
+  })
+
+  it('never fails a run when the host event callback throws', async () => {
+    const graph = validGraph()
+    const executor = vi.fn(({ node, log }: { node: { id: string }; log: (message: string) => void }) => {
+      if (node.id === 'action') log('host callback check')
+      return { status: 'success' as const }
+    })
+    const onEvent = vi.fn((_event: YdWorkflowRunEvent): void => {
+      throw new Error('host_callback_failed')
+    })
+    const result = await runWorkflowGraph(graph, { executor, onEvent })
+    expect(result.status).toBe('success')
+    expect(executor).toHaveBeenCalledTimes(3)
+    expect(onEvent).toHaveBeenCalled()
+  })
+
+  it('cancels the default delay executor promptly and clears its timer', async () => {
+    vi.useFakeTimers()
+    try {
+      const graph = createEmptyWorkflowGraph()
+      const start = graph.nodes[0]
+      const end = graph.nodes[1]
+      const delay = createWorkflowNode('delay', { x: 200, y: 0 }, {
+        id: 'delay',
+        config: { durationMs: 10_000 },
+      })
+      graph.nodes = [start, delay, end]
+      graph.edges = [
+        createWorkflowEdge(start.id, 'out', 'delay', 'in'),
+        createWorkflowEdge('delay', 'out', end.id, 'in'),
+      ]
+      const controller = new AbortController()
+      const execution = runWorkflowGraph(graph, { signal: controller.signal })
+      await vi.advanceTimersByTimeAsync(120)
+      await vi.advanceTimersByTimeAsync(0)
+      controller.abort()
+      const result = await execution
+      expect(result.status).toBe('cancelled')
+      expect(result.nodes.delay?.status).toBe('skipped')
+      expect(vi.getTimerCount()).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

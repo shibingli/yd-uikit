@@ -178,11 +178,12 @@ function selectAllTarget(checked: boolean): void {
         </div>
         <div class="flex items-center gap-2 border-b border-border px-3 py-1.5">
           <YdCheckbox
-            :model-value="sourceSelected.length > 0 && sourceSelected.length === sourceSelectableCount"
-            :indeterminate="sourceSelected.length > 0 && sourceSelected.length < sourceSelectableCount"
+            :model-value="sourceSelectableCount > 0 && sourceSelected.length === sourceSelectableCount"
+            :indeterminate="sourceSelectableCount > 0 && sourceSelected.length > 0 && sourceSelected.length < sourceSelectableCount"
             hide-label
             :label="t('checkbox.select_all')"
-            :disabled="disabledState"
+            :aria-label="`${t('checkbox.select_all')} · ${sourceTitle}`"
+            :disabled="disabledState || sourceSelectableCount === 0"
             @update:model-value="selectAllSource"
           />
           <span class="text-xs text-subtle">{{ t('transfer.selected', { count: sourceSelected.length }) }}</span>
@@ -304,6 +305,7 @@ function selectAllTarget(checked: boolean): void {
             :indeterminate="targetSelected.length > 0 && targetSelected.length < filteredTarget.length"
             hide-label
             :label="t('checkbox.select_all')"
+            :aria-label="`${t('checkbox.select_all')} · ${targetTitle}`"
             :disabled="disabledState"
             @update:model-value="selectAllTarget"
           />

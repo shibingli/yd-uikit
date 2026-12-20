@@ -29,6 +29,29 @@ import { applyYdStyle, useYdDomStyle } from './style'
 import { useVirtualizer } from './useVirtualizer'
 import type { YdSortDirection, YdTabItem, YdTableColumn } from './types'
 
+/*
+ * Emits a single clamp when the current page exceeds the page count, including when the
+ * caller changes only the page. The guard keeps unstable callback identities from re-emitting.
+ * 当前页超出总页数时只发送一次钳制事件，包括调用方仅修改当前页的情况。
+ * 守卫可避免不稳定的回调引用重复发送。
+ */
+function usePageClamp(page: number, count: number, onPageChange?: (page: number) => void): void {
+  const lastClamped = useRef<{ page: number; count: number } | null>(null)
+  useEffect(() => {
+    if (count > 0 && page > count) {
+      const previous = lastClamped.current
+      if (previous && previous.page === page && previous.count === count) return
+      // Record only when a listener exists so adding one later still receives the clamp.
+      // 仅在存在监听器时记录，使后续补充的监听器仍能收到钳制事件。
+      if (!onPageChange) return
+      lastClamped.current = { page, count }
+      onPageChange(count)
+      return
+    }
+    lastClamped.current = null
+  }, [page, count, onPageChange])
+}
+
 export function YdPagination({
   total,
   page,
@@ -71,9 +94,7 @@ export function YdPagination({
   const pageLabelSeparator = locale.startsWith('zh') ? '，' : ', '
   const firstLabel = count > 0 ? `${t('pagination.first')}${pageLabelSeparator}1` : t('pagination.first')
   const lastLabel = count > 0 ? `${t('pagination.last')}${pageLabelSeparator}${count}` : t('pagination.last')
-  useEffect(() => {
-    if (count > 0 && page > count) onPageChange?.(count)
-  }, [count])
+  usePageClamp(page, count, onPageChange)
   const items = useMemo(
     () => buildPaginationItems({ page: current, pageCount: count, siblingCount, boundaryCount }),
     [current, count, siblingCount, boundaryCount],
@@ -221,9 +242,7 @@ export function YdVirtualPagination({
   const pageLabelSeparator = locale.startsWith('zh') ? '，' : ', '
   const firstLabel = count > 0 ? `${t('pagination.first')}${pageLabelSeparator}1` : t('pagination.first')
   const lastLabel = count > 0 ? `${t('pagination.last')}${pageLabelSeparator}${count}` : t('pagination.last')
-  useEffect(() => {
-    if (count > 0 && page > count) onPageChange?.(count)
-  }, [count])
+  usePageClamp(page, count, onPageChange)
   const windowPages = getPageWindow(current, count, Math.max(3, windowSize))
   const start = windowPages[0] ?? 1
   const end = windowPages.at(-1) ?? 1
@@ -285,8 +304,14 @@ export function YdTabs({
   onChange,
   ariaLabel,
   variant = 'line',
+  orientation = 'horizontal',
   autoSelect = true,
   panel = true,
+  closable = false,
+  onClose,
+  addable = false,
+  onAdd,
+  addLabel,
   children,
 }: {
   items: YdTabItem[]
@@ -297,14 +322,25 @@ export function YdTabs({
   onChange?: (key: string) => void
   ariaLabel?: string
   variant?: 'line' | 'segment'
+  /** Tab list direction; vertical moves with Up/Down. | 标签方向；纵向使用上下方向键。 */
+  orientation?: 'horizontal' | 'vertical'
   /** Fall back to the first enabled tab when the active key is empty. | 活动键为空时是否自动选中第一个可用标签。 */
   autoSelect?: boolean
   /** Render the tabpanel wrapper and children. | 是否渲染面板容器与子内容。 */
   panel?: boolean
+  /** Show a close control on every tab. | 是否在每个标签上显示关闭控件。 */
+  closable?: boolean
+  onClose?: (key: string) => void
+  /** Show the add-tab control after the tab list. | 是否在标签列表后显示新增控件。 */
+  addable?: boolean
+  onAdd?: () => void
+  /** Accessible label for the add control; defaults to the shared open key. | 新增控件的可访问名称；默认复用“打开”词条。 */
+  addLabel?: string
   children?: ReactNode
 }) {
   const { t } = useYdI18n()
   const autoId = useId()
+  const vertical = orientation === 'vertical'
   const [internalKey, setInternalKey] = useState(defaultActiveKey ?? '')
   const controlled = activeKey !== undefined
   const modelKey = controlled ? activeKey : internalKey
@@ -344,49 +380,100 @@ export function YdTabs({
     requestAnimationFrame(() => document.getElementById(tabId(key))?.focus())
   }
   return (
-    <div className="flex min-w-0 flex-col gap-3">
-      <div className={cx('yd-tablist min-w-0', variant === 'segment' && 'yd-segmented')} role="tablist" aria-label={ariaLabel || t('tabs.label')}>
-        {items.map((item) => (
-          <button
-            key={item.key}
-            id={tabId(item.key)}
-            type="button"
-            className="yd-tab"
-            role="tab"
-            data-variant={variant === 'segment' ? 'segment' : undefined}
-            aria-selected={current === item.key}
-            aria-controls={panel && current === item.key ? panelId(item.key) : undefined}
-            aria-disabled={item.disabled || undefined}
-            disabled={item.disabled}
-            tabIndex={tabbableKey === item.key ? 0 : -1}
-            onClick={() => commit(item.key)}
-            onKeyDown={(event) => {
-              if (event.key === 'Home' || event.key === 'End') {
+    <div className={cx('flex min-w-0 flex-col gap-3', vertical && 'md:flex-row')}>
+      <div className={cx('flex min-w-0 items-center gap-1', vertical && 'md:flex-col md:items-stretch')}>
+        <div
+          className={cx(
+            'yd-tablist min-w-0 flex-1',
+            variant === 'segment' && 'yd-segmented',
+            vertical && 'md:flex-col md:border-b-0',
+          )}
+          role="tablist"
+          aria-label={ariaLabel || t('tabs.label')}
+          aria-orientation={orientation}
+        >
+          {items.map((item) => (
+            <div
+              key={item.key}
+              id={tabId(item.key)}
+              className={cx('yd-tab', vertical && 'md:justify-start')}
+              role="tab"
+              data-variant={variant === 'segment' ? 'segment' : undefined}
+              aria-selected={current === item.key}
+              aria-controls={panel && current === item.key ? panelId(item.key) : undefined}
+              aria-disabled={item.disabled || undefined}
+              tabIndex={tabbableKey === item.key ? 0 : -1}
+              onClick={() => {
+                if (!item.disabled) commit(item.key)
+              }}
+              onKeyDown={(event) => {
+                if (event.target !== event.currentTarget) return
+                if (event.key === 'Home' || event.key === 'End') {
+                  event.preventDefault()
+                  const enabled = items.filter((entry) => !entry.disabled)
+                  const next = event.key === 'Home' ? enabled[0] : enabled.at(-1)
+                  if (next) {
+                    commit(next.key)
+                    focusTab(next.key)
+                  }
+                  return
+                }
+                if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+                  event.preventDefault()
+                  if (!item.disabled) commit(item.key)
+                  return
+                }
+                if (event.key === 'Delete' && closable) {
+                  event.preventDefault()
+                  onClose?.(item.key)
+                  return
+                }
+                const horizontalKey =
+                  event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+                const verticalKey =
+                  event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+                const direction = vertical ? verticalKey : horizontalKey
+                if (direction === 0) return
                 event.preventDefault()
                 const enabled = items.filter((entry) => !entry.disabled)
-                const next = event.key === 'Home' ? enabled[0] : enabled.at(-1)
+                const index = enabled.findIndex((entry) => entry.key === current)
+                const next = enabled[(index + direction + enabled.length) % enabled.length]
                 if (next) {
                   commit(next.key)
                   focusTab(next.key)
                 }
-                return
-              }
-              if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
-              event.preventDefault()
-              const enabled = items.filter((entry) => !entry.disabled)
-              const index = enabled.findIndex((entry) => entry.key === current)
-              const next = enabled[(index + (event.key === 'ArrowRight' ? 1 : -1) + enabled.length) % enabled.length]
-              if (next) {
-                commit(next.key)
-                focusTab(next.key)
-              }
-            }}
+              }}
+            >
+              {item.icon && <YdIcon name={item.icon} size={15} decorative />}
+              <span className="truncate">{item.label}</span>
+              {item.badge !== undefined && <span className="yd-badge" data-tone="primary" data-variant="soft">{item.badge}</span>}
+              {closable && (
+                <button
+                  type="button"
+                  className="ml-1 rounded-sm p-0.5 text-subtle"
+                  aria-label={t('tabs.close')}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onClose?.(item.key)
+                  }}
+                  onKeyDown={(event) => event.stopPropagation()}
+                >
+                  <YdIcon name="x" size={12} decorative />
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+        {addable && (
+          <button
+            type="button"
+            className="yd-page-btn shrink-0"
+            aria-label={addLabel || t('common.open')}
+            onClick={() => onAdd?.()}
           >
-            {item.icon && <YdIcon name={item.icon} size={15} decorative />}
-            <span className="truncate">{item.label}</span>
-            {item.badge !== undefined && <span className="yd-badge" data-tone="primary" data-variant="soft">{item.badge}</span>}
+            <YdIcon name="plus" size={15} decorative />
           </button>
-        ))}
+        )}
       </div>
       {panel && current && (
         <div id={panelId(current)} role="tabpanel" aria-labelledby={tabId(current)} tabIndex={0}>

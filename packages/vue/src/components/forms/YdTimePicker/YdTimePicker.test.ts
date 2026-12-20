@@ -1,6 +1,8 @@
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it } from 'vitest'
-import { nextTick } from 'vue'
+import { h, nextTick } from 'vue'
+import { expectNoSeriousA11yViolations } from '../../../../../../test/a11y'
+import YdConfigProvider from '../../config/YdConfigProvider/YdConfigProvider.vue'
 import YdTimePicker from './YdTimePicker.vue'
 
 interface PickerOptions {
@@ -269,6 +271,150 @@ describe('YdTimePicker roving tabindex', () => {
     expect(wrapper.emitted('change')?.at(-1)).toEqual(['11:31'])
     expect(document.querySelector('[role="dialog"]')).toBeNull()
 
+    wrapper.unmount()
+  })
+})
+
+describe('YdTimePicker option editing', () => {
+  function editingInput(): HTMLInputElement {
+    const input = document.querySelector<HTMLInputElement>('[data-editing="true"] input')
+    if (!input) throw new Error('option editor not found')
+    return input
+  }
+
+  function dialog(): Element {
+    const element = document.querySelector('[role="dialog"]')
+    if (!element) throw new Error('time dialog not found')
+    return element
+  }
+
+  async function type(value: string): Promise<void> {
+    const input = editingInput()
+    input.value = value
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    await nextTick()
+  }
+
+  it('opens a numeric editor with F2 and commits an hour', async () => {
+    const wrapper = await openPicker({ modelValue: '10:30' })
+    await press(option(0, '10'), 'F2')
+
+    const input = editingInput()
+    expect(document.activeElement).toBe(input)
+    expect(input.getAttribute('aria-label')).toContain('时')
+    expect(input.getAttribute('aria-label')).toContain('编辑')
+    expect(document.querySelectorAll('[data-editing="true"]')).toHaveLength(1)
+    await expectNoSeriousA11yViolations(dialog())
+
+    await type('14')
+    await press(input, 'Enter')
+
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['14:30'])
+    expect(wrapper.emitted('change')?.at(-1)).toEqual(['14:30'])
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(document.activeElement).toBe(option(0, '14'))
+    expect(option(0, '14').getAttribute('tabindex')).toBe('0')
+
+    // Column navigation continues from the committed value.
+    // 列导航从已确认的值继续。
+    await press(option(0, '14'), 'ArrowRight')
+    expect(document.activeElement).toBe(option(1, '30'))
+
+    wrapper.unmount()
+  })
+
+  it('commits a minute value', async () => {
+    const wrapper = await openPicker({ modelValue: '10:30' })
+    await press(option(1, '30'), 'F2')
+    await type('45')
+    await press(editingInput(), 'Enter')
+
+    expect(wrapper.emitted('update:modelValue')?.at(-1)).toEqual(['10:45'])
+    expect(document.activeElement).toBe(option(1, '45'))
+
+    wrapper.unmount()
+  })
+
+  it('rejects an out-of-range value with aria-invalid', async () => {
+    const wrapper = await openPicker({ modelValue: '10:30' })
+    await press(option(0, '10'), 'F2')
+    await type('24')
+    await press(editingInput(), 'Enter')
+
+    const input = editingInput()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    expect(input.getAttribute('aria-invalid')).toBe('true')
+    const describedBy = input.getAttribute('aria-describedby')
+    expect(describedBy).toBeTruthy()
+    expect(document.getElementById(describedBy ?? '')?.textContent).toContain('输入内容无效')
+    expect(document.activeElement).toBe(input)
+    await expectNoSeriousA11yViolations(dialog())
+
+    wrapper.unmount()
+  })
+
+  it('rejects values outside the min/max bounds', async () => {
+    const wrapper = await openPicker({ modelValue: '10:30', min: '10:30' })
+    await press(option(0, '10'), 'F2')
+    await type('09')
+    await press(editingInput(), 'Enter')
+
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+    expect(editingInput().getAttribute('aria-invalid')).toBe('true')
+
+    wrapper.unmount()
+  })
+
+  it('cancels with Escape and returns focus to the option', async () => {
+    const wrapper = await openPicker({ modelValue: '10:30' })
+    await press(option(0, '10'), 'F2')
+    await type('14')
+    await press(editingInput(), 'Escape')
+
+    expect(document.querySelector('[data-editing="true"]')).toBeNull()
+    expect(document.activeElement).toBe(option(0, '10'))
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+
+    wrapper.unmount()
+  })
+
+  it('cancels when the editor loses focus', async () => {
+    const wrapper = await openPicker({ modelValue: '10:30' })
+    await press(option(0, '10'), 'F2')
+    editingInput().blur()
+    await nextTick()
+
+    expect(document.querySelector('[data-editing="true"]')).toBeNull()
+    expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+
+    wrapper.unmount()
+  })
+})
+
+describe('YdTimePicker control size', () => {
+  it('inherits the provider size and lets an explicit size win', async () => {
+    const wrapper = mount(YdConfigProvider, {
+      props: { size: 'xl', persist: false, withToasts: false },
+      slots: {
+        default: () =>
+          h('div', null, [
+            h(YdTimePicker, { modelValue: '', ariaLabel: 'time' }),
+            h(YdTimePicker, { modelValue: '', size: 'sm', ariaLabel: 'small time' }),
+          ]),
+      },
+    })
+    await nextTick()
+
+    const triggers = wrapper.findAll('.yd-select-trigger')
+    expect(triggers[0].attributes('data-size')).toBe('xl')
+    expect(triggers[1].attributes('data-size')).toBe('sm')
+
+    wrapper.unmount()
+  })
+
+  it('keeps the default data-size output stable without a provider', () => {
+    const wrapper = mount(YdTimePicker, { props: { modelValue: '', ariaLabel: 'time' } })
+    expect(wrapper.get('.yd-select-trigger').attributes('data-size')).toBeUndefined()
     wrapper.unmount()
   })
 })

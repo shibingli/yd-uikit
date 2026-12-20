@@ -65,6 +65,14 @@ function toolbarButton(container: HTMLElement, label: string): HTMLButtonElement
   return button
 }
 
+// Position-based helper keeps history tests independent of translated labels.
+// 基于位置的辅助函数使历史测试不依赖翻译后的标签。
+function toolbarButtonAt(container: HTMLElement, index: number): HTMLButtonElement {
+  const button = container.querySelectorAll<HTMLButtonElement>('.yd-md-toolbar button')[index]
+  if (!button) throw new Error(`toolbar button missing at ${index} | 工具栏按钮缺失：${index}`)
+  return button
+}
+
 /** Writes through the native setter so React's value tracker sees the edit. */
 function setNativeValue(element: HTMLInputElement | HTMLTextAreaElement, value: string): void {
   const prototype =
@@ -272,6 +280,32 @@ describe('keyboard shortcuts', () => {
     expect(second.defaultPrevented).toBe(false)
     expect(textarea.value).toBe('  ')
   })
+
+  it('undoes with Ctrl+Z and redoes with Ctrl+Shift+Z / Ctrl+Y', async () => {
+    const container = await mount(
+      createElement(YdMarkdownEditor, { defaultValue: '', showCount: false }),
+    )
+    const textarea = editorTextarea(container)
+    await typeInto(container, 'hi')
+    textarea.focus()
+    textarea.setSelectionRange(0, 2)
+
+    await click(toolbarButtonAt(container, 0))
+    expect(textarea.value).toBe('**hi**')
+
+    const undoEvent = await pressKey(textarea, { key: 'z', ctrlKey: true })
+    expect(undoEvent.defaultPrevented).toBe(true)
+    expect(textarea.value).toBe('hi')
+
+    await pressKey(textarea, { key: 'z', ctrlKey: true, shiftKey: true })
+    expect(textarea.value).toBe('**hi**')
+
+    await pressKey(textarea, { key: 'z', ctrlKey: true })
+    expect(textarea.value).toBe('hi')
+
+    await pressKey(textarea, { key: 'y', ctrlKey: true })
+    expect(textarea.value).toBe('**hi**')
+  })
 })
 
 describe('modes and full screen', () => {
@@ -300,6 +334,30 @@ describe('modes and full screen', () => {
     await click(toolbarButton(container, '分栏'))
     expect(root.dataset.mode).toBe('split')
     expect(textarea.hidden).toBe(false)
+  })
+
+  it('exposes aria-pressed on mode and full screen toggles', async () => {
+    const container = await mount(
+      createElement(YdMarkdownEditor, { defaultValue: 'x', showCount: false }),
+    )
+    const toggles = (): HTMLButtonElement[] =>
+      Array.from(
+        container.querySelectorAll<HTMLButtonElement>('.yd-md-toolbar button[aria-pressed]'),
+      )
+    expect(editorTextarea(container).getAttribute('aria-label')?.length).toBeGreaterThan(0)
+    expect(toggles()).toHaveLength(4)
+    // Toggle order: edit, split, preview, full screen. | 切换按钮顺序：编辑、分栏、预览、全屏。
+    expect(toggles()[0].getAttribute('aria-pressed')).toBe('false')
+    expect(toggles()[1].getAttribute('aria-pressed')).toBe('true')
+    expect(toggles()[2].getAttribute('aria-pressed')).toBe('false')
+    expect(toggles()[3].getAttribute('aria-pressed')).toBe('false')
+
+    await click(toggles()[0])
+    expect(toggles()[0].getAttribute('aria-pressed')).toBe('true')
+    expect(toggles()[1].getAttribute('aria-pressed')).toBe('false')
+
+    await click(toggles()[3])
+    expect(toggles()[3].getAttribute('aria-pressed')).toBe('true')
   })
 
   it('toggles full screen and exits on Escape', async () => {

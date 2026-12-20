@@ -95,10 +95,12 @@ const lastLabel = computed(() =>
 )
 
 watch(
-  () => resolvedPageCount.value,
-  (count) => {
-    if (count > 0 && page.value > count) goTo(count)
+  // React to both a shrinking page count and a caller-driven page change. | 同时响应总页数收缩与调用方直接修改当前页。
+  () => [resolvedPageCount.value, page.value] as const,
+  ([count, current]) => {
+    if (count > 0 && current > count) goTo(count)
   },
+  { immediate: true },
 )
 
 function goTo(target: number): void {

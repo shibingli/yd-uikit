@@ -1,0 +1,65 @@
+{
+  "version": 1,
+  "id": "seed-quality-gate",
+  "name": "Quality gate (JavaScript condition)",
+  "nodes": [
+    {
+      "id": "start",
+      "type": "start",
+      "title": "New release",
+      "position": { "x": 0, "y": 140 },
+      "config": {}
+    },
+    {
+      "id": "gate",
+      "type": "condition",
+      "title": "VIP quality gate",
+      "position": { "x": 240, "y": 140 },
+      "config": {
+        "mode": "javascript",
+        "expression": "functions.number(inputs.score) >= 80 && functions.jsonGet(inputs, 'customer.tier') === 'vip'"
+      }
+    },
+    {
+      "id": "ship",
+      "type": "action",
+      "title": "Ship release",
+      "position": { "x": 520, "y": 60 },
+      "config": { "name": "Ship release" }
+    },
+    {
+      "id": "hold",
+      "type": "end",
+      "title": "Hold release",
+      "position": { "x": 520, "y": 220 },
+      "config": {}
+    }
+  ],
+  "edges": [
+    { "id": "e-start-gate", "source": "start", "sourcePort": "out", "target": "gate", "targetPort": "in", "arrow": "end", "animated": false },
+    { "id": "e-gate-true", "source": "gate", "sourcePort": "true", "target": "ship", "targetPort": "in", "arrow": "end", "animated": false },
+    { "id": "e-gate-false", "source": "gate", "sourcePort": "false", "target": "hold", "targetPort": "in", "arrow": "end", "animated": false }
+  ],
+  "metadata": {
+    "seed": true,
+    "note": "Example only; the workflow-script-runtime service does not execute workflow graphs."
+  },
+  "seedScopes": [
+    {
+      "nodeId": "gate",
+      "mode": "expression",
+      "source": "functions.number(inputs.score) >= 80 && functions.jsonGet(inputs, 'customer.tier') === 'vip'",
+      "functions": ["number", "jsonGet"],
+      "scope": {
+        "iteration": 0,
+        "output": null,
+        "previousOutput": null,
+        "inputs": {
+          "score": "86.5",
+          "customer": { "tier": "vip", "id": "C-9" }
+        },
+        "config": { "mode": "javascript" }
+      }
+    }
+  ]
+}

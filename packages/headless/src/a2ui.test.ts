@@ -31,6 +31,32 @@ describe('A2UI paths', () => {
     expect(next.items[0].title).toBe('Changed')
     expect(source.items[0].title).toBe('One')
   })
+
+  it('never resolves prototype segments through JSON pointers', () => {
+    expect(resolveA2uiPath({ ok: true }, '/__proto__/toString')).toBeUndefined()
+    expect(resolveA2uiPath({ ok: true }, '/constructor')).toBeUndefined()
+    expect(resolveA2uiPath({ ok: true }, '/prototype')).toBeUndefined()
+    expect(typeof resolveA2uiPath({ ok: true }, '/__proto__/toString')).not.toBe('function')
+
+    const source = { safe: true }
+    expect(setA2uiPath(source, '/__proto__/injected', 'yes')).toBe(source)
+    expect(resolveA2uiPath(source, '/injected')).toBeUndefined()
+    expect(setA2uiPath(source, '/constructor/prototype/polluted', true)).toBe(source)
+  })
+
+  it('reads only own properties through JSON pointers', () => {
+    const inherited = Object.create({ injected: 'yes' }) as Record<string, unknown>
+    inherited.safe = 'kept'
+    expect(resolveA2uiPath(inherited, '/safe')).toBe('kept')
+    expect(resolveA2uiPath(inherited, '/injected')).toBeUndefined()
+    expect(resolveA2uiPath(inherited, '/toString')).toBeUndefined()
+  })
+
+  it('resolves escaped pointer segments after decoding', () => {
+    const data = { 'a/b': { 'c~d': 'ok' } }
+    expect(resolveA2uiPath(data, '/a~1b/c~0d')).toBe('ok')
+    expect(setA2uiPath({}, '/a~1b/c~0d', 'ok')).toEqual({ 'a/b': { 'c~d': 'ok' } })
+  })
 })
 
 describe('A2UI store', () => {
@@ -298,6 +324,148 @@ describe('A2UI store', () => {
       deep = { nested: deep }
     }
     expect(JSON.stringify(resolveA2uiValue(deep, {}))).not.toContain('leaf')
+  })
+
+  it('caps explicit child lists and array children at the template limit', () => {
+    const store = createA2uiStore()
+    const explicitList = Array.from({ length: 5_000 }, (_, index) => `item-${index}`)
+    store.process({
+      createSurface: {
+        surfaceId: 'breadth',
+        components: [
+          { id: 'root', component: 'Column', children: { explicitList } },
+        ],
+      },
+    })
+    const surface = store.getSurface('breadth')!
+    expect(store.childRefs(surface, { explicitList })).toHaveLength(A2UI_LIMITS.templateItems)
+    expect(store.childRefs(surface, explicitList)).toHaveLength(A2UI_LIMITS.templateItems)
+  })
+
+  it('caps the number of live surfaces and reports the overflow', () => {
+    const store = createA2uiStore()
+    const messages = Array.from({ length: A2UI_LIMITS.surfaces + 3 }, (_, index) => ({
+      createSurface: { surfaceId: `surface-${index}` },
+    }))
+    const result = store.process(messages)
+    expect(store.surfaces).toHaveLength(A2UI_LIMITS.surfaces)
+    expect(result.errors.filter((error) => error === 'too_many_a2ui_surfaces')).toHaveLength(3)
+    // Updating an existing surface is still allowed at the cap.
+    // 达到上限后仍允许更新已存在的 surface。
+    const existing = store.surfaces[0]!
+    const update = store.process({
+      updateComponents: {
+        surfaceId: existing.id,
+        components: [{ id: 'root', component: 'Text', text: 'still allowed' }],
+      },
+    })
+    expect(update.errors).toEqual([])
+  })
+
+  it('infers the list root when template items are declared first', () => {
+    const store = createA2uiStore()
+    store.process({
+      createSurface: {
+        surfaceId: 'template-root',
+        dataModel: { items: [{ title: 'One' }] },
+        components: [
+          { id: 'row', component: 'Text', text: { '@path': 'title' } },
+          { id: 'list', component: 'List', children: { componentId: 'row', path: '/items' } },
+        ],
+      },
+    })
+    expect(store.getSurface('template-root')!.rootId).toBe('list')
+  })
+
+  it('escapes JSON Pointer segments when writing data model keys', () => {
+    const store = createA2uiStore()
+    store.process({ createSurface: { surfaceId: 'pointer' } })
+    store.process({
+      dataModelUpdate: {
+        surfaceId: 'pointer',
+        contents: [
+          { key: 'a/b', valueString: 'slash' },
+          { key: 'a~b', valueString: 'tilde' },
+        ],
+      },
+    })
+    expect(store.getSurface('pointer')!.data).toEqual({ 'a/b': 'slash', 'a~b': 'tilde' })
+    expect(store.getData('pointer', '/a~1b')).toBe('slash')
+    expect(store.getData('pointer', '/a~0b')).toBe('tilde')
+  })
+
+  it('rejects prototype keys and paths without mutating the data model', () => {
+    const store = createA2uiStore()
+    store.process({ createSurface: { surfaceId: 'proto' } })
+    const before = JSON.stringify(store.getSurface('proto')!.data)
+
+    const update = store.process({
+      updateDataModel: { surfaceId: 'proto', path: '/__proto__/injected', value: 'yes' },
+    })
+    expect(update.errors).toContain('a2ui_unsafe_path_segment')
+    expect(update.changed).toEqual([])
+    expect(store.getData('proto', '/injected')).toBeUndefined()
+    expect(store.getData('proto', '/__proto__/toString')).toBeUndefined()
+    expect(JSON.stringify(store.getSurface('proto')!.data)).toBe(before)
+
+    const contents = store.process({
+      dataModelUpdate: {
+        surfaceId: 'proto',
+        contents: [{ key: '__proto__', valueMap: { injected: 'yes' } }],
+      },
+    })
+    expect(contents.errors).toContain('a2ui_unsafe_path_segment')
+    expect(store.getData('proto', '/injected')).toBeUndefined()
+    expect(JSON.stringify(store.getSurface('proto')!.data)).toBe(before)
+    expect(Object.getPrototypeOf(store.getSurface('proto')!.data)).toBe(Object.prototype)
+  })
+
+  it('rejects overlong component ids instead of truncating them into a collision', () => {
+    const store = createA2uiStore()
+    store.process({ createSurface: { surfaceId: 'ids' } })
+    const base = 'a'.repeat(A2UI_LIMITS.idLength)
+    const result = store.process({
+      updateComponents: {
+        surfaceId: 'ids',
+        components: [
+          { id: `${base}x`, component: 'Text', text: 'A' },
+          { id: `${base}y`, component: 'Text', text: 'B' },
+        ],
+      },
+    })
+    expect(store.getSurface('ids')!.components.size).toBe(0)
+    expect(result.errors).toContain('a2ui_component_id_too_long')
+
+    store.process({
+      updateComponents: {
+        surfaceId: 'ids',
+        components: [{ id: base, component: 'Text', text: 'ok' }],
+      },
+    })
+    expect(store.getSurface('ids')!.components.get(base)?.type).toBe('Text')
+  })
+
+  it('releases data and version state when a surface is deleted', () => {
+    const store = createA2uiStore()
+    store.process({
+      createSurface: {
+        surfaceId: 'gone',
+        dataModel: { leaked: true },
+        components: [{ id: 'root', component: 'Text', text: 'Bye' }],
+      },
+    })
+    expect(store.getData('gone', '/leaked')).toBe(true)
+    expect(store.getSurfaceVersion('gone')).toBeGreaterThan(0)
+
+    store.process({ deleteSurface: { surfaceId: 'gone' } })
+    expect(store.getSurface('gone')).toBeUndefined()
+    expect(store.getData('gone', '/leaked')).toBeUndefined()
+    expect(store.getSurfaceVersion('gone')).toBe(0)
+
+    store.process({ createSurface: { surfaceId: 'gone', dataModel: { fresh: true } } })
+    expect(store.getSurface('gone')!.data).toEqual({ fresh: true })
+    expect(store.getData('gone', '/leaked')).toBeUndefined()
+    expect(store.getData('gone', '/fresh')).toBe(true)
   })
 
   it('tracks surface versions independently', () => {

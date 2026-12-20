@@ -31,7 +31,7 @@ import {
   type UIEvent,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { YdEmptyState } from './feedback'
+import { YdAlert, YdEmptyState } from './feedback'
 import { YdIcon } from './icon'
 import { YdButton, YdCheckbox, YdInput } from './primitives'
 import { useYdConfig, useYdI18n } from './provider'
@@ -862,6 +862,8 @@ export interface YdMessageOptions {
   /** Milliseconds before auto-dismiss; 0 keeps the message. | 自动关闭毫秒数；0 表示常驻。 */
   duration?: number
   dismissible?: boolean
+  /** Alias of `dismissible` shared with Vue. | 与 Vue 共用的 `dismissible` 别名。 */
+  closable?: boolean
   /** Optional caller-owned id for updates and dismissal. | 可选调用方 ID，用于更新与关闭。 */
   id?: string
 }
@@ -872,11 +874,15 @@ export interface YdMessageItem extends YdMessageOptions {
 
 export interface YdMessageHandle {
   show: (options: YdMessageOptions) => string
+  /** Alias of `show` shared with Vue. | 与 Vue 共用的 `show` 别名。 */
+  open: (options: YdMessageOptions) => string
   success: (message: ReactNode, title?: string) => string
   error: (message: ReactNode, title?: string) => string
   warning: (message: ReactNode, title?: string) => string
   info: (message: ReactNode, title?: string) => string
   dismiss: (id: string) => void
+  /** Alias of `dismiss` shared with Vue. | 与 Vue 共用的 `dismiss` 别名。 */
+  close: (id: string) => void
   clear: () => void
 }
 
@@ -885,9 +891,21 @@ export interface YdMessageProps {
   max?: number
   /** Default auto-dismiss delay. | 默认自动关闭延迟。 */
   defaultDuration?: number
+  /** Alias of `defaultDuration` shared with Vue. | 与 Vue 共用的 `defaultDuration` 别名。 */
+  duration?: number
   /** Portal target; defaults to the provider teleport target. | 传送目标，默认使用 Provider 配置。 */
   teleportTo?: HTMLElement | string
+  /** Inline body; mirrors the Vue default slot. | 行内正文；对应 Vue 默认插槽。 */
+  message?: string
+  title?: string
+  tone?: YdTone
+  dismissible?: boolean
+  /** Alias of `dismissible` shared with Vue. | 与 Vue 共用的 `dismissible` 别名。 */
+  closable?: boolean
+  showIcon?: boolean
+  children?: ReactNode
   className?: string
+  onClose?: () => void
 }
 
 let messageSequence = 0
@@ -899,18 +917,83 @@ let messageSequence = 0
  * 定时器与传送门只在客户端挂载后存在。
  */
 export const YdMessage = forwardRef<YdMessageHandle, YdMessageProps>(function YdMessage(
-  { max = 3, defaultDuration = 3000, teleportTo, className },
+  {
+    max = 5,
+    defaultDuration,
+    duration,
+    teleportTo,
+    message,
+    title,
+    tone = 'info',
+    dismissible,
+    closable,
+    showIcon = true,
+    children,
+    className,
+    onClose,
+  },
   ref: Ref<YdMessageHandle>,
 ) {
   const { t } = useYdI18n()
   const config = useYdConfig()
   const [messages, setMessages] = useState<YdMessageItem[]>([])
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
+  const deadlines = useRef(new Map<string, number>())
+  const remaining = useRef(new Map<string, number>())
+  const holdReasons = useRef(new Map<string, Set<'hover' | 'focus'>>())
+  const resolvedDuration = duration ?? defaultDuration ?? 3000
+
+  /** Pauses auto-dismiss while the pointer or keyboard focus rests on a message. | 指针或键盘焦点停留时暂停自动关闭。 */
+  function pauseTimer(id: string): void {
+    const timer = timers.current.get(id)
+    if (!timer) return
+    clearTimeout(timer)
+    timers.current.delete(id)
+    const deadline = deadlines.current.get(id)
+    deadlines.current.delete(id)
+    if (deadline !== undefined) remaining.current.set(id, Math.max(0, deadline - Date.now()))
+  }
+
+  function resumeTimer(id: string): void {
+    if (timers.current.has(id)) return
+    const left = remaining.current.get(id)
+    if (left === undefined) return
+    remaining.current.delete(id)
+    if (left <= 0) {
+      dismiss(id)
+      return
+    }
+    deadlines.current.set(id, Date.now() + left)
+    timers.current.set(
+      id,
+      setTimeout(() => dismiss(id), left),
+    )
+  }
+
+  function hold(id: string, reason: 'hover' | 'focus'): void {
+    const reasons = holdReasons.current.get(id) ?? new Set<'hover' | 'focus'>()
+    const first = reasons.size === 0
+    reasons.add(reason)
+    holdReasons.current.set(id, reasons)
+    if (first) pauseTimer(id)
+  }
+
+  function release(id: string, reason: 'hover' | 'focus'): void {
+    const reasons = holdReasons.current.get(id)
+    if (!reasons) return
+    reasons.delete(reason)
+    if (reasons.size > 0) return
+    holdReasons.current.delete(id)
+    resumeTimer(id)
+  }
 
   const dismiss = useCallback((id: string) => {
     const timer = timers.current.get(id)
     if (timer) clearTimeout(timer)
     timers.current.delete(id)
+    deadlines.current.delete(id)
+    remaining.current.delete(id)
+    holdReasons.current.delete(id)
     setMessages((list) => list.filter((item) => item.id !== id))
   }, [])
 
@@ -922,7 +1005,7 @@ export const YdMessage = forwardRef<YdMessageHandle, YdMessageProps>(function Yd
         ...options,
         id,
         tone: options.tone ?? 'info',
-        dismissible: options.dismissible ?? true,
+        dismissible: options.dismissible ?? options.closable ?? true,
       }
       setMessages((list) => {
         const next = list.filter((entry) => entry.id !== id).concat(item)
@@ -931,21 +1014,27 @@ export const YdMessage = forwardRef<YdMessageHandle, YdMessageProps>(function Yd
       const existing = timers.current.get(id)
       if (existing) clearTimeout(existing)
       timers.current.delete(id)
-      const duration = options.duration ?? defaultDuration
-      if (duration > 0) {
+      deadlines.current.delete(id)
+      remaining.current.delete(id)
+      const delay = options.duration ?? resolvedDuration ?? 3000
+      if (delay > 0) {
+        deadlines.current.set(id, Date.now() + delay)
         timers.current.set(
           id,
-          setTimeout(() => dismiss(id), duration),
+          setTimeout(() => dismiss(id), delay),
         )
       }
       return id
     },
-    [defaultDuration, dismiss, max],
+    [dismiss, max, resolvedDuration],
   )
 
   const clear = useCallback(() => {
     for (const timer of timers.current.values()) clearTimeout(timer)
     timers.current.clear()
+    deadlines.current.clear()
+    remaining.current.clear()
+    holdReasons.current.clear()
     setMessages([])
   }, [])
 
@@ -955,6 +1044,9 @@ export const YdMessage = forwardRef<YdMessageHandle, YdMessageProps>(function Yd
       // 定时器是消息栈唯一持有的资源；状态随组件卸载消失。
       for (const timer of timers.current.values()) clearTimeout(timer)
       timers.current.clear()
+      deadlines.current.clear()
+      remaining.current.clear()
+      holdReasons.current.clear()
     },
     [],
   )
@@ -962,7 +1054,9 @@ export const YdMessage = forwardRef<YdMessageHandle, YdMessageProps>(function Yd
   const api = useMemo<YdMessageHandle>(
     () => ({
       show,
+      open: show,
       dismiss,
+      close: dismiss,
       clear,
       success: (message, title) => show({ message, title, tone: 'success' }),
       error: (message, title) => show({ message, title, tone: 'danger', duration: 5000 }),
@@ -973,8 +1067,12 @@ export const YdMessage = forwardRef<YdMessageHandle, YdMessageProps>(function Yd
   )
   useImperativeHandle(ref, () => api, [api])
 
-  if (messages.length === 0 || typeof document === 'undefined') return null
-  const target = resolvePortalTarget(teleportTo ?? config.teleportTo)
+  const inline = Boolean(title || message || children)
+  if (!inline && (messages.length === 0 || typeof document === 'undefined')) return null
+  const target =
+    messages.length > 0 && typeof document !== 'undefined'
+      ? resolvePortalTarget(teleportTo ?? config.teleportTo)
+      : null
   const icons: Record<string, string> = {
     success: 'circle-check',
     danger: 'circle-x',
@@ -989,9 +1087,12 @@ export const YdMessage = forwardRef<YdMessageHandle, YdMessageProps>(function Yd
     if (tone === 'warning') return 'mt-0.5 shrink-0 text-warning'
     return 'mt-0.5 shrink-0 text-info'
   }
-  return createPortal(
+  const region =
+    target === null
+      ? null
+      : createPortal(
     <div
-      className={cx('yd-toast-region', className)}
+      className={cx('yd-message-region', className)}
       aria-live="polite"
       aria-relevant="additions"
       data-yd-message="true"
@@ -999,9 +1100,17 @@ export const YdMessage = forwardRef<YdMessageHandle, YdMessageProps>(function Yd
       {messages.map((item) => (
         <div
           key={item.id}
-          className="yd-toast"
+          className="yd-toast yd-message"
           data-tone={item.tone}
           role={item.tone === 'danger' ? 'alert' : 'status'}
+          onMouseEnter={() => hold(item.id, 'hover')}
+          onMouseLeave={() => release(item.id, 'hover')}
+          onFocus={() => hold(item.id, 'focus')}
+          onBlur={(event) => {
+            const next = event.relatedTarget
+            if (next instanceof Node && event.currentTarget.contains(next)) return
+            release(item.id, 'focus')
+          }}
         >
           <YdIcon
             name={icons[item.tone ?? 'info'] ?? 'info'}
@@ -1013,7 +1122,7 @@ export const YdMessage = forwardRef<YdMessageHandle, YdMessageProps>(function Yd
             {item.title && <p className="text-sm font-semibold">{item.title}</p>}
             <div className="text-sm text-muted">{item.message}</div>
           </div>
-          {item.dismissible !== false && (
+          {(item.closable ?? item.dismissible) !== false && (
             <button
               type="button"
               className="rounded-sm p-0.5 text-subtle"
@@ -1027,5 +1136,21 @@ export const YdMessage = forwardRef<YdMessageHandle, YdMessageProps>(function Yd
       ))}
     </div>,
     target,
+  )
+  return (
+    <>
+      {inline && (
+        <YdAlert
+          tone={tone}
+          title={title}
+          dismissible={dismissible ?? closable ?? false}
+          showIcon={showIcon}
+          onDismiss={onClose}
+        >
+          {children ?? message}
+        </YdAlert>
+      )}
+      {region}
+    </>
   )
 })

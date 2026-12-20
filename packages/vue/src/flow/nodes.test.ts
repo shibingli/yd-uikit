@@ -11,11 +11,13 @@ import {
 } from '@yd-uikit/headless'
 import {
   applyWorkflowToBaklava,
+  cloneWorkflowConfig,
   createWorkflowNodeInstance,
   findIntroducedConnectionIssues,
   getWorkflowNodeConstructor,
   graphToWorkflow,
   registerWorkflowNodeTypes,
+  safeJsonStringify,
 } from './nodes'
 
 function sampleGraph(): YdWorkflowGraph {
@@ -202,6 +204,65 @@ describe('workflow Baklava conversion', () => {
     const params = first.config.params as Record<string, unknown>
     params.injected = true
     expect(second.config.params).toEqual({})
+  })
+
+  it('drops prototype-manipulating config keys while cloning', () => {
+    // JSON.parse creates own `__proto__` data properties without invoking the setter.
+    // JSON.parse 生成自有的 `__proto__` 数据属性，且不触发 setter。
+    const hostile = JSON.parse(
+      '{"__proto__":{"injected":"yes"},"safe":"kept","list":[1,{"ok":true}],"nested":{"__proto__":{"injected":"yes"},"count":2}}',
+    ) as Record<string, unknown>
+    const cloned = cloneWorkflowConfig(hostile)
+    expect(Object.getPrototypeOf(cloned)).toBe(Object.prototype)
+    expect(Object.prototype.hasOwnProperty.call(cloned, '__proto__')).toBe(false)
+    expect((cloned as { injected?: string }).injected).toBeUndefined()
+    expect(cloned.safe).toBe('kept')
+    expect(cloned.list).toEqual([1, { ok: true }])
+    const nested = cloned.nested as Record<string, unknown>
+    expect(Object.getPrototypeOf(nested)).toBe(Object.prototype)
+    expect(Object.prototype.hasOwnProperty.call(nested, '__proto__')).toBe(false)
+    expect((nested as { injected?: string }).injected).toBeUndefined()
+    expect(nested.count).toBe(2)
+
+    const reserved = JSON.parse(
+      '{"constructor":{"prototype":{"polluted":true}},"prototype":"value","normal":1}',
+    ) as Record<string, unknown>
+    const filtered = cloneWorkflowConfig(reserved)
+    expect(Object.prototype.hasOwnProperty.call(filtered, 'constructor')).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call(filtered, 'prototype')).toBe(false)
+    expect(filtered.normal).toBe(1)
+    expect((Object.prototype as { polluted?: boolean }).polluted).toBeUndefined()
+  })
+
+  it('projects cyclic host configs without throwing during load or render', () => {
+    const editor = new Editor()
+    registerWorkflowNodeTypes(editor, BUILTIN_WORKFLOW_NODES)
+    const viewModel = viewModelFor(editor)
+    const source = sampleGraph()
+    const agent = source.nodes.find((node) => node.id === 'agent')
+    if (!agent) throw new Error('agent node missing')
+    const cyclic: Record<string, unknown> = { ...agent.config, nested: { value: 1 } }
+    cyclic.self = cyclic
+    agent.config = cyclic
+
+    expect(() =>
+      applyWorkflowToBaklava(viewModel, source, BUILTIN_WORKFLOW_NODES, (definition) => definition.type),
+    ).not.toThrow()
+    const projected = graphToWorkflow(viewModel)
+    const agentProjection = projected.nodes.find((node) => node.id === 'agent')
+    // Cyclic branches are cut so the projected model remains JSON-safe.
+    // 循环分支被截断，使投影模型保持 JSON 安全。
+    expect(agentProjection?.config.prompt).toBe('分析')
+    expect(agentProjection?.config.self).toBeDefined()
+    expect(() => JSON.stringify(projected)).not.toThrow()
+
+    // Serialization stays deterministic and never throws on unsupported values.
+    // 序列化保持确定性，且遇到不支持的值也不抛出。
+    const shared = { key: 'value' }
+    expect(safeJsonStringify({ first: shared, second: shared })).toBe(
+      safeJsonStringify({ first: shared, second: shared }),
+    )
+    expect(safeJsonStringify({ value: BigInt(1) })).toBe('{"value":"bigint:1"}')
   })
 
   it('returns independent config clones even when serialization is cached', () => {

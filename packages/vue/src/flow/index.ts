@@ -21,6 +21,13 @@ export {
 } from '@yd-uikit/headless'
 export type {
   RunWorkflowOptions,
+  WorkflowScriptAudit,
+  WorkflowScriptAuditIssue,
+  WorkflowScriptEvaluateOptions,
+  WorkflowScriptFunction,
+  WorkflowScriptMode,
+  WorkflowScriptRuntime,
+  WorkflowScriptScope,
   YdWorkflowCategory,
   YdWorkflowConfigField,
   YdWorkflowEdge,

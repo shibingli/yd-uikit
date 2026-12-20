@@ -3,6 +3,14 @@
   "version": "0.2.0",
   "description": "YD-UIKit Vue 3 component suite — Tailwind CSS v4, offline icons, i18n, theming and workflow orchestration",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/shibingli/yd-uikit.git"
+  },
+  "homepage": "https://github.com/shibingli/yd-uikit#readme",
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
   "sideEffects": [
     "*.css"

@@ -2,9 +2,10 @@
  * React primitive size inheritance and disabled/read-only regression tests.
  * React 基础控件尺寸继承与禁用/只读回归测试。
  */
-import { act, createElement, type ReactElement } from 'react'
+import { act, createElement, useState, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { YdDialog } from './overlays'
 import { YdProvider } from './provider'
 import {
   YdButton,
@@ -315,5 +316,171 @@ describe('disabled and read-only controls', () => {
     })
     expect(document.querySelector('[role="listbox"]')).toBeNull()
     expect(onChange).not.toHaveBeenCalled()
+  })
+})
+
+describe('YdInput keyboard access to affix actions', () => {
+  it('keeps clear and password buttons in tab order and exposes toggle state', async () => {
+    await mount(
+      createElement(YdInput, {
+        value: 'secret',
+        type: 'password',
+        clearable: true,
+        showPasswordToggle: true,
+        onChange: () => undefined,
+      }),
+    )
+    const buttons = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('.yd-input-shell button'),
+    )
+    expect(buttons).toHaveLength(2)
+    for (const button of buttons) {
+      expect(button.hasAttribute('tabindex')).toBe(false)
+      expect(button.tabIndex).toBe(0)
+    }
+    const toggle = buttons.find((button) => button.hasAttribute('aria-pressed'))
+    expect(toggle?.getAttribute('aria-pressed')).toBe('false')
+    await act(async () => {
+      toggle?.click()
+    })
+    expect(toggle?.getAttribute('aria-pressed')).toBe('true')
+    expect(document.querySelector<HTMLInputElement>('input.yd-input')?.type).toBe('text')
+  })
+
+  it('clears with Escape only when a value exists and keeps focus in the input', async () => {
+    const onChange = vi.fn()
+    await mount(createElement(YdInput, { value: 'Ada', clearable: true, onChange }))
+    const input = document.querySelector<HTMLInputElement>('input.yd-input')
+    if (!input) throw new Error('expected input')
+    await act(async () => {
+      input.focus()
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(onChange).toHaveBeenCalledWith('')
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('ignores Escape without a value or when clearing is unavailable', async () => {
+    const emptyChange = vi.fn()
+    const readOnlyChange = vi.fn()
+    await mount(
+      createElement(
+        'div',
+        null,
+        createElement(YdInput, { value: '', clearable: true, onChange: emptyChange }),
+        createElement(YdInput, {
+          value: 'fixed',
+          clearable: true,
+          readOnly: true,
+          onChange: readOnlyChange,
+        }),
+      ),
+    )
+    const [emptyInput, readOnlyInput] = Array.from(
+      document.querySelectorAll<HTMLInputElement>('input.yd-input'),
+    )
+    await act(async () => {
+      emptyInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+      readOnlyInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(emptyChange).not.toHaveBeenCalled()
+    expect(readOnlyChange).not.toHaveBeenCalled()
+  })
+})
+
+describe('YdSelect search combobox accessibility', () => {
+  const options = [
+    { value: 'a', label: 'Alpha' },
+    { value: 'b', label: 'Beta' },
+  ]
+
+  it('renders and focuses only the named trigger combobox when multiple without search', async () => {
+    const container = await mount(
+      createElement(YdSelect, { options, multiple: true, ariaLabel: 'Assignees' }),
+    )
+    const trigger = container.querySelector<HTMLElement>('.yd-select-trigger')
+    if (!trigger) throw new Error('expected trigger')
+    await act(async () => trigger.click())
+
+    expect(document.querySelector('.yd-select-search')).toBeNull()
+    const comboboxes = Array.from(document.querySelectorAll('[role="combobox"]'))
+    expect(comboboxes).toHaveLength(1)
+    expect(comboboxes[0]).toBe(trigger)
+    expect(trigger.getAttribute('aria-label')).toBe('Assignees')
+    expect(document.activeElement).toBe(trigger)
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull()
+  })
+
+  it('names the search combobox from the field label and keeps one field-named combobox', async () => {
+    const container = await mount(
+      createElement(YdSelect, {
+        options,
+        multiple: true,
+        searchable: true,
+        ariaLabel: 'Assignees',
+      }),
+    )
+    const trigger = container.querySelector<HTMLElement>('.yd-select-trigger')
+    if (!trigger) throw new Error('expected trigger')
+    await act(async () => trigger.click())
+
+    const search = document.querySelector<HTMLInputElement>('.yd-select-search input')
+    expect(search?.getAttribute('aria-label')).toContain('Assignees')
+    const fieldNamed = Array.from(document.querySelectorAll('[role="combobox"]')).filter(
+      (element) => element.getAttribute('aria-label') === 'Assignees',
+    )
+    expect(fieldNamed).toHaveLength(1)
+    expect(fieldNamed[0]).toBe(trigger)
+  })
+})
+
+function StackedSelectOverlay() {
+  const [dialogOpen, setDialogOpen] = useState(false)
+  return createElement(
+    'div',
+    null,
+    createElement(YdSelect, {
+      options: [{ value: 'a', label: 'Alpha' }],
+      multiple: true,
+      searchable: true,
+      ariaLabel: 'Assignees',
+    }),
+    createElement(
+      'button',
+      { id: 'open-overlay', type: 'button', onClick: () => setDialogOpen(true) },
+      'Open dialog',
+    ),
+    createElement(YdDialog, {
+      open: dialogOpen,
+      onOpenChange: setDialogOpen,
+      title: 'Above',
+      children: 'Dialog body',
+    }),
+  )
+}
+
+describe('YdSelect stacked Escape handling', () => {
+  it('lets the dialog consume the first Escape and keeps the select open', async () => {
+    const container = await mount(createElement(StackedSelectOverlay))
+    const trigger = container.querySelector<HTMLElement>('.yd-select-trigger')
+    if (!trigger) throw new Error('expected trigger')
+    await act(async () => trigger.click())
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull()
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#open-overlay')?.click()
+    })
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull()
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.querySelector('[role="listbox"]')).toBeNull()
   })
 })

@@ -329,6 +329,22 @@
   opacity: 1;
 }
 
+.yd-flow-minimap-edge {
+  stroke: var(--color-border-strong);
+  stroke-width: 0.75;
+  opacity: 0.55;
+}
+
+.yd-flow-minimap-edge[data-selected='true'] {
+  stroke: var(--color-primary);
+  stroke-width: 1;
+  opacity: 1;
+}
+
+.yd-flow-minimap-edge[data-animated='true'] {
+  stroke-dasharray: 2 2;
+}
+
 .yd-flow-minimap-viewport {
   fill: var(--color-primary);
   fill-opacity: 0.12;
@@ -749,6 +765,11 @@
   color: var(--color-warning);
 }
 
+p.yd-flow-issue {
+  margin: 0;
+  cursor: default;
+}
+
 .yd-flow-issue:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 1px;
@@ -784,6 +805,11 @@
   border-radius: var(--radius-overlay);
   background: var(--color-surface);
   box-shadow: var(--shadow-overlay);
+}
+
+.yd-flow-node-menu .yd-menu-item:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
 }
 
 /* Read-only still allows panning/zooming; only editing is blocked. | 只读仍允许平移/缩放，仅禁止编辑。 */

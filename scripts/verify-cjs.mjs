@@ -3,17 +3,29 @@ import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 /*
- * CommonJS smoke test for every published package entry. The consumer directory only links
- * the YD packages, then `require`s them by package name so `exports.require`, the
- * `dist/cjs/package.json` marker and the `.cjs` entry files are all exercised.
- * 对全部发布入口做 CommonJS 冒烟：消费目录只链接 YD 各包，再按包名 `require`，
- * 从而覆盖 `exports.require`、`dist/cjs/package.json` 标记与 `.cjs` 入口文件。
+ * CommonJS smoke test for every published package entry and stylesheet export. The consumer
+ * directory only links the YD packages, then `require`s them by package name so
+ * `exports.require`, the `dist/cjs/package.json` marker and the `.cjs` entry files are all
+ * exercised. Stylesheet exports are resolved (not loaded) to prove the published paths exist.
+ * 对全部发布入口与样式导出做 CommonJS 冒烟：消费目录只链接 YD 各包，再按包名 `require`，
+ * 从而覆盖 `exports.require`、`dist/cjs/package.json` 标记与 `.cjs` 入口文件；
+ * 样式导出只解析不加载，用于证明发布路径存在。
  */
 const entries = [
   {
     specifier: '@yd-uikit/headless',
     file: 'dist/cjs/index.js',
     exports: ['createVirtualizer', 'createI18nController', 'runWorkflowGraph'],
+  },
+  {
+    specifier: '@yd-uikit/headless/script',
+    file: 'dist/cjs/script/index.js',
+    exports: ['auditWorkflowScript', 'createQuickJsWorkflowRuntime', 'WorkflowScriptError'],
+  },
+  {
+    specifier: '@yd-uikit/headless/script/go',
+    file: 'dist/cjs/script/go.js',
+    exports: ['createGoWorkflowRuntime'],
   },
   {
     specifier: '@yd-uikit/icons',
@@ -66,6 +78,23 @@ const entries = [
     file: 'dist/markdown.cjs',
     exports: ['renderMarkdown'],
   },
+  {
+    specifier: '@yd-uikit/react/flow',
+    file: 'dist/flow.cjs',
+    exports: ['YdWorkflowDesigner'],
+  },
+]
+
+const stylesheets = [
+  { specifier: '@yd-uikit/tokens/theme.css', file: 'src/theme.css' },
+  { specifier: '@yd-uikit/tokens/base.css', file: 'src/base.css' },
+  { specifier: '@yd-uikit/tokens/components.css', file: 'src/components.css' },
+  { specifier: '@yd-uikit/vue/style.css', file: 'dist/style.css' },
+  { specifier: '@yd-uikit/vue/markdown.css', file: 'dist/markdown.css' },
+  { specifier: '@yd-uikit/vue/flow.css', file: 'dist/flow.css' },
+  { specifier: '@yd-uikit/react/style.css', file: 'dist/style.css' },
+  { specifier: '@yd-uikit/react/markdown.css', file: 'dist/markdown.css' },
+  { specifier: '@yd-uikit/react/flow.css', file: 'dist/flow.css' },
 ]
 
 const packages = ['headless', 'icons', 'tokens', 'vue', 'react']
@@ -95,6 +124,7 @@ if (${blocksBaklava}) {
   }
 }
 const checks = ${JSON.stringify(entries)}
+const stylesheets = ${JSON.stringify(stylesheets)}
 const failures = []
 for (const check of checks) {
   let loaded
@@ -112,11 +142,25 @@ for (const check of checks) {
     if (!(name in loaded)) failures.push(check.specifier + ': missing export ' + name)
   }
 }
+for (const asset of stylesheets) {
+  try {
+    const resolved = require.resolve(asset.specifier).replace(/\\\\/g, '/')
+    if (!resolved.endsWith(asset.file)) {
+      failures.push(asset.specifier + ': resolved to ' + resolved + ' instead of ' + asset.file)
+    }
+  } catch (error) {
+    failures.push(asset.specifier + ': resolve failed: ' + (error && error.message ? error.message : error))
+  }
+}
+const reactCore = require('@yd-uikit/react')
+if ('YdWorkflowDesigner' in reactCore) {
+  failures.push('@yd-uikit/react: core must not export the workflow designer')
+}
 if (failures.length > 0) {
   for (const failure of failures) console.error(failure)
   process.exit(1)
 }
-console.log('cjs: required ' + checks.length + ' entries')
+console.log('cjs: required ' + checks.length + ' entries and resolved ' + stylesheets.length + ' stylesheets')
 `,
 )
 
@@ -130,6 +174,7 @@ if (result.status !== 0) {
   process.exit(1)
 }
 console.log(result.stdout.trim())
+console.log(`cjs: Node require passed for ${entries.map((entry) => entry.specifier).join(', ')}`)
 console.log(
-  `cjs: Node require passed for ${entries.map((entry) => entry.specifier).join(', ')}`,
+  `cjs: stylesheet exports resolved for ${stylesheets.map((entry) => entry.specifier).join(', ')}`,
 )

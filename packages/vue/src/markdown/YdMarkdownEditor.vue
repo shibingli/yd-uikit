@@ -4,7 +4,7 @@ import { vYdStyle } from '@/directives/ydStyle'
  * Markdown editor with toolbar, split preview, KaTeX formula dialog and full screen.
  * Markdown 编辑器，提供工具栏、分栏预览、KaTeX 公式对话框与全屏。
  */
-import { computed, onBeforeUnmount, ref, useId, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { useYdI18n } from '../config'
 import YdButton from '../components/primitives/YdButton/YdButton.vue'
 import YdDialog from '../components/overlays/YdDialog/YdDialog.vue'
@@ -14,6 +14,12 @@ import YdMarkdownRenderer from './YdMarkdownRenderer.vue'
 import { countMarkdownWords } from './renderer'
 
 type EditorMode = 'edit' | 'split' | 'preview'
+type HistoryOrigin = 'typing' | 'action'
+
+const HISTORY_LIMIT = 50
+// Consecutive typing within this window collapses into one undo step.
+// 该时间窗内的连续输入合并为一次撤销步骤。
+const TYPING_BURST_MS = 700
 
 const props = withDefaults(
   defineProps<{
@@ -59,6 +65,9 @@ const fullscreen = ref(false)
 const formulaOpen = ref(false)
 const formulaValue = ref('')
 const formulaBlock = ref(false)
+const past = ref<string[]>([])
+const future = ref<string[]>([])
+let lastTypingAt = 0
 
 watch(
   () => props.mode,
@@ -96,20 +105,71 @@ const toolbar = computed(() => [
   { action: 'hr', icon: 'minus', label: t('markdown.horizontal_rule') },
 ])
 
+function recordHistory(origin: HistoryOrigin): void {
+  const now = Date.now()
+  const shouldRecord = origin === 'action' || now - lastTypingAt > TYPING_BURST_MS
+  lastTypingAt = origin === 'typing' ? now : 0
+  if (shouldRecord) {
+    past.value = [...past.value, model.value].slice(-HISTORY_LIMIT)
+    future.value = []
+    return
+  }
+  if (future.value.length > 0) future.value = []
+}
+
+function commitValue(next: string, origin: HistoryOrigin): void {
+  recordHistory(origin)
+  model.value = next
+  emit('change', next)
+}
+
+function restoreCursor(value: string, position: number): void {
+  const textarea = textareaRef.value
+  if (!textarea) return
+  void nextTick(() => {
+    if (textareaRef.value !== textarea) return
+    const cursor = Math.min(position, value.length)
+    textarea.focus()
+    textarea.setSelectionRange(cursor, cursor)
+  })
+}
+
+function undo(): void {
+  if (props.disabled || props.readonly || past.value.length === 0) return
+  const position = textareaRef.value?.selectionStart ?? model.value.length
+  const previous = past.value[past.value.length - 1]
+  past.value = past.value.slice(0, -1)
+  future.value = [...future.value, model.value].slice(-HISTORY_LIMIT)
+  lastTypingAt = 0
+  model.value = previous
+  emit('change', previous)
+  restoreCursor(previous, position)
+}
+
+function redo(): void {
+  if (props.disabled || props.readonly || future.value.length === 0) return
+  const position = textareaRef.value?.selectionStart ?? model.value.length
+  const next = future.value[future.value.length - 1]
+  past.value = [...past.value, model.value].slice(-HISTORY_LIMIT)
+  future.value = future.value.slice(0, -1)
+  lastTypingAt = 0
+  model.value = next
+  emit('change', next)
+  restoreCursor(next, position)
+}
+
 function insertText(before: string, after = '', placeholder = ''): void {
   if (props.disabled || props.readonly) return
   const textarea = textareaRef.value
   if (!textarea) {
-    model.value += `${before}${placeholder}${after}`
-    emit('change', model.value)
+    commitValue(`${model.value}${before}${placeholder}${after}`, 'action')
     return
   }
   const start = textarea.selectionStart
   const end = textarea.selectionEnd
   const selected = model.value.slice(start, end) || placeholder
   const next = `${model.value.slice(0, start)}${before}${selected}${after}${model.value.slice(end)}`
-  model.value = next
-  emit('change', next)
+  commitValue(next, 'action')
   requestAnimationFrame(() => {
     textarea.focus()
     const selectionStart = start + before.length
@@ -130,8 +190,7 @@ function prefixLines(prefix: string): void {
     .map((line) => `${prefix}${line}`)
     .join('\n')
   const next = `${model.value.slice(0, lineStart)}${nextSelection}${model.value.slice(end)}`
-  model.value = next
-  emit('change', next)
+  commitValue(next, 'action')
   requestAnimationFrame(() => {
     textarea.focus()
     textarea.setSelectionRange(lineStart, lineStart + nextSelection.length)
@@ -146,8 +205,7 @@ function insertBlock(text: string): void {
   const before = model.value.slice(0, start)
   const needsLeading = before.length > 0 && !before.endsWith('\n') ? '\n' : ''
   const next = `${before}${needsLeading}${text}\n${model.value.slice(start)}`
-  model.value = next
-  emit('change', next)
+  commitValue(next, 'action')
   requestAnimationFrame(() => {
     textarea.focus()
     const cursor = start + needsLeading.length + text.length + 1
@@ -230,13 +288,21 @@ let tabReleased = false
 
 function onKeydown(event: KeyboardEvent): void {
   const mod = event.ctrlKey || event.metaKey
-  if (mod && event.key.toLowerCase() === 'b') {
+  const key = event.key.toLowerCase()
+  if (mod && key === 'z') {
+    event.preventDefault()
+    if (event.shiftKey) redo()
+    else undo()
+  } else if (mod && key === 'y') {
+    event.preventDefault()
+    redo()
+  } else if (mod && key === 'b') {
     event.preventDefault()
     runAction('bold')
-  } else if (mod && event.key.toLowerCase() === 'i') {
+  } else if (mod && key === 'i') {
     event.preventDefault()
     runAction('italic')
-  } else if (mod && event.key.toLowerCase() === 'k') {
+  } else if (mod && key === 'k') {
     event.preventDefault()
     runAction('link')
   } else if (mod && event.key === 'Enter') {
@@ -264,9 +330,9 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 function onInput(event: Event): void {
+  if (props.disabled || props.readonly) return
   const value = (event.target as HTMLTextAreaElement).value
-  model.value = value
-  emit('change', value)
+  commitValue(value, 'typing')
 }
 
 function onEscapeDialog(event: Event): void {
@@ -295,7 +361,12 @@ defineExpose({ focus: () => textareaRef.value?.focus() })
     v-yd-style="fullscreen ? undefined : { height, minHeight }"
     @keydown="onEscapeDialog"
   >
-    <div v-if="showToolbar" class="yd-md-toolbar" role="toolbar" :aria-label="t('markdown.toolbar')">
+    <div
+      v-if="showToolbar"
+      class="yd-md-toolbar"
+      role="toolbar"
+      :aria-label="t('markdown.toolbar')"
+    >
       <YdButton
         v-for="item in toolbar"
         :key="item.action"
@@ -310,6 +381,30 @@ defineExpose({ focus: () => textareaRef.value?.focus() })
         :disabled="disabled || readonly"
         @click="runAction(item.action)"
       />
+      <YdButton
+        variant="ghost"
+        tone="neutral"
+        size="sm"
+        :icon-size="16"
+        icon-only
+        icon="undo-2"
+        :title="t('markdown.undo')"
+        :aria-label="t('markdown.undo')"
+        :disabled="disabled || readonly || past.length === 0"
+        @click="undo"
+      />
+      <YdButton
+        variant="ghost"
+        tone="neutral"
+        size="sm"
+        :icon-size="16"
+        icon-only
+        icon="redo-2"
+        :title="t('markdown.redo')"
+        :aria-label="t('markdown.redo')"
+        :disabled="disabled || readonly || future.length === 0"
+        @click="redo"
+      />
       <span class="mx-1 h-5 w-px bg-border" aria-hidden="true" />
       <YdButton
         variant="ghost"
@@ -320,6 +415,7 @@ defineExpose({ focus: () => textareaRef.value?.focus() })
         icon="pencil"
         :title="t('markdown.edit')"
         :aria-label="t('markdown.edit')"
+        :aria-pressed="mode === 'edit'"
         @click="setMode('edit')"
       />
       <YdButton
@@ -331,6 +427,7 @@ defineExpose({ focus: () => textareaRef.value?.focus() })
         icon="columns-3"
         :title="t('markdown.split')"
         :aria-label="t('markdown.split')"
+        :aria-pressed="mode === 'split'"
         @click="setMode('split')"
       />
       <YdButton
@@ -342,6 +439,7 @@ defineExpose({ focus: () => textareaRef.value?.focus() })
         icon="eye"
         :title="t('markdown.preview')"
         :aria-label="t('markdown.preview')"
+        :aria-pressed="mode === 'preview'"
         @click="setMode('preview')"
       />
       <span class="ml-auto" />
@@ -355,6 +453,7 @@ defineExpose({ focus: () => textareaRef.value?.focus() })
         :icon="fullscreen ? 'minimize-2' : 'maximize-2'"
         :title="fullscreen ? t('markdown.exit_fullscreen') : t('markdown.fullscreen')"
         :aria-label="fullscreen ? t('markdown.exit_fullscreen') : t('markdown.fullscreen')"
+        :aria-pressed="fullscreen"
         @click="toggleFullscreen"
       />
     </div>
@@ -376,7 +475,12 @@ defineExpose({ focus: () => textareaRef.value?.focus() })
         @input="onInput"
         @keydown="onKeydown"
       />
-      <div v-if="mode !== 'edit'" class="yd-md-preview" :aria-label="t('markdown.preview_aria')" role="region">
+      <div
+        v-if="mode !== 'edit'"
+        class="yd-md-preview"
+        :aria-label="t('markdown.preview_aria')"
+        role="region"
+      >
         <YdMarkdownRenderer v-if="model" :source="model" />
         <p v-else class="text-sm text-subtle">{{ t('markdown.empty_preview') }}</p>
       </div>

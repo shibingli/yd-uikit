@@ -139,3 +139,44 @@ describe('YdTransfer virtualization', () => {
     wrapper.unmount()
   })
 })
+
+describe('YdTransfer select-all accessibility', () => {
+  it('gives the two select-all checkboxes distinct names with pane titles', async () => {
+    const wrapper = mount(YdTransfer, {
+      props: {
+        items: makeItems(3),
+        modelValue: [],
+        titles: ['Available projects', 'Chosen projects'],
+      },
+    })
+    await flush()
+
+    const labels = wrapper
+      .findAll('input[type="checkbox"][aria-label]')
+      .map((input) => input.attributes('aria-label'))
+    expect(labels).toEqual([
+      '全选 · Available projects',
+      '全选 · Chosen projects',
+    ])
+    expect(new Set(labels).size).toBe(2)
+    wrapper.unmount()
+  })
+
+  it('keeps the source select-all unchecked when no row is selectable', async () => {
+    const wrapper = mount(YdTransfer, {
+      props: {
+        items: [{ value: 'locked', label: 'Locked', disabled: true }],
+        modelValue: [],
+      },
+    })
+    await flush()
+
+    const sourceInput = wrapper.findAll('section')[0].find('input[type="checkbox"]')
+    const sourceCheckbox = sourceInput.element as HTMLInputElement
+    expect(sourceCheckbox.checked).toBe(false)
+    expect(sourceCheckbox.indeterminate).toBe(false)
+    // Zero selectable rows also disable the control so it cannot report a checked empty set. | 零可选行时同时禁用控件，避免报告已勾选的空集合。
+    expect(sourceCheckbox.disabled).toBe(true)
+    wrapper.unmount()
+  })
+})

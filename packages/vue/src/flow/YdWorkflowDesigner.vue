@@ -15,6 +15,8 @@ import {
   runWorkflowGraph,
   serializeWorkflowGraph,
   validateWorkflowGraph,
+  type WorkflowScriptFunction,
+  type WorkflowScriptRuntime,
   type YdWorkflowArrowMode,
   type YdWorkflowExecutor,
   type YdWorkflowGraph,
@@ -26,8 +28,6 @@ import {
 import {
   BaklavaEditor,
   CLEAR_HISTORY_COMMAND,
-  REDO_COMMAND,
-  UNDO_COMMAND,
   ZOOM_TO_FIT_GRAPH_COMMAND,
   useBaklava,
 } from 'baklavajs/dist/esm/index.js'
@@ -45,9 +45,11 @@ import YdConfirmDialog from '../components/feedback/YdConfirmDialog/YdConfirmDia
 import {
   applyWorkflowToBaklava,
   checkWorkflowConnection,
+  cloneWorkflowConfig,
   createWorkflowNodeInstance,
   graphToWorkflow,
   registerWorkflowNodeTypes,
+  safeJsonStringify,
   selectedWorkflowNode,
   workflowNodeSnapshot,
   type WorkflowConnection,
@@ -60,20 +62,43 @@ const props = withDefaults(
     modelValue?: YdWorkflowGraph
     definitions?: YdWorkflowNodeDefinition[]
     executor?: YdWorkflowExecutor
+    /** Opt-in sandbox runtime for `javascript` condition/loop modes. | 可选的 `javascript` 条件/循环沙箱运行时。 */
+    scriptRuntime?: WorkflowScriptRuntime
+    /** Explicit synchronous host functions exposed to scripts. | 暴露给脚本的显式同步宿主函数。 */
+    scriptFunctions?: Record<string, WorkflowScriptFunction>
+    /** Per-evaluation time cap in milliseconds. | 单次脚本求值时间上限（毫秒）。 */
+    scriptTimeoutMs?: number
+    /** Per-evaluation memory cap in MiB. | 单次脚本求值内存上限（MiB）。 */
+    scriptMemoryLimitMb?: number
     readonly?: boolean
     height?: string
     showPalette?: boolean
     showInspector?: boolean
+    /** Shows the overview minimap; the toolbar toggle still controls it at runtime. | 显示概览迷你地图；运行时仍可用工具栏按钮切换。 */
+    showMinimap?: boolean
+    /**
+     * Controlled canvas viewport in screen pixels: `x`/`y` translate the graph and `scale` zooms.
+     * Use `update:viewport` or `viewport-change` to persist user navigation.
+     * 受控画布视口（屏幕像素）：`x`/`y` 平移图，`scale` 缩放。
+     * 通过 `update:viewport` 或 `viewport-change` 持久化用户导航。
+     */
+    viewport?: { scale: number; x: number; y: number }
     ariaLabel?: string
   }>(),
   {
     modelValue: undefined,
     definitions: undefined,
     executor: undefined,
+    scriptRuntime: undefined,
+    scriptFunctions: undefined,
+    scriptTimeoutMs: undefined,
+    scriptMemoryLimitMb: undefined,
     readonly: false,
     height: '42rem',
     showPalette: true,
     showInspector: true,
+    showMinimap: true,
+    viewport: undefined,
     ariaLabel: undefined,
   },
 )
@@ -89,6 +114,9 @@ const emit = defineEmits<{
   'import-error': [message: string]
   /** Non-blocking load warnings (unknown nodes, rejected connections). | 非阻断加载警告（未知节点、被拒连线）。 */
   'import-warning': [warnings: string[]]
+  /** Emitted with the screen-pixel viewport whenever panning, zooming or minimap navigation changes it. | 平移、缩放或迷你地图导航改变视口时以屏幕像素视口发出。 */
+  'update:viewport': [viewport: { scale: number; x: number; y: number }]
+  'viewport-change': [viewport: { scale: number; x: number; y: number }]
 }>()
 
 const { t } = useYdI18n()
@@ -136,11 +164,453 @@ let loadingModel = false
 let graphDirty = false
 let lastCommittedName = ''
 let lastLayoutSignature = ''
+// Undo history is bounded so long editing sessions stay predictable.
+// 撤销历史有上限，使长时间编辑保持可预期。
+const HISTORY_LIMIT = 50
+const HISTORY_COALESCE_MS = 800
+// Minimap geometry mirrors the React designer: fixed SVG size and padding, screen-pixel viewport.
+// 迷你地图几何与 React 设计器一致：固定 SVG 尺寸与留白、屏幕像素视口。
+const MINIMAP_WIDTH = 168
+const MINIMAP_HEIGHT = 112
+const MINIMAP_PADDING = 10
+const FALLBACK_CANVAS_WIDTH = 800
+const FALLBACK_CANVAS_HEIGHT = 600
+const MAX_NODE_COORDINATE = 1e6
+const MAX_PANNING = 1e6
+const MIN_ZOOM = 0.25
+const MAX_ZOOM = 2
+const NODE_WIDTH = 240
+const NODE_HEIGHT = 96
+let undoStack: YdWorkflowGraph[] = []
+let redoStack: YdWorkflowGraph[] = []
+let lastHistoryKey: string | null = null
+let lastHistoryAt = 0
+let pendingConnectionSnapshot: YdWorkflowGraph | null = null
+// A rejected connection rolls back through remove events that must not become undo steps.
+// 被拒连线通过移除事件回滚，这些事件不得成为撤销步骤。
+let suppressHistoryWrites = false
+// Removing a node also removes its connections; those belong to the node's own undo step.
+// 移除节点会连带移除连线；这些连线属于节点自身的一步撤销。
+let suppressConnectionHistory = false
+const undoCount = ref(0)
+const redoCount = ref(0)
+// Node drags are tracked from pointer-down until the window-level pointer-up.
+// 从指针按下到 window 级指针抬起期间跟踪节点拖拽。
+let dragState: {
+  pointerId: number
+  snapshot: YdWorkflowGraph
+  fingerprint: string
+  moved: boolean
+} | null = null
 // External model sync is coalesced into one deferred signature pass. | 外部模型同步合并为一次延迟签名。
 let externalCheckQueued = false
 let externalCheckOwned = false
 let lastEmittedModel: YdWorkflowGraph | null = null
 let disposed = false
+
+interface WorkflowViewport {
+  scale: number
+  x: number
+  y: number
+}
+
+interface MinimapGeometry {
+  minX: number
+  minY: number
+  scale: number
+  offsetX: number
+  offsetY: number
+  viewX: number
+  viewY: number
+  viewWidth: number
+  viewHeight: number
+}
+
+interface MinimapNodeView {
+  id: string
+  x: number
+  y: number
+  width: number
+  height: number
+  selected: boolean
+}
+
+interface MinimapEdgeView {
+  id: string
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  selected: boolean
+  animated: boolean
+}
+
+const canvasSize = ref({ width: 0, height: 0 })
+const minimapVisible = ref(props.showMinimap)
+let resizeObserver: ResizeObserver | null = null
+let minimapDragCleanup: (() => void) | null = null
+// Last viewport represented in Baklava; used to drop echoes from controlled props.
+// 最近一次体现在 Baklava 中的视口；用于丢弃受控属性的回声。
+let lastViewport: WorkflowViewport = { scale: 1, x: 0, y: 0 }
+
+/** Clamps a node coordinate to the finite designer range. | 将节点坐标钳制到有限的设计器范围。 */
+function sanitizeCoordinate(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0
+  return Math.min(MAX_NODE_COORDINATE, Math.max(-MAX_NODE_COORDINATE, value))
+}
+
+/** Clamps Baklava panning so extreme navigation never overflows. | 钳制 Baklava 平移量，避免极端导航溢出。 */
+function clampPanning(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  return Math.min(MAX_PANNING, Math.max(-MAX_PANNING, value))
+}
+
+function sanitizeScale(value: unknown, fallback: number): number {
+  const scale = typeof value === 'number' && Number.isFinite(value) ? value : fallback
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, scale))
+}
+
+/** Sanitises host viewport values so NaN/Infinity never reach Baklava or the DOM. | 清洗宿主视口值，NaN/Infinity 不会进入 Baklava 或 DOM。 */
+function sanitizeViewport(
+  value: Partial<WorkflowViewport> | null | undefined,
+  fallback: WorkflowViewport,
+): WorkflowViewport {
+  return {
+    scale: sanitizeScale(value?.scale, fallback.scale),
+    x:
+      typeof value?.x === 'number' && Number.isFinite(value.x)
+        ? Math.min(MAX_PANNING * MAX_ZOOM, Math.max(-MAX_PANNING * MAX_ZOOM, value.x))
+        : fallback.x,
+    y:
+      typeof value?.y === 'number' && Number.isFinite(value.y)
+        ? Math.min(MAX_PANNING * MAX_ZOOM, Math.max(-MAX_PANNING * MAX_ZOOM, value.y))
+        : fallback.y,
+  }
+}
+
+function sameViewport(left: WorkflowViewport, right: WorkflowViewport): boolean {
+  return (
+    Math.abs(left.scale - right.scale) < 0.0001 &&
+    Math.abs(left.x - right.x) < 0.0001 &&
+    Math.abs(left.y - right.y) < 0.0001
+  )
+}
+
+/** Reads Baklava scaling/panning as screen-pixel translation. | 将 Baklava 缩放/平移读取为屏幕像素位移。 */
+function readViewport(): WorkflowViewport {
+  const scale = sanitizeScale(graph.scaling, 1)
+  const panning = graph.panning
+  const x = typeof panning?.x === 'number' ? clampPanning(panning.x) : 0
+  const y = typeof panning?.y === 'number' ? clampPanning(panning.y) : 0
+  return { scale, x: x * scale, y: y * scale }
+}
+
+/** Applies a screen-pixel viewport to Baklava and returns the sanitised result. | 将屏幕像素视口应用到 Baklava 并返回清洗后的结果。 */
+function applyViewport(next: WorkflowViewport): WorkflowViewport {
+  const scale = sanitizeScale(next.scale, sanitizeScale(graph.scaling, 1))
+  const panningX = clampPanning(next.x / scale)
+  const panningY = clampPanning(next.y / scale)
+  graph.scaling = scale
+  graph.panning = { x: panningX, y: panningY }
+  return { scale, x: panningX * scale, y: panningY * scale }
+}
+
+function canvasMetrics(): { width: number; height: number } {
+  const rect = canvasRef.value?.getBoundingClientRect()
+  if (rect && rect.width > 0 && rect.height > 0) {
+    return { width: rect.width, height: rect.height }
+  }
+  if (canvasSize.value.width > 0 && canvasSize.value.height > 0) return { ...canvasSize.value }
+  return { width: FALLBACK_CANVAS_WIDTH, height: FALLBACK_CANVAS_HEIGHT }
+}
+
+function measureCanvas(): void {
+  const rect = canvasRef.value?.getBoundingClientRect()
+  const width = rect ? Math.max(0, Math.round(rect.width)) : 0
+  const height = rect ? Math.max(0, Math.round(rect.height)) : 0
+  if (width === canvasSize.value.width && height === canvasSize.value.height) return
+  canvasSize.value = { width, height }
+}
+
+/** Rendered rectangle for one node, using its resized width when present. | 单个节点的渲染矩形；存在缩放宽度时优先使用。 */
+function nodeRect(node: WorkflowNodeInstance): {
+  x: number
+  y: number
+  width: number
+  height: number
+} {
+  const rawWidth = typeof node.width === 'number' && Number.isFinite(node.width) ? node.width : NODE_WIDTH
+  return {
+    x: sanitizeCoordinate(node.position?.x),
+    y: sanitizeCoordinate(node.position?.y),
+    width: Math.min(MAX_NODE_COORDINATE, Math.max(1, rawWidth)),
+    height: NODE_HEIGHT,
+  }
+}
+
+function connectionEndpointNode(
+  connection: WorkflowConnection,
+  side: 'from' | 'to',
+): WorkflowNodeInstance | null {
+  const intf = side === 'from' ? connection.from : connection.to
+  const portsKey = side === 'from' ? 'outputs' : 'inputs'
+  // Resolve by interface identity first: ids may be replaced after construction.
+  // 优先按接口对象身份解析：ID 可能在构造后被替换。
+  for (const raw of graph.nodes) {
+    const node = raw as WorkflowNodeInstance
+    const ports: unknown[] = Object.values(node[portsKey])
+    if (ports.includes(intf)) return node
+  }
+  const fallback = graph.findNodeById(intf.nodeId) as WorkflowNodeInstance | undefined
+  return fallback ?? null
+}
+
+/*
+ * Minimap geometry is computed in SVG pixels so node rects, edges and the viewport
+ * rectangle share one mapping. Click handlers invert the same mapping.
+ * 迷你地图几何以 SVG 像素计算，节点矩形、连线与视口矩形共用同一映射；
+ * 点击处理器按同一映射反算图坐标。
+ */
+const minimapGeometry = computed<MinimapGeometry | null>(() => {
+  const nodes = graph.nodes as WorkflowNodeInstance[]
+  if (nodes.length === 0) return null
+  let minX = Number.POSITIVE_INFINITY
+  let minY = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+  for (const node of nodes) {
+    const rect = nodeRect(node)
+    minX = Math.min(minX, rect.x)
+    minY = Math.min(minY, rect.y)
+    maxX = Math.max(maxX, rect.x + rect.width)
+    maxY = Math.max(maxY, rect.y + rect.height)
+  }
+  const contentWidth = Math.max(1, maxX - minX)
+  const contentHeight = Math.max(1, maxY - minY)
+  const innerWidth = MINIMAP_WIDTH - MINIMAP_PADDING * 2
+  const innerHeight = MINIMAP_HEIGHT - MINIMAP_PADDING * 2
+  const scale = Math.min(innerWidth / contentWidth, innerHeight / contentHeight)
+  const offsetX = (MINIMAP_WIDTH - contentWidth * scale) / 2
+  const offsetY = (MINIMAP_HEIGHT - contentHeight * scale) / 2
+  const { width, height } = canvasMetrics()
+  const viewport = readViewport()
+  return {
+    minX,
+    minY,
+    scale,
+    offsetX,
+    offsetY,
+    viewX: -viewport.x / viewport.scale,
+    viewY: -viewport.y / viewport.scale,
+    viewWidth: width / viewport.scale,
+    viewHeight: height / viewport.scale,
+  }
+})
+
+const minimapNodes = computed<MinimapNodeView[]>(() => {
+  const geometry = minimapGeometry.value
+  if (!geometry) return []
+  const selectedIds = new Set(graph.selectedNodes.map((node) => node.id))
+  return (graph.nodes as WorkflowNodeInstance[]).map((node) => {
+    const rect = nodeRect(node)
+    return {
+      id: node.id,
+      x: geometry.offsetX + (rect.x - geometry.minX) * geometry.scale,
+      y: geometry.offsetY + (rect.y - geometry.minY) * geometry.scale,
+      width: Math.max(2, rect.width * geometry.scale),
+      height: Math.max(2, rect.height * geometry.scale),
+      selected: selectedIds.has(node.id),
+    }
+  })
+})
+
+const minimapEdges = computed<MinimapEdgeView[]>(() => {
+  const geometry = minimapGeometry.value
+  if (!geometry) return []
+  const edges: MinimapEdgeView[] = []
+  for (const connection of graph.connections) {
+    const source = connectionEndpointNode(connection as WorkflowConnection, 'from')
+    const target = connectionEndpointNode(connection as WorkflowConnection, 'to')
+    if (!source || !target) continue
+    const sourceRect = nodeRect(source)
+    const targetRect = nodeRect(target)
+    const setting = edgeSetting(connection.id)
+    edges.push({
+      id: connection.id,
+      x1: geometry.offsetX + (sourceRect.x + sourceRect.width - geometry.minX) * geometry.scale,
+      y1:
+        geometry.offsetY +
+        (sourceRect.y + sourceRect.height / 2 - geometry.minY) * geometry.scale,
+      x2: geometry.offsetX + (targetRect.x - geometry.minX) * geometry.scale,
+      y2:
+        geometry.offsetY +
+        (targetRect.y + targetRect.height / 2 - geometry.minY) * geometry.scale,
+      selected: selectedEdgeId.value === connection.id,
+      animated: setting.animated,
+    })
+  }
+  return edges
+})
+
+const minimapViewport = computed<{ x: number; y: number; width: number; height: number } | null>(() => {
+  const geometry = minimapGeometry.value
+  if (!geometry) return null
+  return {
+    x: geometry.offsetX + (geometry.viewX - geometry.minX) * geometry.scale,
+    y: geometry.offsetY + (geometry.viewY - geometry.minY) * geometry.scale,
+    width: Math.max(2, geometry.viewWidth * geometry.scale),
+    height: Math.max(2, geometry.viewHeight * geometry.scale),
+  }
+})
+
+/** Maps a minimap-local client point to graph coordinates. | 将迷你地图局部客户端点映射为图坐标。 */
+function minimapGraphPoint(
+  svg: SVGSVGElement,
+  clientX: number,
+  clientY: number,
+): { x: number; y: number } | null {
+  const geometry = minimapGeometry.value
+  if (!geometry) return null
+  const rect = svg.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return null
+  const localX = (clientX - rect.left) * (MINIMAP_WIDTH / rect.width)
+  const localY = (clientY - rect.top) * (MINIMAP_HEIGHT / rect.height)
+  const x = geometry.minX + (localX - geometry.offsetX) / geometry.scale
+  const y = geometry.minY + (localY - geometry.offsetY) / geometry.scale
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+  return { x, y }
+}
+
+/** Centres the viewport on a graph point without changing zoom. | 在不改变缩放的情况下将视口居中到图坐标点。 */
+function centerViewportAt(x: number, y: number): void {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return
+  const { width, height } = canvasMetrics()
+  const scale = sanitizeScale(graph.scaling, 1)
+  applyViewport({
+    scale,
+    x: width / 2 - x * scale,
+    y: height / 2 - y * scale,
+  })
+}
+
+/** Centres on the bounding box of all nodes for keyboard activation. | 键盘激活时居中到全部节点的边界框。 */
+function centerViewportOnContent(): void {
+  const nodes = graph.nodes as WorkflowNodeInstance[]
+  if (nodes.length === 0) return
+  let minX = Number.POSITIVE_INFINITY
+  let minY = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+  for (const node of nodes) {
+    const rect = nodeRect(node)
+    minX = Math.min(minX, rect.x)
+    minY = Math.min(minY, rect.y)
+    maxX = Math.max(maxX, rect.x + rect.width)
+    maxY = Math.max(maxY, rect.y + rect.height)
+  }
+  centerViewportAt((minX + maxX) / 2, (minY + maxY) / 2)
+}
+
+function removeMinimapDragListeners(): void {
+  minimapDragCleanup?.()
+  minimapDragCleanup = null
+}
+
+function onMinimapPointerDown(event: PointerEvent): void {
+  if (typeof event.button === 'number' && event.button !== 0) return
+  event.preventDefault()
+  event.stopPropagation()
+  const svg = event.currentTarget
+  if (!(svg instanceof SVGSVGElement)) return
+  const point = minimapGraphPoint(svg, event.clientX, event.clientY)
+  if (!point) return
+  const pointerId = event.pointerId
+  centerViewportAt(point.x, point.y)
+  removeMinimapDragListeners()
+  const onMove = (native: PointerEvent): void => {
+    // Another pointer must not steer minimap navigation. | 其他指针不得操控迷你地图导航。
+    if (typeof native.pointerId === 'number' && native.pointerId !== pointerId) return
+    if (native.buttons === 0) {
+      cleanup()
+      return
+    }
+    const next = minimapGraphPoint(svg, native.clientX, native.clientY)
+    if (next) centerViewportAt(next.x, next.y)
+  }
+  const onUp = (native: PointerEvent): void => {
+    if (typeof native.pointerId === 'number' && native.pointerId !== pointerId) return
+    cleanup()
+  }
+  const cleanup = (): void => {
+    window.removeEventListener('pointermove', onMove)
+    window.removeEventListener('pointerup', onUp)
+    window.removeEventListener('pointercancel', onUp)
+    if (minimapDragCleanup === cleanup) minimapDragCleanup = null
+  }
+  minimapDragCleanup = cleanup
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp)
+  window.addEventListener('pointercancel', onUp)
+}
+
+function onMinimapClick(event: MouseEvent): void {
+  event.stopPropagation()
+  const svg = event.currentTarget
+  if (!(svg instanceof SVGSVGElement)) return
+  const point = minimapGraphPoint(svg, event.clientX, event.clientY)
+  if (point) centerViewportAt(point.x, point.y)
+}
+
+function onMinimapKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Enter' && event.key !== ' ') return
+  event.preventDefault()
+  event.stopPropagation()
+  centerViewportOnContent()
+}
+
+// Emit viewport changes from panning, zooming, fitting and minimap navigation. Echoes of a
+// controlled prop are dropped because `lastViewport` already represents the applied values.
+// 在平移、缩放、适应与迷你地图导航后发出视口变化。
+// 受控属性的回声会因 `lastViewport` 已表示应用值而被丢弃。
+watch(
+  () => [graph.scaling, graph.panning?.x, graph.panning?.y] as const,
+  () => {
+    if (disposed) return
+    const current = readViewport()
+    if (sameViewport(current, lastViewport)) return
+    lastViewport = current
+    emit('update:viewport', { ...current })
+    emit('viewport-change', { ...current })
+  },
+)
+
+watch(
+  () => props.viewport,
+  (value) => {
+    if (!value) return
+    const next = sanitizeViewport(value, lastViewport)
+    if (sameViewport(next, lastViewport)) return
+    lastViewport = applyViewport(next)
+  },
+  { deep: true },
+)
+
+watch(
+  () => props.showMinimap,
+  (value) => {
+    minimapVisible.value = value
+  },
+)
+
+// Injecting or removing the runtime refreshes validation hints without touching the graph.
+// 注入或移除运行时只刷新校验提示，绝不改动图。
+watch(
+  () => props.scriptRuntime,
+  () => {
+    if (disposed || loadingModel) return
+    issues.value = validateModel(currentModel())
+  },
+)
 
 /**
  * Aborts the active run and advances the generation so stale events and results are ignored.
@@ -177,11 +647,26 @@ watch(
   (next) => registerWorkflowNodeTypes(viewModel.editor, next),
   { deep: true },
 )
+// Switching to read-only during a run cancels it through the same abort path as Stop.
+// 运行期间切换为只读时，通过与“停止”相同的 abort 路径取消运行。
+watch(
+  () => props.readonly,
+  (value) => {
+    if (!value) return
+    closeMenu()
+    removeDragListeners()
+    dragState = null
+    if (running.value) stop()
+  },
+)
 
 const hookToken = Symbol('ydWorkflowStatusHook')
 let nodeMenu: HTMLElement | null = null
 let closeNodeMenu: (() => void) | null = null
 let menuReturnFocus: HTMLElement | null = null
+// Menu triggers live beside their node, never inside the role="button" node wrapper.
+// 菜单触发器位于节点旁，绝不嵌在 role="button" 的节点包装器内部。
+const nodeMenuButtons = new WeakMap<object, HTMLButtonElement>()
 
 type MenuNode = {
   id: string
@@ -193,6 +678,7 @@ type MenuNode = {
 function closeMenu(restoreFocus = false): void {
   const returnTarget = menuReturnFocus
   menuReturnFocus = null
+  returnTarget?.setAttribute('aria-expanded', 'false')
   closeNodeMenu?.()
   closeNodeMenu = null
   nodeMenu?.remove()
@@ -210,6 +696,11 @@ function selectNodeForInspector(node: { id: string }): void {
   }
 }
 
+/**
+ * Keyboard contract: opening moves focus to the first menu item, ArrowUp/ArrowDown rove,
+ * Home/End jump, and Escape closes the menu and restores focus to the trigger.
+ * 键盘契约：打开后聚焦首项，方向键上下漫游，Home/End 跳转，Escape 关闭菜单并将焦点归还触发器。
+ */
 function openNodeMenu(
   node: MenuNode,
   clientX: number,
@@ -219,6 +710,7 @@ function openNodeMenu(
   if (props.readonly) return
   closeMenu()
   menuReturnFocus = trigger ?? null
+  trigger?.setAttribute('aria-expanded', 'true')
   const menu = document.createElement('div')
   menu.className = 'yd-flow-node-menu'
   menu.setAttribute('role', 'menu')
@@ -367,23 +859,44 @@ viewModel.hooks.renderNode.subscribe(hookToken, ({ node, el }) => {
   }
 
   // Replace Baklava's hard-coded English kebab menu with a localised, body-level menu.
+  // The trigger is a sibling of the node so it never nests an interactive control in
+  // the focusable role="button" node wrapper.
   // 用本地化、挂载到 body 的菜单替换 Baklava 硬编码英文菜单。
-  if (!el.querySelector(':scope > .yd-flow-node-menu-button')) {
-    const button = document.createElement('button')
-    button.type = 'button'
-    button.className = 'yd-flow-node-menu-button'
-    button.setAttribute('aria-label', t('flow.inspector'))
-    button.setAttribute('aria-haspopup', 'menu')
-    button.innerHTML =
-      '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>'
-    button.addEventListener('pointerdown', (event) => event.stopPropagation())
-    button.addEventListener('click', (event) => {
-      event.preventDefault()
-      event.stopPropagation()
-      const rect = button.getBoundingClientRect()
-      openNodeMenu(node as MenuNode, rect.right - 160, rect.bottom + 4, button)
-    })
-    el.appendChild(button)
+  // 触发器是节点的兄弟元素，避免在可聚焦的 role="button" 节点包装器内嵌套交互控件。
+  const host = el.parentElement
+  if (host) {
+    let button = nodeMenuButtons.get(instance)
+    if (!button) {
+      const created = document.createElement('button')
+      created.type = 'button'
+      created.className = 'yd-flow-node-menu-button'
+      created.dataset.ydNodeId = instance.id
+      created.setAttribute('aria-label', t('flow.inspector'))
+      created.setAttribute('aria-haspopup', 'menu')
+      created.setAttribute('aria-expanded', 'false')
+      created.innerHTML =
+        '<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>'
+      created.addEventListener('pointerdown', (event) => event.stopPropagation())
+      created.addEventListener('click', (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        const rect = created.getBoundingClientRect()
+        openNodeMenu(node as MenuNode, rect.right - 160, rect.bottom + 4, created)
+      })
+      nodeMenuButtons.set(instance, created)
+      button = created
+    }
+    button.dataset.ydNodeId = instance.id
+    if (button.parentElement !== host) host.appendChild(button)
+    // Keep the sibling trigger anchored to the node's top-right corner through drags.
+    // 拖动过程中让兄弟触发器始终锚定在节点右上角。
+    const width =
+      typeof instance.width === 'number' ? instance.width : viewModel.settings.nodes.defaultWidth
+    const top = Number.parseFloat(el.style.top) || instance.position?.y || 0
+    const left = Number.parseFloat(el.style.left) || instance.position?.x || 0
+    button.style.top = `${top + 4}px`
+    button.style.left = `${left + (typeof width === 'number' ? width : 240) - 6}px`
+    button.style.transform = 'translateX(-100%)'
   }
   const title = el.querySelector<HTMLElement>('.__title')
   if (title && title.dataset.ydMenuBound !== 'true') {
@@ -414,13 +927,93 @@ bindGraphEvent(graph.events.addNode)
 bindGraphEvent(graph.events.removeNode)
 bindGraphEvent(graph.events.removeConnection)
 
+// Node removal also removes its out-of-wrapper menu trigger. | 节点移除时同步移除其外置菜单触发器。
+const nodeMenuCleanupToken = Symbol('ydWorkflowNodeMenuCleanup')
+graph.events.removeNode.subscribe(nodeMenuCleanupToken, (removed) => {
+  const button = nodeMenuButtons.get(removed)
+  if (button) {
+    button.remove()
+    nodeMenuButtons.delete(removed)
+    return
+  }
+  // Reactive proxies may differ by identity; fall back to the live node id.
+  // 响应式代理可能身份不同；回退到实时节点 ID 匹配。
+  const id = (removed as WorkflowNodeInstance).id
+  if (graph.nodes.some((node) => node.id === id)) return
+  for (const candidate of canvasRef.value?.querySelectorAll<HTMLButtonElement>(
+    '.yd-flow-node-menu-button',
+  ) ?? []) {
+    if (candidate.dataset.ydNodeId === id) candidate.remove()
+  }
+})
+eventTokens.push(nodeMenuCleanupToken)
+
+// Structural mutations record their pre-change model from the preventable "before" events.
+// Connection additions are stashed first: a rejected connection rolls back and must not
+// leave a phantom undo step.
+// 结构性变更通过可阻止的 before 事件记录变更前模型。
+// 连线新增先暂存快照：被拒连线会回滚，不得留下虚假撤销步骤。
+const historyTokens: symbol[] = []
+function bindHistoryEvent(
+  target: { subscribe: (token: symbol, callback: () => void) => void },
+  callback: () => void,
+): void {
+  const token = Symbol('ydWorkflowHistoryEvent')
+  target.subscribe(token, () => {
+    if (props.readonly || loadingModel || disposed || suppressHistoryWrites) return
+    callback()
+  })
+  historyTokens.push(token)
+}
+bindHistoryEvent(graph.events.beforeAddNode, () => {
+  pendingConnectionSnapshot = null
+  recordHistory(currentModel())
+})
+bindHistoryEvent(graph.events.beforeRemoveNode, () => {
+  pendingConnectionSnapshot = null
+  // Consecutive removals (multi-select deletion) coalesce into one undo step.
+  // 连续移除（多选删除）合并为一步撤销。
+  recordHistory(currentModel(), 'remove-node')
+  // Connection removals triggered by this node removal are synchronous; skip them.
+  // 该节点移除触发的连线移除是同步的；跳过它们。
+  suppressConnectionHistory = true
+  queueMicrotask(() => {
+    suppressConnectionHistory = false
+  })
+})
+bindHistoryEvent(graph.events.beforeAddConnection, () => {
+  if (props.readonly || loadingModel || disposed) {
+    pendingConnectionSnapshot = null
+    return
+  }
+  pendingConnectionSnapshot = currentModel()
+})
+bindHistoryEvent(graph.events.beforeRemoveConnection, () => {
+  if (suppressConnectionHistory) return
+  pendingConnectionSnapshot = null
+  recordHistory(currentModel())
+})
+
 // Establish-time validation: the shared validator checks cycles, cardinality, port types and
 // self-loops. Invalid connections are rolled back and surfaced as a visible warning.
 // 建立时校验：共享校验器检查环路、基数、端口类型与自环。非法连线回滚并显示可见警告。
 const connectionValidationToken = Symbol('ydWorkflowConnectionValidation')
 graph.events.addConnection.subscribe(connectionValidationToken, (connection) => {
   if (props.readonly || loadingModel) return
-  const rejected = checkWorkflowConnection(viewModel, connection.id, definitions.value)
+  // Rollback removals are bookkeeping, not user edits. | 回滚移除属于内部账务，不是用户编辑。
+  suppressHistoryWrites = true
+  let rejected: YdWorkflowIssue[]
+  try {
+    rejected = checkWorkflowConnection(viewModel, connection.id, definitions.value)
+  } finally {
+    suppressHistoryWrites = false
+  }
+  if (rejected.length > 0) {
+    pendingConnectionSnapshot = null
+  } else if (pendingConnectionSnapshot) {
+    recordHistory(pendingConnectionSnapshot)
+    pendingConnectionSnapshot = null
+  }
   graphDirty = true
   commitGraph()
   if (rejected.length > 0) {
@@ -699,7 +1292,11 @@ function edgeAriaLabel(connection: {
 function updateEdgeSetting(patch: Partial<{ arrow: YdWorkflowArrowMode; animated: boolean }>): void {
   if (props.readonly || !selectedEdgeId.value) return
   const id = selectedEdgeId.value
-  const next = { ...edgeSetting(id), ...patch }
+  const current = edgeSetting(id)
+  const next = { ...current, ...patch }
+  if (next.arrow === current.arrow && next.animated === current.animated) return
+  const settingKey = Object.keys(patch).sort().join(',')
+  recordHistory(currentModel(), `edge:${id}:${settingKey}`)
   edgeSettings.value = { ...edgeSettings.value, [id]: next }
   const connection = graph.connections.find((item) => item.id === id) as WorkflowConnection | undefined
   if (connection) Object.assign(connection, next)
@@ -725,6 +1322,17 @@ function onArrowModeChange(value: unknown): void {
 const zoomPercent = computed(() => Math.round((graph.scaling ?? 1) * 100))
 const errorCount = computed(() => issues.value.filter((issue) => issue.severity === 'error').length)
 const warningCount = computed(() => issues.value.filter((issue) => issue.severity === 'warning').length)
+// The live region announces the result count, including load warnings that are not issues.
+// 实时区域播报结果数量，并包含不属于 issue 的加载警告。
+const issueAnnouncement = computed(() => {
+  if (errorCount.value === 0 && warningCount.value === 0 && warnings.value.length === 0) {
+    return t('flow.validation_passed')
+  }
+  return [
+    t('flow.errors', { count: errorCount.value }),
+    t('flow.warnings', { count: warningCount.value + warnings.value.length }),
+  ].join(' ')
+})
 const nodeCount = computed(() => graph.nodes.length)
 const edgeCount = computed(() => graph.connections.length)
 
@@ -784,8 +1392,10 @@ function currentModel(): YdWorkflowGraph {
 
 function signature(model: YdWorkflowGraph): string {
   // Serialize the raw object to avoid proxy traps on parent-owned reactive models.
+  // Cycles and hostile config values fall back to a stable marker instead of throwing.
   // 序列化原始对象，避免父级响应式模型上的代理陷阱。
-  return JSON.stringify(toRaw(model))
+  // 循环引用与恶意配置值回退为稳定标记，而不是抛出异常。
+  return safeJsonStringify(toRaw(model))
 }
 
 /** Cheap node layout fingerprint used to detect drags without serializing the graph. | 低成本节点布局指纹，用其检测拖拽而无需序列化整图。 */
@@ -796,6 +1406,54 @@ function layoutFingerprint(): string {
     parts.push(`${node.id}:${node.position?.x ?? 0}:${node.position?.y ?? 0}`)
   }
   return parts.join('|')
+}
+
+function syncHistoryAvailability(): void {
+  undoCount.value = undoStack.length
+  redoCount.value = redoStack.length
+}
+
+function resetHistory(): void {
+  undoStack = []
+  redoStack = []
+  lastHistoryKey = null
+  lastHistoryAt = 0
+  pendingConnectionSnapshot = null
+  syncHistoryAvailability()
+}
+
+/**
+ * Records a pre-edit snapshot. Consecutive edits with the same key (typing in one field)
+ * coalesce into one undo step, matching the React designer's 800 ms contract.
+ * 记录编辑前快照。相同键的连续编辑（同一字段输入）在 800ms 内合并为一步撤销，
+ * 与 React 设计器契约一致。
+ */
+function recordHistory(snapshot: YdWorkflowGraph, historyKey?: string): void {
+  if (props.readonly || loadingModel || disposed || suppressHistoryWrites) return
+  const now = Date.now()
+  const canCoalesce =
+    historyKey !== undefined &&
+    historyKey === lastHistoryKey &&
+    now - lastHistoryAt < HISTORY_COALESCE_MS &&
+    undoStack.length > 0
+  if (!canCoalesce) {
+    undoStack = [...undoStack, snapshot].slice(-HISTORY_LIMIT)
+  }
+  redoStack = []
+  lastHistoryKey = historyKey ?? null
+  lastHistoryAt = now
+  syncHistoryAvailability()
+}
+
+/** Replaces the live graph from a history snapshot without touching the stacks. | 用历史快照替换实时图，不改动栈。 */
+function applyHistoryGraph(snapshot: YdWorkflowGraph): void {
+  if (props.readonly || disposed) return
+  lastHistoryKey = null
+  lastHistoryAt = 0
+  loadModel(snapshot, true)
+  // History application is an explicit model change: always emit update/change.
+  // 历史应用属于显式模型变更：始终发出 update/change。
+  commitGraph(true)
 }
 
 function commitGraph(force = false): void {
@@ -827,9 +1485,12 @@ function commitGraph(force = false): void {
   emit('change', model)
 }
 
-function loadModel(model: YdWorkflowGraph): YdWorkflowGraph {
+function loadModel(model: YdWorkflowGraph, keepHistory = false): YdWorkflowGraph {
   // Replacing the graph invalidates any active run and its generation. | 替换图会中止当前运行并使其代次失效。
   cancelActiveRun()
+  // External loads start a fresh history; undo/redo application preserves both stacks.
+  // 外部加载重置历史；撤销/重做应用保留两个栈。
+  if (!keepHistory) resetHistory()
   loadingModel = true
   // A loaded external model supersedes any earlier emission: future echoes are no longer skippable.
   // 载入的外部模型取代此前的本地发出模型：后续引用不能再按回声跳过。
@@ -854,7 +1515,7 @@ function loadModel(model: YdWorkflowGraph): YdWorkflowGraph {
     warnings.value = result.warnings
     // Build the applied model once and reuse it for validation and signing. | 仅构建一次应用后的模型，用于校验与签名。
     const applied = currentModel()
-    issues.value = validateWorkflowGraph(applied, definitions.value)
+    issues.value = validateModel(applied)
     viewModel.commandHandler.executeCommand(CLEAR_HISTORY_COMMAND)
     internalSignature = signature(applied)
     lastCommittedName = applied.name ?? ''
@@ -903,6 +1564,18 @@ onMounted(() => {
     lastEmittedModel = applied
     emit('update:modelValue', applied)
   }
+  // Track the canvas box for minimap geometry and fall back to 800x600 when unmeasurable.
+  // 跟踪画布尺寸用于迷你地图几何；不可测量时回退到 800x600。
+  measureCanvas()
+  window.addEventListener('resize', measureCanvas)
+  if (typeof ResizeObserver !== 'undefined' && canvasRef.value) {
+    resizeObserver = new ResizeObserver(() => measureCanvas())
+    resizeObserver.observe(canvasRef.value)
+  }
+  // Controlled viewport wins over Baklava's default 100%/origin. | 受控视口优先于 Baklava 默认的 100%/原点。
+  lastViewport = props.viewport
+    ? applyViewport(sanitizeViewport(props.viewport, readViewport()))
+    : readViewport()
 })
 
 watch(
@@ -926,6 +1599,12 @@ onBeforeUnmount(() => {
   // Unmounting invalidates the active run before listeners are removed. | 卸载时先让当前运行失效，再移除监听。
   cancelActiveRun()
   closeMenu()
+  removeDragListeners()
+  removeMinimapDragListeners()
+  window.removeEventListener('resize', measureCanvas)
+  resizeObserver?.disconnect()
+  resizeObserver = null
+  dragState = null
   viewModel.hooks.renderNode.unsubscribe(hookToken)
   for (const token of eventTokens) {
     // Events share the same unsubscribe token contract. | 事件共享同一退订令牌约定。
@@ -933,6 +1612,13 @@ onBeforeUnmount(() => {
     graph.events.removeNode.unsubscribe(token)
     graph.events.addConnection.unsubscribe(token)
     graph.events.removeConnection.unsubscribe(token)
+  }
+  // History listeners use their own token list. | 历史监听使用独立令牌列表。
+  for (const token of historyTokens) {
+    graph.events.beforeAddNode.unsubscribe(token)
+    graph.events.beforeRemoveNode.unsubscribe(token)
+    graph.events.beforeAddConnection.unsubscribe(token)
+    graph.events.beforeRemoveConnection.unsubscribe(token)
   }
 })
 
@@ -985,23 +1671,110 @@ function onDrop(event: DragEvent): void {
   })
 }
 
-function onCanvasPointerDown(): void {
+function removeDragListeners(): void {
+  window.removeEventListener('pointermove', onWindowPointerMove)
+  window.removeEventListener('pointerup', onWindowPointerUp)
+  window.removeEventListener('pointercancel', onWindowPointerUp)
+}
+
+function onWindowPointerMove(event: PointerEvent): void {
+  // Moves from a second pointer must never extend or complete the active drag.
+  // 第二个指针的移动不得延长或完成当前拖拽。
+  if (!dragState || event.pointerId !== dragState.pointerId) return
+  dragState.moved = true
+}
+
+function onWindowPointerUp(event: PointerEvent): void {
+  commitPendingDrag(event.pointerId)
+}
+
+/**
+ * Commits a node drag from a window-level pointer-up, including releases outside the canvas.
+ * The pre-drag snapshot becomes one undo step only when the layout actually changed.
+ * 在 window 级指针抬起时提交节点拖拽，包括画布外释放。
+ * 仅当布局确实变化时，拖拽前快照才成为一步撤销。
+ */
+function commitPendingDrag(pointerId: number): void {
+  const state = dragState
+  if (!state || state.pointerId !== pointerId) return
+  dragState = null
+  removeDragListeners()
+  if (props.readonly || disposed) {
+    graphDirty = false
+    return
+  }
+  // Node drags mutate positions without graph events; compare a cheap layout fingerprint.
+  // 节点拖拽不会触发图事件；比较低成本的布局指纹。
+  if (layoutFingerprint() === state.fingerprint) {
+    graphDirty = false
+    return
+  }
+  recordHistory(state.snapshot)
+  graphDirty = true
+  commitGraph()
+  refreshRovingTabIndex()
+}
+
+function onCanvasPointerDown(event: PointerEvent): void {
   if (props.readonly) return
+  const target = event.target
+  if (!(target instanceof Element)) return
+  if (typeof event.button === 'number' && event.button !== 0) return
+  const nodeElement = target.closest('.baklava-node')
+  if (nodeElement) {
+    // Ignore a second pointer while the first drag is still active.
+    // 第一个拖拽仍活动时忽略第二个指针。
+    if (dragState && event.pointerId !== dragState.pointerId) return
+    removeDragListeners()
+    dragState = {
+      pointerId: event.pointerId,
+      snapshot: currentModel(),
+      fingerprint: layoutFingerprint(),
+      moved: false,
+    }
+    window.addEventListener('pointermove', onWindowPointerMove)
+    window.addEventListener('pointerup', onWindowPointerUp)
+    window.addEventListener('pointercancel', onWindowPointerUp)
+  }
   // A drag may end outside the canvas; keep the graph dirty until the pointerup check.
   // 拖拽可能在画布外结束；在指针抬起检查前保持脏标记。
   graphDirty = true
 }
 
-function onCanvasPointerUp(): void {
+function isCanvasBackgroundTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return true
+  return (
+    target.closest(
+      '.baklava-node, .yd-flow-connection, .yd-flow-node-menu, .yd-flow-node-menu-button, .yd-flow-minimap',
+    ) === null
+  )
+}
+
+/** Clears edge selection when the canvas background receives pointer-up or click. | 画布背景指针抬起或点击时清除连线选中。 */
+function clearBackgroundEdgeSelection(target: EventTarget | null): void {
+  if (!isCanvasBackgroundTarget(target) || !selectedEdgeId.value) return
+  selectedEdgeId.value = null
+  if (focusedItem.value?.kind === 'edge') focusedItem.value = null
+  refreshRovingTabIndex()
+}
+
+function onCanvasPointerUp(event: PointerEvent): void {
+  if (dragState) {
+    commitPendingDrag(event.pointerId)
+    return
+  }
+  clearBackgroundEdgeSelection(event.target)
   if (props.readonly) return
-  // Node drags mutate positions without graph events; compare a cheap layout fingerprint first.
-  // 节点拖拽不会触发图事件；先比较低成本的布局指纹。
   if (layoutFingerprint() === lastLayoutSignature) {
     graphDirty = false
     return
   }
   graphDirty = true
   commitGraph()
+}
+
+function onCanvasClick(event: MouseEvent): void {
+  clearBackgroundEdgeSelection(event.target)
 }
 
 function setZoom(next: number): void {
@@ -1026,17 +1799,21 @@ function fit(): void {
 }
 
 function undo(): void {
-  if (props.readonly) return
-  viewModel.commandHandler.executeCommand(UNDO_COMMAND)
-  graphDirty = true
-  commitGraph()
+  if (props.readonly || undoStack.length === 0) return
+  const snapshot = undoStack[undoStack.length - 1] as YdWorkflowGraph
+  undoStack = undoStack.slice(0, -1)
+  redoStack = [...redoStack, currentModel()].slice(-HISTORY_LIMIT)
+  syncHistoryAvailability()
+  applyHistoryGraph(snapshot)
 }
 
 function redo(): void {
-  if (props.readonly) return
-  viewModel.commandHandler.executeCommand(REDO_COMMAND)
-  graphDirty = true
-  commitGraph()
+  if (props.readonly || redoStack.length === 0) return
+  const snapshot = redoStack[redoStack.length - 1] as YdWorkflowGraph
+  redoStack = redoStack.slice(0, -1)
+  undoStack = [...undoStack, currentModel()].slice(-HISTORY_LIMIT)
+  syncHistoryAvailability()
+  applyHistoryGraph(snapshot)
 }
 
 const deleteConfirmOpen = ref(false)
@@ -1073,7 +1850,8 @@ function duplicateSelected(): void {
     x: source.position.x + 40,
     y: source.position.y + 40,
   })
-  copy.config = JSON.parse(JSON.stringify(source.config)) as Record<string, unknown>
+  // Cycle-safe clone: a hostile host config must not break duplication. | 循环安全克隆：恶意宿主配置不得破坏复制。
+  copy.config = cloneWorkflowConfig(source.config)
   graph.addNode(copy)
   graph.selectedNodes = [copy]
   commitGraph()
@@ -1081,6 +1859,7 @@ function duplicateSelected(): void {
 
 function autoLayout(): void {
   if (props.readonly) return
+  recordHistory(currentModel())
   const laidOut = autoLayoutWorkflow(currentModel(), { direction: 'TB' })
   for (const node of graph.nodes) {
     const target = laidOut.nodes.find((item) => item.id === node.id)
@@ -1091,8 +1870,38 @@ function autoLayout(): void {
   commitGraph()
 }
 
+/**
+ * Reports JavaScript condition/loop nodes that need a host script runtime.
+ * The warning never blocks execution; the run fails the node with `flow.script_runtime_missing`.
+ * 报告需要宿主脚本运行时的 JavaScript 条件/循环节点。
+ * 该警告不阻断执行；运行时以 `flow.script_runtime_missing` 使节点失败。
+ */
+function scriptRuntimeIssues(model: YdWorkflowGraph): YdWorkflowIssue[] {
+  if (props.scriptRuntime) return []
+  const found: YdWorkflowIssue[] = []
+  for (const node of model.nodes) {
+    const usesJavascript =
+      node.type === 'loop'
+        ? node.config?.conditionMode === 'javascript'
+        : node.type === 'condition' && node.config?.mode === 'javascript'
+    if (!usesJavascript) continue
+    found.push({
+      severity: 'warning',
+      code: 'script_runtime_missing',
+      messageKey: 'flow.script_runtime_missing',
+      nodeId: node.id,
+    })
+  }
+  return found
+}
+
+/** Structural validation plus non-blocking script-runtime hints. | 结构校验附加非阻断的脚本运行时提示。 */
+function validateModel(model: YdWorkflowGraph): YdWorkflowIssue[] {
+  return [...validateWorkflowGraph(model, definitions.value), ...scriptRuntimeIssues(model)]
+}
+
 function validate(): YdWorkflowIssue[] {
-  issues.value = validateWorkflowGraph(currentModel(), definitions.value)
+  issues.value = validateModel(currentModel())
   showIssues.value = true
   emit('validate', issues.value)
   return issues.value
@@ -1171,11 +1980,26 @@ function selectIssue(issue: YdWorkflowIssue): void {
   }
 }
 
+/**
+ * Commits the graph name and records the previous committed name as one undo step.
+ * 提交图名称，并把上一次已提交名称记录为一步撤销。
+ */
+function commitModelName(): void {
+  if (props.readonly) return
+  if (modelName.value !== lastCommittedName) {
+    const snapshot = currentModel()
+    snapshot.name = lastCommittedName
+    recordHistory(snapshot, 'graph:name')
+  }
+  commitGraph()
+}
+
 function onNodeTitle(value: string | number | null | undefined): void {
   const node = selectedNode.value
   if (!node || props.readonly) return
   const next = String(value ?? '')
   if (node.title === next) return
+  recordHistory(currentModel(), `node:${node.id}:title`)
   node.title = next
   graphDirty = true
   commitGraph()
@@ -1188,6 +2012,8 @@ function updateConfig(
 ): void {
   if (!node || props.readonly) return
   if (Object.is(node.config[key], value)) return
+  // Same-field typing coalesces into one undo step. | 同一字段连续输入合并为一步撤销。
+  recordHistory(currentModel(), `node:${node.id}:config:${key}`)
   node.config = { ...node.config, [key]: value }
   node.events.update.emit(null)
   graphDirty = true
@@ -1241,13 +2067,25 @@ function updateJsonDraft(
   }
 }
 
+/**
+ * Emits the node update and mirrors the new status onto its rendered element immediately.
+ * Baklava's render hook owns `data-status`; run events do not trigger a component update.
+ * 发出节点更新事件，并立即把新状态同步到已渲染元素。
+ * `data-status` 由 Baklava 渲染钩子维护；运行事件本身不会触发组件更新。
+ */
+function syncNodeStatusDom(node: WorkflowNodeInstance): void {
+  node.events.update.emit(null)
+  const element = findNodeElement(node.id)
+  if (element) element.dataset.status = node.status ?? 'idle'
+}
+
 function resetNodeStatuses(): void {
   for (const node of graph.nodes) {
     const instance = node as WorkflowNodeInstance
     instance.status = 'idle'
     instance.message = ''
     instance.durationMs = undefined
-    instance.events.update.emit(null)
+    syncNodeStatusDom(instance)
   }
 }
 
@@ -1286,7 +2124,7 @@ function applyRunResult(result: YdWorkflowRunResult): void {
       node.message = ''
       node.durationMs = undefined
     }
-    node.events.update.emit(null)
+    syncNodeStatusDom(node)
   }
 }
 
@@ -1320,7 +2158,7 @@ async function run(): Promise<void> {
           node.message = event.message ? localizedRunMessage(event.message) : ''
         }
         if (event.type === 'node-skip') node.status = 'skipped'
-        node.events.update.emit(null)
+        syncNodeStatusDom(node)
       }
     }
     if (event.type === 'node-finish' && event.status === 'failed') {
@@ -1340,6 +2178,12 @@ async function run(): Promise<void> {
     signal: controller.signal,
     onEvent,
     definitions: definitions.value,
+    // Opt-in sandbox runtime and limits configure `javascript` condition/loop modes.
+    // 可选的沙箱运行时与限制用于 `javascript` 条件/循环模式。
+    scriptRuntime: props.scriptRuntime,
+    scriptFunctions: props.scriptFunctions,
+    scriptTimeoutMs: props.scriptTimeoutMs,
+    scriptMemoryLimitMb: props.scriptMemoryLimitMb,
   })
   void execution.catch(() => undefined)
   let cancelListener: (() => void) | undefined
@@ -1440,9 +2284,22 @@ async function onImportFile(event: Event): Promise<void> {
 }
 
 function onCanvasKeydownCapture(event: KeyboardEvent): void {
-  if (!props.readonly || isTypingTarget(event.target)) return
+  if (isTypingTarget(event.target)) return
   const mod = event.ctrlKey || event.metaKey
   const key = event.key.toLowerCase()
+  // Undo/redo is owned by the local snapshot history, never by Baklava's command stack.
+  // Capture prevents the editor from executing a second, structural-only undo.
+  // 撤销/重做由本地快照历史负责，绝不使用 Baklava 命令栈。
+  // 捕获阶段拦截可避免编辑器再执行一次仅覆盖结构变更的撤销。
+  if (mod && (key === 'z' || key === 'y')) {
+    event.preventDefault()
+    event.stopPropagation()
+    if (props.readonly) return
+    if (key === 'y' || event.shiftKey) redo()
+    else undo()
+    return
+  }
+  if (!props.readonly) return
   // BaklavaJS handles editing hotkeys on its own element even in readonly mode. Intercept only
   // those keys so Enter/Space/arrows/Escape can still reach focused nodes and connections.
   // BaklavaJS 即使只读也会在编辑器元素上处理编辑快捷键。仅拦截这些键，
@@ -1450,7 +2307,7 @@ function onCanvasKeydownCapture(event: KeyboardEvent): void {
   const editingShortcut =
     event.key === 'Delete' ||
     event.key === 'Backspace' ||
-    (mod && ['z', 'y', 'x', 'v'].includes(key))
+    (mod && ['x', 'v'].includes(key))
   if (!editingShortcut) return
   event.stopPropagation()
   onCanvasKeydown(event)
@@ -1501,6 +2358,7 @@ function onCanvasKeydown(event: KeyboardEvent): void {
 <template>
   <div
     class="yd-flow yd-flow-designer"
+    role="region"
     :data-readonly="readonly ? 'true' : undefined"
     v-yd-style="{ height }"
     :aria-label="ariaLabel || t('flow.title')"
@@ -1564,7 +2422,7 @@ function onCanvasKeydown(event: KeyboardEvent): void {
           <YdIcon name="workflow" :size="16" decorative />
         </span>
         <div class="w-44 shrink-0">
-          <YdInput v-model="modelName" size="sm" :aria-label="t('flow.title')" :disabled="readonly" @blur="commitGraph()" @enter="commitGraph()" />
+          <YdInput v-model="modelName" size="sm" :aria-label="t('flow.title')" :disabled="readonly" @blur="commitModelName()" @enter="commitModelName()" />
         </div>
         <YdButton variant="ghost" tone="neutral" size="sm" icon="panel-left-close" icon-only :aria-label="t('flow.palette')" :title="t('flow.palette')" @click="paletteVisible = !paletteVisible" />
         <YdButton variant="ghost" tone="neutral" size="sm" icon="panel-right" icon-only :aria-label="t('flow.inspector')" :title="t('flow.inspector')" @click="inspectorVisible = !inspectorVisible" />
@@ -1575,12 +2433,23 @@ function onCanvasKeydown(event: KeyboardEvent): void {
           <YdBadge v-if="errorCount" tone="danger" :count="errorCount" />
         </YdButton>
         <YdButton variant="ghost" tone="neutral" size="sm" icon="layout-grid" icon-only :aria-label="t('flow.auto_layout')" :title="t('flow.auto_layout')" :disabled="readonly" @click="autoLayout" />
-        <YdButton variant="ghost" tone="neutral" size="sm" icon="undo-2" icon-only :aria-label="t('flow.undo')" :title="t('flow.undo')" :disabled="readonly" @click="undo" />
-        <YdButton variant="ghost" tone="neutral" size="sm" icon="redo-2" icon-only :aria-label="t('flow.redo')" :title="t('flow.redo')" :disabled="readonly" @click="redo" />
+        <YdButton variant="ghost" tone="neutral" size="sm" icon="undo-2" icon-only :aria-label="t('flow.undo')" :title="t('flow.undo')" :disabled="readonly || undoCount === 0" @click="undo" />
+        <YdButton variant="ghost" tone="neutral" size="sm" icon="redo-2" icon-only :aria-label="t('flow.redo')" :title="t('flow.redo')" :disabled="readonly || redoCount === 0" @click="redo" />
         <YdButton variant="ghost" tone="neutral" size="sm" icon="plus" icon-only :aria-label="t('flow.zoom_in')" :title="t('flow.zoom_in')" @click="setZoom((graph.scaling ?? 1) * 1.2)" />
         <span class="yd-numeric w-10 text-center text-[11px] text-subtle">{{ zoomPercent }}%</span>
         <YdButton variant="ghost" tone="neutral" size="sm" icon="minus" icon-only :aria-label="t('flow.zoom_out')" :title="t('flow.zoom_out')" @click="setZoom((graph.scaling ?? 1) / 1.2)" />
         <YdButton variant="ghost" tone="neutral" size="sm" icon="target" icon-only :aria-label="t('flow.fit')" :title="t('flow.fit')" @click="fit" />
+        <YdButton
+          variant="ghost"
+          tone="neutral"
+          size="sm"
+          icon="map"
+          icon-only
+          :aria-label="t('flow.minimap')"
+          :title="t('flow.minimap')"
+          :aria-pressed="minimapVisible"
+          @click="minimapVisible = !minimapVisible"
+        />
         <span class="mx-1 h-5 w-px bg-border" aria-hidden="true" />
         <YdButton variant="ghost" tone="neutral" size="sm" icon="save" icon-only :aria-label="t('flow.save')" :title="t('flow.save')" @click="save" />
         <YdButton variant="ghost" tone="neutral" size="sm" icon="download" icon-only :aria-label="t('flow.export_json')" :title="t('flow.export_json')" @click="exportJson" />
@@ -1643,6 +2512,7 @@ function onCanvasKeydown(event: KeyboardEvent): void {
         :aria-busy="running ? 'true' : undefined"
         @dragover.prevent
         @drop="onDrop"
+        @click="onCanvasClick"
         @keydown.capture="onCanvasKeydownCapture"
         @pointerdown.capture="onCanvasPointerDown"
         @pointerup.capture="onCanvasPointerUp"
@@ -1667,6 +2537,71 @@ function onCanvasKeydown(event: KeyboardEvent): void {
             />
           </template>
         </BaklavaEditor>
+        <div
+          v-if="minimapVisible"
+          class="yd-flow-minimap"
+          role="group"
+          :aria-label="t('flow.minimap')"
+          @pointerdown.stop
+        >
+          <div class="yd-flow-minimap-head">
+            <span class="yd-flow-minimap-title">{{ t('flow.minimap') }}</span>
+            <button
+              type="button"
+              class="yd-flow-minimap-close"
+              :aria-label="t('common.close')"
+              :title="t('common.close')"
+              @click.stop="minimapVisible = false"
+            >
+              <YdIcon name="x" :size="11" decorative />
+            </button>
+          </div>
+          <svg
+            class="yd-flow-minimap-svg"
+            :width="MINIMAP_WIDTH"
+            :height="MINIMAP_HEIGHT"
+            :viewBox="`0 0 ${MINIMAP_WIDTH} ${MINIMAP_HEIGHT}`"
+            role="button"
+            tabindex="0"
+            :aria-label="t('flow.minimap')"
+            @pointerdown.stop="onMinimapPointerDown"
+            @click.stop="onMinimapClick"
+            @keydown.stop="onMinimapKeydown"
+          >
+            <line
+              v-for="(edge, index) in minimapEdges"
+              :key="`minimap-edge-${index}-${edge.id}`"
+              class="yd-flow-minimap-edge"
+              :data-yd-edge-id="edge.id"
+              :data-selected="edge.selected ? 'true' : undefined"
+              :data-animated="edge.animated ? 'true' : undefined"
+              :x1="edge.x1"
+              :y1="edge.y1"
+              :x2="edge.x2"
+              :y2="edge.y2"
+            />
+            <rect
+              v-for="(node, index) in minimapNodes"
+              :key="`minimap-node-${index}-${node.id}`"
+              class="yd-flow-minimap-node"
+              :data-yd-node-id="node.id"
+              :data-selected="node.selected ? 'true' : undefined"
+              :x="node.x"
+              :y="node.y"
+              :width="node.width"
+              :height="node.height"
+              rx="1.5"
+            />
+            <rect
+              v-if="minimapViewport"
+              class="yd-flow-minimap-viewport"
+              :x="minimapViewport.x"
+              :y="minimapViewport.y"
+              :width="minimapViewport.width"
+              :height="minimapViewport.height"
+            />
+          </svg>
+        </div>
         <p class="sr-only" role="status" aria-live="polite">{{ canvasStatusText }}</p>
         <div v-if="readonly" class="pointer-events-none absolute inset-x-0 top-2 flex justify-center">
           <YdBadge tone="warning" variant="soft">{{ t('flow.readonly') }}</YdBadge>
@@ -1825,6 +2760,7 @@ function onCanvasKeydown(event: KeyboardEvent): void {
     </div>
 
     <section v-if="showIssues" class="yd-flow-issues" :aria-label="t('flow.validate')">
+      <p class="sr-only" aria-live="polite" aria-atomic="true">{{ issueAnnouncement }}</p>
       <header class="flex items-center justify-between gap-2">
         <span class="flex items-center gap-2 text-xs font-medium">
           <YdBadge v-if="errorCount" tone="danger" variant="soft">{{ t('flow.errors', { count: errorCount }) }}</YdBadge>

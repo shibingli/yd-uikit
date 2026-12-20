@@ -10,7 +10,12 @@
  * 不使用 mock。
  */
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
-import { WebSocket as WsWebSocket, WebSocketServer, type RawData } from 'ws'
+import {
+  WebSocket as WsWebSocket,
+  WebSocketServer,
+  type RawData,
+  type ServerOptions,
+} from 'ws'
 import {
   createChatStream,
   type ChatStreamController,
@@ -39,8 +44,11 @@ function trackController(controller: ChatStreamController): ChatStreamController
   return controller
 }
 
-async function startServer(onConnection?: (socket: WsWebSocket) => void): Promise<TestServer> {
-  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+async function startServer(
+  onConnection?: (socket: WsWebSocket) => void,
+  serverOptions: ServerOptions = {},
+): Promise<TestServer> {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0, ...serverOptions })
   await new Promise<void>((resolve, reject) => {
     server.once('listening', resolve)
     server.once('error', reject)
@@ -278,5 +286,325 @@ describe('chat stream WebSocket integration', () => {
 
     expect(server.sockets).toHaveLength(1)
     expect(messageTexts(server)).toEqual(['one', 'two', 'three'])
+  })
+
+  it('synthesizes one done when the server closes gracefully without an explicit done', async () => {
+    const server = await startServer((socket) => {
+      socket.on('message', () => {
+        socket.send(JSON.stringify({ delta: '完整回答' }))
+        socket.close(1000, 'stream complete')
+      })
+    })
+    const controller = trackController(
+      createChatStream({ url: server.url, transport: 'websocket' }),
+    )
+    const events: ChatStreamEvent[] = []
+    controller.on('event', (event) => events.push(event))
+
+    controller.send({ text: 'hello' })
+    await waitFor(
+      () => controller.status === 'closed',
+      'a graceful server close should close the stream. | 服务端优雅关闭应结束流。',
+    )
+    await waitFor(
+      () => events.filter((event) => event.type === 'done').length === 1,
+      'a graceful close without done should synthesize one done. | 无 done 的优雅关闭应合成一次 done。',
+    )
+
+    expect(events.filter((event) => event.type === 'delta')).toEqual([
+      { type: 'delta', text: '完整回答' },
+    ])
+    expect(events.filter((event) => event.type === 'done')).toEqual([{ type: 'done' }])
+    const deltaIndex = events.findIndex((event) => event.type === 'delta')
+    const doneIndex = events.findIndex((event) => event.type === 'done')
+    expect(deltaIndex).toBeGreaterThanOrEqual(0)
+    expect(doneIndex).toBeGreaterThan(deltaIndex)
+    expect(controller.status).toBe('closed')
+
+    // Later teardown must not synthesize a second done. | 后续清理不得再合成 done。
+    controller.close()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(events.filter((event) => event.type === 'done')).toHaveLength(1)
+  })
+
+  it('keeps a single done when an explicit done is followed by a normal close', async () => {
+    let serverSawClose = false
+    const server = await startServer((socket) => {
+      socket.on('close', () => {
+        serverSawClose = true
+      })
+      socket.on('message', () => {
+        socket.send(JSON.stringify({ done: true, finish_reason: 'stop' }))
+        socket.close(1000, 'after done')
+      })
+    })
+    const controller = trackController(
+      createChatStream({ url: server.url, transport: 'websocket' }),
+    )
+    const events: ChatStreamEvent[] = []
+    const statuses: ChatStreamStatus[] = []
+    controller.on('event', (event) => {
+      events.push(event)
+      if (event.type === 'status') statuses.push(event.status)
+    })
+
+    controller.send({ text: 'hello' })
+    await waitFor(
+      () => events.some((event) => event.type === 'done'),
+      'the explicit done should arrive. | 应收到显式 done。',
+    )
+    await waitFor(
+      () => serverSawClose,
+      'the close handshake should complete. | 关闭握手应完成。',
+    )
+    // Allow the client close handler to run before asserting no duplicate.
+    // 留出客户端 close 处理时间，再断言没有重复 done。
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect(events.filter((event) => event.type === 'done')).toEqual([
+      { type: 'done', finishReason: 'stop' },
+    ])
+    expect(statuses).toEqual(['connecting', 'open', 'closed'])
+    expect(controller.status).toBe('closed')
+  })
+
+  it('does not synthesize done on an abnormal server close', async () => {
+    const server = await startServer((socket) => {
+      socket.on('message', () => {
+        socket.send(JSON.stringify({ delta: '部分' }))
+        socket.close(1011, 'internal error')
+      })
+    })
+    const controller = trackController(
+      createChatStream({ url: server.url, transport: 'websocket' }),
+    )
+    const events: ChatStreamEvent[] = []
+    controller.on('event', (event) => events.push(event))
+
+    controller.send({ text: 'hello' })
+    await waitFor(
+      () => controller.status === 'closed',
+      'an abnormal close should still reach the closed state. | 异常关闭仍应进入 closed 状态。',
+    )
+    // Allow any late events from the close to be delivered. | 留出关闭后的事件投递时间。
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    expect(events.filter((event) => event.type === 'delta')).toEqual([
+      { type: 'delta', text: '部分' },
+    ])
+    expect(events.some((event) => event.type === 'done')).toBe(false)
+    expect(events.some((event) => event.type === 'error')).toBe(false)
+    expect(controller.status).toBe('closed')
+  })
+
+  it('does not synthesize done when the handshake fails before open', async () => {
+    const server = await startServer(undefined, {
+      verifyClient: (_info, callback) => callback(false, 401, 'Unauthorized'),
+    })
+    const controller = trackController(
+      createChatStream({ url: server.url, transport: 'websocket' }),
+    )
+    const events: ChatStreamEvent[] = []
+    controller.on('event', (event) => events.push(event))
+
+    controller.send({ text: 'hello' })
+    await waitFor(
+      () => controller.status === 'error',
+      'a rejected handshake should produce an error state. | 握手被拒应产生错误状态。',
+    )
+    expect(events.some((event) => event.type === 'done')).toBe(false)
+    expect(events).toContainEqual({
+      type: 'error',
+      message: 'WebSocket error. | WebSocket 错误。',
+    })
+    expect(controller.status).toBe('error')
+  })
+
+  it('reconnects and resends after an abnormal close before any output', async () => {
+    let connections = 0
+    const server = await startServer((socket) => {
+      connections += 1
+      const firstConnection = connections === 1
+      socket.on('message', () => {
+        if (firstConnection) {
+          socket.close(1011, 'transient')
+          return
+        }
+        socket.send(JSON.stringify({ delta: '重连成功' }))
+        socket.send(JSON.stringify({ done: true }))
+      })
+    })
+    const controller = trackController(
+      createChatStream({
+        url: server.url,
+        transport: 'websocket',
+        reconnect: { attempts: 2, baseDelayMs: 20, maxDelayMs: 50 },
+        connectTimeoutMs: 0,
+        idleTimeoutMs: 0,
+      }),
+    )
+    const events: ChatStreamEvent[] = []
+    controller.on('event', (event) => events.push(event))
+
+    controller.send({ text: 'hello' })
+    await waitFor(
+      () => controller.status === 'closed',
+      'the reconnected stream should finish. | 重连后的流应结束。',
+    )
+    await waitFor(
+      () => server.sockets.length === 2,
+      'the client should open a second socket. | 客户端应建立第二个套接字。',
+    )
+
+    expect(messageTexts(server)).toEqual(['hello', 'hello'])
+    expect(events).toContainEqual({ type: 'reconnect', attempt: 1, delayMs: 20 })
+    expect(events.filter((event) => event.type === 'delta')).toEqual([
+      { type: 'delta', text: '重连成功' },
+    ])
+    expect(events.filter((event) => event.type === 'done')).toHaveLength(1)
+    expect(events.some((event) => event.type === 'error')).toBe(false)
+  })
+
+  it('does not retry an abnormal close after a delta', async () => {
+    const server = await startServer((socket) => {
+      socket.on('message', () => {
+        socket.send(JSON.stringify({ delta: '部分' }))
+        socket.close(1011, 'boom')
+      })
+    })
+    const controller = trackController(
+      createChatStream({
+        url: server.url,
+        transport: 'websocket',
+        reconnect: { attempts: 2, baseDelayMs: 20, maxDelayMs: 50 },
+        connectTimeoutMs: 0,
+        idleTimeoutMs: 0,
+      }),
+    )
+    const events: ChatStreamEvent[] = []
+    controller.on('event', (event) => events.push(event))
+
+    controller.send({ text: 'hello' })
+    await waitFor(
+      () => controller.status === 'closed',
+      'an abnormal close after output should reach the closed state. | 有输出后的异常关闭应进入 closed 状态。',
+    )
+    // Leave enough time for an incorrect retry to open a second socket.
+    // 留出足够时间，让错误的重试有机会建立第二个套接字。
+    await new Promise((resolve) => setTimeout(resolve, 150))
+
+    expect(server.sockets).toHaveLength(1)
+    expect(events.some((event) => event.type === 'reconnect')).toBe(false)
+    expect(events.filter((event) => event.type === 'delta')).toEqual([
+      { type: 'delta', text: '部分' },
+    ])
+    expect(events.some((event) => event.type === 'done')).toBe(false)
+    expect(events.some((event) => event.type === 'error')).toBe(false)
+    expect(controller.status).toBe('closed')
+  })
+
+  it('reconnects after a 1012 service restart before any output', async () => {
+    let connections = 0
+    const server = await startServer((socket) => {
+      connections += 1
+      const firstConnection = connections === 1
+      socket.on('message', () => {
+        if (firstConnection) {
+          socket.close(1012, 'service restart')
+          return
+        }
+        socket.send(JSON.stringify({ delta: '重启后恢复' }))
+        socket.send(JSON.stringify({ done: true }))
+      })
+    })
+    const controller = trackController(
+      createChatStream({
+        url: server.url,
+        transport: 'websocket',
+        reconnect: { attempts: 2, baseDelayMs: 20, maxDelayMs: 50 },
+        connectTimeoutMs: 0,
+        idleTimeoutMs: 0,
+      }),
+    )
+    const events: ChatStreamEvent[] = []
+    controller.on('event', (event) => events.push(event))
+
+    controller.send({ text: 'hello' })
+    await waitFor(
+      () => controller.status === 'closed' && server.sockets.length === 2,
+      'a restart close should reconnect and finish. | 重启关闭应重连并结束。',
+    )
+
+    expect(messageTexts(server)).toEqual(['hello', 'hello'])
+    expect(events).toContainEqual({ type: 'reconnect', attempt: 1, delayMs: 20 })
+    expect(events.filter((event) => event.type === 'delta')).toEqual([
+      { type: 'delta', text: '重启后恢复' },
+    ])
+    expect(events.filter((event) => event.type === 'done')).toHaveLength(1)
+    expect(events.some((event) => event.type === 'error')).toBe(false)
+  })
+
+  it('does not synthesize done on a 1013 temporary-outage close with reconnection disabled', async () => {
+    const server = await startServer((socket) => {
+      socket.on('message', () => socket.close(1013, 'try again later'))
+    })
+    const controller = trackController(
+      createChatStream({
+        url: server.url,
+        transport: 'websocket',
+        connectTimeoutMs: 0,
+        idleTimeoutMs: 0,
+      }),
+    )
+    const events: ChatStreamEvent[] = []
+    controller.on('event', (event) => events.push(event))
+
+    controller.send({ text: 'hello' })
+    await waitFor(
+      () => controller.status === 'closed',
+      'a temporary-outage close should still reach closed. | 临时故障关闭仍应进入 closed。',
+    )
+    // Allow any late close events to be delivered. | 留出关闭后的事件投递时间。
+    await new Promise((resolve) => setTimeout(resolve, 100))
+
+    expect(server.sockets).toHaveLength(1)
+    expect(events.some((event) => event.type === 'done')).toBe(false)
+    expect(events.some((event) => event.type === 'error')).toBe(false)
+    expect(controller.status).toBe('closed')
+  })
+
+  it('emits one error once WebSocket reconnect attempts are exhausted', async () => {
+    const server = await startServer((socket) => {
+      socket.on('message', () => socket.close(1011, 'always failing'))
+    })
+    const controller = trackController(
+      createChatStream({
+        url: server.url,
+        transport: 'websocket',
+        reconnect: { attempts: 1, baseDelayMs: 10 },
+        connectTimeoutMs: 0,
+        idleTimeoutMs: 0,
+      }),
+    )
+    const events: ChatStreamEvent[] = []
+    controller.on('event', (event) => events.push(event))
+
+    controller.send({ text: 'hello' })
+    await waitFor(
+      () => controller.status === 'error',
+      'exhausted retries should produce an error state. | 重试耗尽应产生错误状态。',
+    )
+    await waitFor(
+      () => server.sockets.length === 2,
+      'the client should try exactly one reconnect. | 客户端应只重连一次。',
+    )
+
+    expect(events.filter((event) => event.type === 'reconnect')).toEqual([
+      { type: 'reconnect', attempt: 1, delayMs: 10 },
+    ])
+    expect(events.filter((event) => event.type === 'error')).toEqual([
+      { type: 'error', message: 'WebSocket closed abnormally. | WebSocket 异常关闭。' },
+    ])
+    expect(events.some((event) => event.type === 'done')).toBe(false)
   })
 })

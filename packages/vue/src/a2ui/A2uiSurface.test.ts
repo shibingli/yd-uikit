@@ -1,6 +1,9 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 import { createA2uiStore } from '@yd-uikit/headless'
+import YdDatePicker from '../components/forms/YdDatePicker/YdDatePicker.vue'
+import YdTimePicker from '../components/forms/YdTimePicker/YdTimePicker.vue'
+import YdInput from '../components/primitives/YdInput/YdInput.vue'
 import YdA2uiSurface from './YdA2uiSurface.vue'
 
 function mountThemedSurface(theme: Record<string, unknown>) {
@@ -98,6 +101,45 @@ describe('YdA2uiSurface unknown components', () => {
   })
 })
 
+describe('YdA2uiSurface bound booleans', () => {
+  it('resolves data-bound date, time and filter flags', () => {
+    const store = createA2uiStore()
+    store.process({
+      createSurface: {
+        surfaceId: 'flags',
+        dataModel: { flags: { date: true, time: false, filter: false } },
+        components: [
+          { id: 'root', component: 'Column', children: ['when', 'pick'] },
+          {
+            id: 'when',
+            component: 'DateTimeInput',
+            label: 'When',
+            value: '2026-12-18T12:30:00',
+            enableDate: { '@path': '/flags/date' },
+            enableTime: { '@path': '/flags/time' },
+          },
+          {
+            id: 'pick',
+            component: 'ChoicePicker',
+            label: 'Pick',
+            variant: 'multipleSelection',
+            filterable: { '@path': '/flags/filter' },
+            options: [{ value: 'one', label: 'One' }],
+          },
+        ],
+      },
+    })
+    const wrapper = mount(YdA2uiSurface, {
+      props: { store, surfaceId: 'flags' },
+      attachTo: document.body,
+    })
+    expect(wrapper.findComponent(YdDatePicker).exists()).toBe(true)
+    expect(wrapper.findComponent(YdTimePicker).exists()).toBe(false)
+    expect(wrapper.findComponent(YdInput).exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
 interface ActionPayload {
   action: { context: Record<string, unknown> }
   functionCall?: { call: string; args: Record<string, unknown> }
@@ -174,11 +216,12 @@ describe('YdA2uiSurface action dispatch', () => {
     unknown.wrapper.unmount()
   })
 
-  it('never dispatches or warns while readonly', async () => {
+  it('never dispatches or warns while readonly and disables the button', async () => {
     const { store, wrapper } = mountActionSurface(
       { functionCall: { call: 'persist', args: {} } },
       true,
     )
+    expect(wrapper.get('button').attributes('disabled')).toBeDefined()
     await wrapper.get('button').trigger('click')
     expect(wrapper.emitted('action')).toBeUndefined()
     expect(wrapper.find('[data-tone="warning"]').exists()).toBe(false)

@@ -4,6 +4,7 @@
  */
 import {
   createLogStream,
+  cx,
   downloadText,
   formatTime,
   type LogStreamController,
@@ -33,6 +34,12 @@ export interface YdLogViewerProps {
   exportable?: boolean
   ariaLabel?: string
   onClear?: () => void
+  /** Wrap long messages onto multiple lines instead of truncating them. | 长消息换行显示而非截断。 */
+  wrapLines?: boolean
+  /** Virtualize rows; enabled by default and forced while wrapping. | 是否虚拟化行；默认开启，换行时强制开启。 */
+  virtual?: boolean
+  /** Extra rows rendered above and below the viewport. | 视口上下额外渲染的行数。 */
+  overscan?: number
 }
 
 export function YdLogViewer({
@@ -50,6 +57,9 @@ export function YdLogViewer({
   exportable = true,
   ariaLabel,
   onClear,
+  wrapLines = false,
+  virtual = true,
+  overscan = 8,
 }: YdLogViewerProps) {
   const { t } = useYdI18n()
   const [streamEntries, setStreamEntries] = useState<YdLogEntry[]>([])
@@ -148,12 +158,55 @@ export function YdLogViewer({
       )
     })
   }, [entries, level, query])
-  const { containerRef, items: virtualItems, totalSize, onScroll } = useVirtualizer({
-    count: filtered.length,
-    estimateSize: rowHeight,
-    overscan: 8,
+  const virtualEnabled = virtual || wrapLines
+  const measuredHeights = useRef(new Map<string, number>())
+  const {
+    containerRef,
+    items: virtualItems,
+    totalSize,
+    onScroll,
+    resetMeasurements,
+  } = useVirtualizer({
+    // Wrapping without virtualization would mount every line and defeat streaming. | 换行模式若不做虚拟化会一次挂载全部行，拖垮流式面板。
+    count: virtualEnabled ? filtered.length : 0,
+    estimateSize: (index) => {
+      const entry = filtered[index]
+      return (entry && measuredHeights.current.get(entry.id || String(index))) || rowHeight
+    },
+    overscan,
+    getKey: (index) => filtered[index]?.id || index,
   })
   useYdDomStyle(containerRef, { height })
+
+  useEffect(() => {
+    // A row-height change invalidates every cached measurement.
+    // 行高变化会使所有缓存测量失效。
+    measuredHeights.current.clear()
+    resetMeasurements()
+  }, [rowHeight, resetMeasurements])
+
+  useEffect(() => {
+    if (!virtualEnabled || !wrapLines) return
+    const element = containerRef.current
+    if (!element) return
+    let changed = false
+    for (const row of element.querySelectorAll<HTMLElement>('.yd-log-row[data-virtual="true"]')) {
+      const index = Number(row.dataset.index)
+      const entry = filtered[index]
+      if (!entry) continue
+      const height = row.getBoundingClientRect().height
+      // jsdom and detached nodes report zero height; keep the estimate then.
+      // jsdom 与脱离文档的节点高度为零，此时保留估算值。
+      if (!Number.isFinite(height) || height <= 0) continue
+      const key = entry.id || String(index)
+      const previous = measuredHeights.current.get(key)
+      if (previous === undefined || Math.abs(previous - height) > 0.5) {
+        measuredHeights.current.set(key, height)
+        changed = true
+      }
+    }
+    if (changed) resetMeasurements()
+  }, [filtered, virtualItems, wrapLines, virtualEnabled, containerRef, resetMeasurements])
   const progress = source ? receivedCount : filtered.length
   const newCount = follow ? 0 : Math.max(0, progress - pausedAt)
   const streamingState =
@@ -166,7 +219,7 @@ export function YdLogViewer({
     const element = containerRef.current
     if (!element) return
     element.scrollTop = element.scrollHeight
-  }, [progress, filtered.length, follow, containerRef])
+  }, [progress, filtered.length, follow, containerRef, wrapLines, totalSize])
 
   const handleScroll = (event: UIEvent<HTMLElement>) => {
     onScroll(event)
@@ -248,7 +301,7 @@ export function YdLogViewer({
       >
         {filtered.length === 0 ? (
           <div className="py-10 text-center text-sm text-subtle" role="status">{t('log.empty')}</div>
-        ) : (
+        ) : virtualEnabled ? (
           <div
             className="yd-log-inner"
             ref={(node) => applyYdStyle(node, { height: `${totalSize}px` })}
@@ -259,13 +312,16 @@ export function YdLogViewer({
               return (
                 <div
                   key={entry.id || item.index}
-                  className="yd-log-row"
+                  className={cx('yd-log-row', wrapLines ? 'whitespace-pre-wrap' : 'whitespace-nowrap')}
                   data-virtual="true"
+                  data-wrap={wrapLines ? 'true' : undefined}
+                  data-index={item.index}
                   data-level={entry.level}
                   ref={(node) =>
                     applyYdStyle(node, {
                       transform: `translateY(${item.start}px)`,
-                      height: `${item.size}px`,
+                      height: wrapLines ? undefined : `${item.size}px`,
+                      minHeight: wrapLines ? `${rowHeight}px` : undefined,
                     })
                   }
                 >
@@ -275,6 +331,20 @@ export function YdLogViewer({
                 </div>
               )
             })}
+          </div>
+        ) : (
+          <div>
+            {filtered.map((entry, index) => (
+              <div
+                key={entry.id || index}
+                className={cx('yd-log-row', wrapLines ? 'whitespace-pre-wrap' : 'whitespace-nowrap')}
+                data-level={entry.level}
+              >
+                <span className="yd-log-time">{formatTime(entry.timestamp, true)}</span>
+                <span className="yd-log-level">{String(entry.level).toUpperCase()}</span>
+                <span className="yd-log-message" title={entry.message}>{entry.message}</span>
+              </div>
+            ))}
           </div>
         )}
       </div>

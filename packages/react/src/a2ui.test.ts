@@ -49,6 +49,68 @@ describe('YdA2uiRenderer safety', () => {
     expect(container.textContent).toMatch(/cyclic|循环/i)
   })
 
+  it('degrades a Tabs component whose active tab is the Tabs node itself', async () => {
+    const store = createA2uiStore()
+    store.process({
+      createSurface: {
+        surfaceId: 'tab-self',
+        components: [
+          { id: 'root', component: 'Tabs', tabs: [{ title: 'Loop', child: 'root' }] },
+        ],
+      },
+    })
+    const container = await mount(createElement(YdA2uiRenderer, { store, messages: [] }))
+    expect(container.textContent).toMatch(/cyclic|循环/i)
+  })
+
+  it('propagates the recursion guard through Tabs ancestors', async () => {
+    const store = createA2uiStore()
+    store.process({
+      createSurface: {
+        surfaceId: 'tab-ancestor',
+        components: [
+          { id: 'root', component: 'Column', children: ['tabs'] },
+          { id: 'tabs', component: 'Tabs', tabs: [{ title: 'Back', child: 'root' }] },
+        ],
+      },
+    })
+    const container = await mount(createElement(YdA2uiRenderer, { store, messages: [] }))
+    expect(container.textContent).toMatch(/cyclic|循环/i)
+  })
+
+  it('does not open a modal from its trigger in readonly mode', async () => {
+    const store = createA2uiStore()
+    store.process({
+      createSurface: {
+        surfaceId: 'modal',
+        components: [
+          { id: 'root', component: 'Modal', trigger: 'trigger', content: 'content' },
+          { id: 'trigger', component: 'Text', text: 'Open' },
+          { id: 'content', component: 'Text', text: 'Secret' },
+        ],
+      },
+    })
+    const readonlyContainer = await mount(
+      createElement(YdA2uiRenderer, { store, messages: [], readonly: true }),
+    )
+    await act(async () => {
+      readonlyContainer.querySelector<HTMLElement>('[data-a2ui-id="trigger"]')?.click()
+    })
+    // YdDialog portals into document.body, so query the document instead of the container.
+    // YdDialog 通过 portal 渲染到 document.body，因此查询文档而非容器。
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.body.textContent).not.toContain('Secret')
+
+    const editableContainer = await mount(
+      createElement(YdA2uiRenderer, { store, messages: [] }),
+    )
+    await act(async () => {
+      editableContainer.querySelector<HTMLElement>('[data-a2ui-id="trigger"]')?.click()
+    })
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(document.body.textContent).toContain('Secret')
+  })
+
   it('validates A2UI theme colour pairs and derives on-primary contrast', async () => {
     const store = createA2uiStore()
     store.process({

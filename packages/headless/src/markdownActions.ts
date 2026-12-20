@@ -11,6 +11,8 @@ export interface MarkdownActionLabels {
   copyDiagram: string
   exportDiagram: string
   copied: string
+  /** Optional failure announcement; omit to stay silent but never claim success. | 可选的失败播报；省略时保持安静，但绝不冒充成功。 */
+  copyFailed?: string
   exportFailed: string
 }
 
@@ -99,6 +101,43 @@ function flashCopied(
 }
 
 /**
+ * Ensures one polite live region for copy feedback inside the container.
+ * 在容器内确保只有一个用于复制反馈的礼貌播报区域。
+ */
+function ensureCopyStatus(container: HTMLElement): HTMLElement {
+  const existing = container.querySelector<HTMLElement>('.yd-md-copy-status')
+  if (existing) return existing
+  const status = document.createElement('span')
+  status.className = 'yd-md-copy-status'
+  status.setAttribute('role', 'status')
+  status.setAttribute('aria-live', 'polite')
+  status.setAttribute('aria-atomic', 'true')
+  // Inline visually-hidden styles stay independent of consumer CSS.
+  // 内联视觉隐藏样式，避免依赖调用方 CSS。
+  status.style.position = 'absolute'
+  status.style.width = '1px'
+  status.style.height = '1px'
+  status.style.margin = '-1px'
+  status.style.padding = '0'
+  status.style.overflow = 'hidden'
+  status.style.clip = 'rect(0 0 0 0)'
+  status.style.whiteSpace = 'nowrap'
+  status.style.border = '0'
+  container.appendChild(status)
+  return status
+}
+
+/** Announces through the polite region; repeated identical text is rewritten asynchronously. | 通过礼貌区域播报；重复文案异步重写以确保再次播报。 */
+function announceCopy(container: HTMLElement, text: string | undefined): void {
+  if (!text) return
+  const status = ensureCopyStatus(container)
+  status.textContent = ''
+  Promise.resolve().then(() => {
+    status.textContent = text
+  })
+}
+
+/**
  * Enhances a container in place. Safe to call after every render; existing actions are skipped.
  * 就地增强容器。每次渲染后可安全调用；已有操作会被跳过。
  */
@@ -107,6 +146,9 @@ export function enhanceMarkdownActions(
   labels: MarkdownActionLabels,
 ): void {
   if (typeof document === 'undefined') return
+  // Create the live region up front so assistive tech observes later updates.
+  // 提前创建播报区域，便于辅助技术感知后续更新。
+  ensureCopyStatus(container)
 
   for (const pre of Array.from(container.querySelectorAll<HTMLElement>('pre'))) {
     if (pre.closest('.yd-mermaid') || pre.dataset.ydCopyReady === 'true') continue
@@ -117,7 +159,12 @@ export function enhanceMarkdownActions(
       event.preventDefault()
       event.stopPropagation()
       const result = await copyText(code)
-      if (result.ok) flashCopied(button, labels, labels.copyCode)
+      if (result.ok) {
+        flashCopied(button, labels, labels.copyCode)
+        announceCopy(container, labels.copied)
+      } else {
+        announceCopy(container, labels.copyFailed)
+      }
     })
     pre.appendChild(button)
   }
@@ -134,7 +181,12 @@ export function enhanceMarkdownActions(
       event.preventDefault()
       event.stopPropagation()
       const result = await copyText(source)
-      if (result.ok) flashCopied(copyButton, labels, labels.copyDiagram)
+      if (result.ok) {
+        flashCopied(copyButton, labels, labels.copyDiagram)
+        announceCopy(container, labels.copied)
+      } else {
+        announceCopy(container, labels.copyFailed)
+      }
     })
 
     const exportButton = makeButton(labels.exportDiagram, ICONS.download, 'yd-mermaid-action')

@@ -4,8 +4,10 @@
  */
 import {
   computePosition,
+  createOverlayEscapeGuard,
   cx,
   filterFuzzy,
+  type OverlayEscapeGuard,
   type PositionResult,
   type VirtualItem,
 } from '@yd-uikit/headless'
@@ -417,6 +419,12 @@ export const YdInput = forwardRef<HTMLInputElement, YdInputProps>(function YdInp
   const inputId = id ?? `yd-input-${autoId}`
   const describedBy = ariaDescribedby ?? rawDescribedBy
   const [passwordVisible, setPasswordVisible] = useState(false)
+  const inputRef = useRef<HTMLInputElement | null>(null)
+  const setRef = (element: HTMLInputElement | null) => {
+    inputRef.current = element
+    if (typeof ref === 'function') ref(element)
+    else if (ref) ref.current = element
+  }
   const currentType = type === 'password' && passwordVisible ? 'text' : type
   const hasValue = value !== '' && value !== null && value !== undefined
   const canClear = clearable && !disabled && !readOnly && hasValue
@@ -431,7 +439,7 @@ export const YdInput = forwardRef<HTMLInputElement, YdInputProps>(function YdInp
       {prefixIcon && <YdIcon name={prefixIcon} size={16} decorative className="yd-affix" />}
       <input
         {...rest}
-        ref={ref}
+        ref={setRef}
         id={inputId}
         className={cx('yd-input', className)}
         type={currentType}
@@ -449,6 +457,16 @@ export const YdInput = forwardRef<HTMLInputElement, YdInputProps>(function YdInp
           if (disabled || readOnly) return
           onChange?.(event.target.value)
         }}
+        onKeyDown={(event) => {
+          rest.onKeyDown?.(event)
+          if (event.defaultPrevented) return
+          // Escape clears an existing value and keeps focus in the field. | Escape 清除已有值并保持输入框焦点。
+          if (event.key === 'Escape' && canClear) {
+            event.preventDefault()
+            onChange?.('')
+            inputRef.current?.focus()
+          }
+        }}
       />
       {loading && <YdSpinner size={14} decorative />}
       {canClear && (
@@ -456,8 +474,10 @@ export const YdInput = forwardRef<HTMLInputElement, YdInputProps>(function YdInp
           type="button"
           className="yd-affix rounded-sm p-0.5"
           aria-label={t('input.clear')}
-          tabIndex={-1}
-          onClick={() => onChange?.('')}
+          onClick={() => {
+            onChange?.('')
+            inputRef.current?.focus()
+          }}
         >
           <YdIcon name="circle-x" size={14} decorative />
         </button>
@@ -467,7 +487,7 @@ export const YdInput = forwardRef<HTMLInputElement, YdInputProps>(function YdInp
           type="button"
           className="yd-affix rounded-sm p-0.5"
           aria-label={passwordVisible ? t('input.hide_password') : t('input.show_password')}
-          tabIndex={-1}
+          aria-pressed={passwordVisible}
           onClick={() => setPasswordVisible((visible) => !visible)}
         >
           <YdIcon name={passwordVisible ? 'eye-off' : 'eye'} size={15} decorative />
@@ -789,6 +809,78 @@ export function YdRadioGroup<T extends string | number>({
   )
 }
 
+/**
+ * Standalone radio input for custom groups. Mirrors Vue `YdRadio`; use
+ * `YdRadioGroup` for data-driven option lists.
+ * 独立单选框，对应 Vue `YdRadio`；数据驱动的选项列表请使用 `YdRadioGroup`。
+ */
+export function YdRadio<T extends string | number | boolean>({
+  value,
+  checked,
+  defaultChecked = false,
+  name,
+  id,
+  label = '',
+  hideLabel = false,
+  disabled = false,
+  readonly = false,
+  invalid = false,
+  ariaLabel,
+  onChange,
+  className,
+}: {
+  value: T
+  checked?: boolean
+  defaultChecked?: boolean
+  name?: string
+  id?: string
+  label?: string
+  hideLabel?: boolean
+  disabled?: boolean
+  readonly?: boolean
+  invalid?: boolean
+  ariaLabel?: string
+  onChange?: (value: T) => void
+  className?: string
+}) {
+  const autoId = useId()
+  const inputId = id ?? `yd-radio-${autoId.replace(/[^a-zA-Z0-9_-]/g, '')}`
+  const [internalChecked, setInternalChecked] = useState(defaultChecked)
+  const isChecked = checked ?? internalChecked
+  const accessibleLabel = ariaLabel || label || undefined
+  return (
+    <label
+      className={cx('yd-check', className)}
+      htmlFor={inputId}
+      data-disabled={disabled || readonly ? 'true' : undefined}
+    >
+      <input
+        id={inputId}
+        type="radio"
+        name={name}
+        value={String(value)}
+        checked={isChecked}
+        disabled={disabled}
+        aria-label={hideLabel ? accessibleLabel : undefined}
+        aria-invalid={invalid || undefined}
+        aria-readonly={readonly || undefined}
+        onClick={(event) => {
+          if (disabled || readonly) event.preventDefault()
+        }}
+        onChange={() => {
+          if (disabled || readonly) return
+          if (checked === undefined) setInternalChecked(true)
+          onChange?.(value)
+        }}
+      />
+      <span className="yd-check-box yd-radio-box" aria-hidden="true">
+        <span className="yd-radio-dot" />
+      </span>
+      {!hideLabel && <span className="min-w-0 leading-snug">{label}</span>}
+    </label>
+  )
+}
+
 export function YdSwitch({
   checked,
   onChange,
@@ -982,6 +1074,14 @@ export function YdSelect({
   const resolvedSize = useYdSize(size)
   const labelledby = ariaLabelledby ?? rawLabelledBy
   const describedBy = ariaDescribedby ?? rawDescribedBy
+  const searchEnabled = searchable
+  // The search combobox needs its own name derived from the field label or placeholder.
+  // 搜索组合框需要有独立名称，由字段标签或占位文案派生。
+  const searchLabel = ariaLabel
+    ? `${ariaLabel} — ${t('select.search_placeholder')}`
+    : placeholder
+      ? `${placeholder} — ${t('select.search_placeholder')}`
+      : t('select.search_placeholder')
   const autoId = useId()
   const selectId = id ?? `yd-select-${autoId}`
   const listboxId = `${selectId}-listbox`
@@ -989,6 +1089,7 @@ export function YdSelect({
   const triggerRef = useRef<HTMLDivElement | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
   const searchRef = useRef<HTMLInputElement | null>(null)
+  const escapeGuardRef = useRef<OverlayEscapeGuard | null>(null)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
@@ -1127,6 +1228,10 @@ export function YdSelect({
 
   useEffect(() => {
     if (!open) return
+    // Escape belongs to the newest overlay; a dialog above keeps the select open.
+    // Escape 归属最新浮层；其上方打开的对话框不会同时关闭该选择器。
+    const escapeGuard = createOverlayEscapeGuard()
+    escapeGuardRef.current = escapeGuard
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target
       if (!(target instanceof Node)) return
@@ -1134,23 +1239,31 @@ export function YdSelect({
       setOpen(false)
     }
     const onKeydown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false)
-        triggerRef.current?.focus()
-      }
+      if (event.key !== 'Escape' || !escapeGuard.isTopmost()) return
+      event.preventDefault()
+      setOpen(false)
+      triggerRef.current?.focus()
     }
     document.addEventListener('pointerdown', onPointerDown, true)
     document.addEventListener('keydown', onKeydown, true)
     window.addEventListener('resize', updatePosition)
     window.addEventListener('scroll', updatePosition, true)
-    window.setTimeout(() => searchRef.current?.focus(), 0)
+    let focusTimer: number | undefined
+    if (searchEnabled) {
+      focusTimer = window.setTimeout(() => searchRef.current?.focus(), 0)
+    } else {
+      triggerRef.current?.focus()
+    }
     return () => {
+      escapeGuard.release()
+      if (escapeGuardRef.current === escapeGuard) escapeGuardRef.current = null
+      if (focusTimer !== undefined) window.clearTimeout(focusTimer)
       document.removeEventListener('pointerdown', onPointerDown, true)
       document.removeEventListener('keydown', onKeydown, true)
       window.removeEventListener('resize', updatePosition)
       window.removeEventListener('scroll', updatePosition, true)
     }
-  }, [open])
+  }, [open, searchEnabled])
 
   const commit = (option: YdSelectOption) => {
     if (option.disabled || disabled || readonly) return
@@ -1160,7 +1273,7 @@ export function YdSelect({
       else set.add(option.value)
       onChange?.([...set])
       setQuery('')
-      searchRef.current?.focus()
+      ;(searchEnabled ? searchRef.current : triggerRef.current)?.focus()
     } else {
       onChange?.(option.value)
       setOpen(false)
@@ -1196,6 +1309,7 @@ export function YdSelect({
         commit(activeOption)
       }
     } else if (event.key === 'Escape') {
+      if (open && escapeGuardRef.current && !escapeGuardRef.current.isTopmost()) return
       event.preventDefault()
       setOpen(false)
       triggerRef.current?.focus()
@@ -1374,7 +1488,7 @@ export function YdSelect({
             ref={panelRef}
             className="yd-popover yd-select-popover"
           >
-            {(searchable || multiple) && (
+            {searchEnabled && (
               <div className="yd-select-search">
                 <YdIcon name="search" size={14} decorative className="text-subtle" />
                 <input
@@ -1382,6 +1496,7 @@ export function YdSelect({
                   className="yd-input"
                   type="search"
                   role="combobox"
+                  aria-label={searchLabel}
                   aria-autocomplete="list"
                   aria-expanded="true"
                   aria-controls={listboxId}
@@ -1521,6 +1636,13 @@ export function YdSearchSelect({
   const resolvedSize = useYdSize(size)
   const labelledby = ariaLabelledby ?? rawLabelledBy
   const describedBy = ariaDescribedby ?? rawDescribedBy
+  // The search combobox needs its own name derived from the field label or placeholder.
+  // 搜索组合框需要有独立名称，由字段标签或占位文案派生。
+  const searchLabel = ariaLabel
+    ? `${ariaLabel} — ${t('select.search_placeholder')}`
+    : placeholder
+      ? `${placeholder} — ${t('select.search_placeholder')}`
+      : t('select.search_placeholder')
   const autoId = useId()
   const selectId = id ?? `yd-search-select-${autoId}`
   const listboxId = `${selectId}-listbox`
@@ -1528,6 +1650,7 @@ export function YdSearchSelect({
   const triggerRef = useRef<HTMLDivElement | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const escapeGuardRef = useRef<OverlayEscapeGuard | null>(null)
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const [remoteOptions, setRemoteOptions] = useState<YdSelectOption[] | null>(null)
@@ -1753,6 +1876,10 @@ export function YdSearchSelect({
 
   useEffect(() => {
     if (!open) return
+    // Escape belongs to the newest overlay; a dialog above keeps the select open.
+    // Escape 归属最新浮层；其上方打开的对话框不会同时关闭该选择器。
+    const escapeGuard = createOverlayEscapeGuard()
+    escapeGuardRef.current = escapeGuard
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target
       if (!(target instanceof Node)) return
@@ -1760,10 +1887,10 @@ export function YdSearchSelect({
       setOpen(false)
     }
     const onKeydown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setOpen(false)
-        triggerRef.current?.focus()
-      }
+      if (event.key !== 'Escape' || !escapeGuard.isTopmost()) return
+      event.preventDefault()
+      setOpen(false)
+      triggerRef.current?.focus()
     }
     document.addEventListener('pointerdown', onPointerDown, true)
     document.addEventListener('keydown', onKeydown, true)
@@ -1771,6 +1898,8 @@ export function YdSearchSelect({
     window.addEventListener('scroll', updatePosition, true)
     const focusTimer = window.setTimeout(() => searchInputRef.current?.focus(), 0)
     return () => {
+      escapeGuard.release()
+      if (escapeGuardRef.current === escapeGuard) escapeGuardRef.current = null
       document.removeEventListener('pointerdown', onPointerDown, true)
       document.removeEventListener('keydown', onKeydown, true)
       window.removeEventListener('resize', updatePosition)
@@ -1823,6 +1952,7 @@ export function YdSearchSelect({
         commit(activeOption)
       }
     } else if (event.key === 'Escape') {
+      if (open && escapeGuardRef.current && !escapeGuardRef.current.isTopmost()) return
       event.preventDefault()
       setOpen(false)
       triggerRef.current?.focus()
@@ -2026,7 +2156,7 @@ export function YdSearchSelect({
                 aria-expanded="true"
                 aria-controls={listboxId}
                 aria-activedescendant={activeOption ? optionId(active) : undefined}
-                aria-label={t('select.search_placeholder')}
+                aria-label={searchLabel}
                 aria-invalid={invalid || Boolean(resolvedError) || undefined}
                 aria-busy={busy || undefined}
                 value={query}

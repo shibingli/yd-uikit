@@ -91,8 +91,127 @@ hljs.registerLanguage('xml', xml)
 hljs.registerLanguage('yaml', yaml)
 hljs.registerLanguage('yml', yaml)
 
-const cache = new Map<string, string>()
-const CACHE_LIMIT = 120
+interface CacheEntry {
+  html: string
+  characters: number
+}
+
+const cache = new Map<string, CacheEntry>()
+// Streaming snapshots and very large documents are never cached. | 流式快照与超大文档不缓存。
+const CACHE_SOURCE_LIMIT = 100 * 1024
+// Total key and HTML characters kept in memory before oldest entries are evicted.
+// 缓存键与 HTML 字符总数上限，超出后淘汰最旧条目。
+const CACHE_CHAR_LIMIT = 512 * 1024
+let cachedCharacters = 0
+
+/** Optional caching controls for `renderMarkdown`. | `renderMarkdown` 的可选缓存控制。 */
+export interface MarkdownRenderOptions {
+  /** Set false to bypass the cache entirely. | 设为 false 可完全绕过缓存。 */
+  cache?: boolean
+  /** True while content is still streaming and should not be cached. | 内容仍在流式输出时为 true，不缓存。 */
+  partial?: boolean
+}
+
+function writeCache(source: string, html: string): void {
+  const existing = cache.get(source)
+  if (existing) {
+    cachedCharacters -= existing.characters
+    cache.delete(source)
+  }
+  const characters = source.length + html.length
+  cache.set(source, { html, characters })
+  cachedCharacters += characters
+  // Evict in insertion order until the character budget is respected.
+  // 按插入顺序淘汰，直到字符预算满足要求。
+  while (cachedCharacters > CACHE_CHAR_LIMIT) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) break
+    const entry = cache.get(oldest)
+    if (entry) cachedCharacters -= entry.characters
+    cache.delete(oldest)
+  }
+}
+
+/** Clears the Markdown HTML cache; mainly useful for tests. | 清空 Markdown HTML 缓存，主要用于测试。 */
+export function clearMarkdownCache(): void {
+  cache.clear()
+  cachedCharacters = 0
+}
+
+/** Returns the current cache size for diagnostics. | 返回当前缓存大小用于诊断。 */
+export function getMarkdownCacheStats(): { entries: number; characters: number } {
+  return { entries: cache.size, characters: cachedCharacters }
+}
+
+/** Default minimum gap between streaming re-renders. | 流式重渲染的最小间隔。 */
+export const MARKDOWN_RENDER_INTERVAL_MS = 96
+
+export interface MarkdownRenderThrottle {
+  /** Queues a source snapshot; rapid changes keep the latest one. | 提交源码快照，高频变更仅保留最新值。 */
+  push: (source: string) => void
+  /** Drops pending work on unmount. | 卸载时丢弃待处理任务。 */
+  cancel: () => void
+}
+
+/**
+ * Leading-plus-trailing throttle that skips unchanged snapshots, so streaming
+ * updates cannot force a full Markdown/KaTeX parse more often than the interval.
+ * 前缘加尾缘节流并跳过未变更快照，流式更新不会以高于间隔的频率触发完整解析。
+ */
+export function createMarkdownRenderThrottle(
+  initialSource: string,
+  apply: (source: string) => void,
+  intervalMs = MARKDOWN_RENDER_INTERVAL_MS,
+): MarkdownRenderThrottle {
+  let current = initialSource
+  let pending: string | null = null
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let lastAppliedAt = 0
+
+  const clearTimer = (): void => {
+    if (timer) clearTimeout(timer)
+    timer = null
+  }
+
+  return {
+    push(source: string): void {
+      if (source === current) {
+        // The prop already matches the rendered value; drop any older pending snapshot.
+        // 属性已与渲染值一致；丢弃更旧的待处理快照。
+        pending = null
+        clearTimer()
+        return
+      }
+      const now = Date.now()
+      if (now - lastAppliedAt >= intervalMs) {
+        clearTimer()
+        pending = null
+        current = source
+        lastAppliedAt = now
+        apply(source)
+        return
+      }
+      pending = source
+      if (timer) return
+      timer = setTimeout(
+        () => {
+          timer = null
+          const next = pending
+          pending = null
+          if (next === null || next === current) return
+          current = next
+          lastAppliedAt = Date.now()
+          apply(next)
+        },
+        Math.max(0, intervalMs - (now - lastAppliedAt)),
+      )
+    },
+    cancel(): void {
+      clearTimer()
+      pending = null
+    },
+  }
+}
 
 function escapeHtml(value: string): string {
   return value
@@ -243,10 +362,14 @@ md.renderer.rules.link_open = (tokens, index, options, env, self) => {
  * Renders Markdown to sanitised HTML. Use only the returned string with trusted renderers.
  * 将 Markdown 渲染为净化后的 HTML。仅可与受信任的渲染器一起使用返回值。
  */
-export function renderMarkdown(source: string): string {
+export function renderMarkdown(source: string, options: MarkdownRenderOptions = {}): string {
   if (!source) return ''
-  const cached = cache.get(source)
-  if (cached !== undefined) return cached
+  const allowCache =
+    options.cache !== false && options.partial !== true && source.length <= CACHE_SOURCE_LIMIT
+  if (allowCache) {
+    const cached = cache.get(source)
+    if (cached !== undefined) return cached.html
+  }
   const sanitizer = DOMPurify as unknown as {
     sanitize?: (html: string, options?: Record<string, unknown>) => string
   }
@@ -254,7 +377,7 @@ export function renderMarkdown(source: string): string {
   // SSR 时 dompurify 导出的是工厂函数而非实例，降级为可读的纯文本代码块。
   if (typeof sanitizer.sanitize !== 'function') {
     const fallback = renderMarkdownPlaceholder(source)
-    cache.set(source, fallback)
+    if (allowCache) writeCache(source, fallback)
     return fallback
   }
   const raw = md.render(source)
@@ -265,11 +388,7 @@ export function renderMarkdown(source: string): string {
     FORBID_ATTR: ['onerror', 'onload', 'onclick', 'onmouseover'],
     ALLOW_DATA_ATTR: false,
   })
-  cache.set(source, clean)
-  if (cache.size > CACHE_LIMIT) {
-    const first = cache.keys().next().value
-    if (first !== undefined) cache.delete(first)
-  }
+  if (allowCache) writeCache(source, clean)
   return clean
 }
 

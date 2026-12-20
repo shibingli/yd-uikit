@@ -23,6 +23,7 @@ import {
 } from '@yd-uikit/headless'
 import { useYdI18n } from '../config'
 import {
+  createMarkdownRenderThrottle,
   renderMarkdown,
   renderMarkdownPlaceholder,
   renderMermaidBlocks,
@@ -42,6 +43,10 @@ export default defineComponent({
     // SSR and the first client render share the placeholder; hydration then upgrades to sanitised HTML.
     // 服务端与客户端首次渲染共用占位输出，hydration 完成后再切换为净化后的 HTML。
     const hydrated = ref(false)
+    // Rapid prop updates mark the message as streaming so snapshots bypass the cache.
+    // 属性快速更新说明消息仍在流式输出，快照不进入缓存。
+    let streaming = false
+    let lastSourceChangeAt = 0
     const prepared = computed(() => {
       if (!hydrated.value) {
         // SSR and the first client render share the placeholder, which has no inline styles.
@@ -50,24 +55,25 @@ export default defineComponent({
       }
       // Strip CSP-blocked style attributes and <style> blocks before the browser parses them.
       // 在浏览器解析前剥离会被 CSP 拦截的 style 属性与 <style> 块。
-      return prepareInlineStyleHtml(renderMarkdown(displaySource.value))
+      return prepareInlineStyleHtml(renderMarkdown(displaySource.value, { partial: streaming }))
     })
     const container = ref<HTMLElement | null>(null)
     const { t } = useYdI18n()
     let unsubscribeTheme: (() => void) | null = null
-    let sourceTimer: ReturnType<typeof setTimeout> | null = null
     let diagramGeneration = 0
 
-    // Coalesce rapid streaming updates before re-parsing the whole document.
-    // 流式高频更新时先合并，再整段解析，降低 Markdown/KaTeX/高亮开销。
+    // Throttle streaming updates and skip snapshots that match the rendered source.
+    // 对流式更新节流，并跳过与当前渲染一致的快照。
+    const renderThrottle = createMarkdownRenderThrottle(props.source, (value) => {
+      displaySource.value = value
+    })
     watch(
       () => props.source,
       (value) => {
-        if (sourceTimer) clearTimeout(sourceTimer)
-        sourceTimer = setTimeout(() => {
-          displaySource.value = value
-          sourceTimer = null
-        }, 48)
+        const now = Date.now()
+        streaming = now - lastSourceChangeAt < 1000
+        lastSourceChangeAt = now
+        renderThrottle.push(value)
       },
     )
 
@@ -141,7 +147,7 @@ export default defineComponent({
       })
     })
     onBeforeUnmount(() => {
-      if (sourceTimer) clearTimeout(sourceTimer)
+      renderThrottle.cancel()
       unsubscribeTheme?.()
       // Constructed stylesheets adopted for diagrams must leave the document with the component.
       // 为图表采纳的构造样式表必须随组件一起从文档移除。

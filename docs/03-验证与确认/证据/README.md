@@ -13,6 +13,6 @@
 | `playground-run.png` | 工作流运行与执行日志 |
 
 命令证据（本地 `.cache/`，不提交）：
-`pnpm verify`、`pnpm typecheck`、`pnpm test`、`pnpm verify:offline`、`pnpm verify:icons`。
+`pnpm verify`、`pnpm typecheck`、`pnpm test`、`pnpm verify:go`、`pnpm go:bench`、`pnpm verify:offline`、`pnpm verify:icons`。
 
 截图仅用于内部验证，不包含真实用户数据或密钥。

@@ -217,6 +217,13 @@ export function YdDatePicker({
   const [focusedIso, setFocusedIso] = useState('')
   const [focusedMonth, setFocusedMonth] = useState(() => new Date().getMonth())
   const [focusedYear, setFocusedYear] = useState(() => new Date().getFullYear())
+  // F2 turns the focused day cell into a text editor; only one cell edits at a time.
+  // F2 将聚焦的日期单元格切换为文本编辑器；同一时间只编辑一个单元格。
+  const [editorIso, setEditorIso] = useState<string | null>(null)
+  const [editorValue, setEditorValue] = useState('')
+  const [editorInvalid, setEditorInvalid] = useState(false)
+  const editorRef = useRef<HTMLInputElement | null>(null)
+  const editorErrorId = `${triggerId}-edit-error`
 
   const currentValue = value !== undefined ? value : internalValue
   const today = useMemo(() => startOfDay(new Date()), [])
@@ -277,6 +284,8 @@ export function YdDatePicker({
   }
 
   function closeAndFocus(): void {
+    setEditorIso(null)
+    setEditorInvalid(false)
     setIsOpen(false)
     focusTrigger()
   }
@@ -319,11 +328,13 @@ export function YdDatePicker({
     selectDate(today)
   }
 
-  function moveFocus(days: number): void {
+  // Returns whether the move focused a cell; callers can fall back to the current focus target.
+  // 返回是否已聚焦单元格；调用方可在失败时回退到当前焦点目标。
+  function moveFocus(days: number): boolean {
     const base = parseIsoDate(focusedIso) ?? selectedDate ?? today
     if (days === 0) {
       focusDay(formatIsoDate(base))
-      return
+      return true
     }
     const direction = days > 0 ? 1 : -1
     let next = addDays(base, days)
@@ -331,11 +342,11 @@ export function YdDatePicker({
     // 按方向跳过禁用日期，并在边界处停止。
     for (let step = 0; step < 400 && isDateDisabled(next); step += 1) {
       const time = startOfDay(next).getTime()
-      if (direction < 0 && minDate && time < startOfDay(minDate).getTime()) return
-      if (direction > 0 && maxDate && time > startOfDay(maxDate).getTime()) return
+      if (direction < 0 && minDate && time < startOfDay(minDate).getTime()) return false
+      if (direction > 0 && maxDate && time > startOfDay(maxDate).getTime()) return false
       next = addDays(next, days)
     }
-    if (isDateDisabled(next)) return
+    if (isDateDisabled(next)) return false
     if (next.getFullYear() !== viewYear || next.getMonth() !== viewMonth) {
       setViewYear(next.getFullYear())
       setViewMonth(next.getMonth())
@@ -343,6 +354,7 @@ export function YdDatePicker({
     const iso = formatIsoDate(next)
     setFocusedIso(iso)
     focusDay(iso)
+    return true
   }
 
   function changeMonth(delta: number): void {
@@ -421,6 +433,9 @@ export function YdDatePicker({
     } else if (event.key === 'PageDown') {
       event.preventDefault()
       changeMonth(1)
+    } else if (event.key === 'F2') {
+      event.preventDefault()
+      startDayEdit()
     } else if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       const date = parseIsoDate(focusedIso)
@@ -533,7 +548,11 @@ export function YdDatePicker({
   }
 
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen) {
+      setEditorIso(null)
+      setEditorInvalid(false)
+      return
+    }
     const base = nearestEnabledDate(selectedDate ?? today)
     setViewMode('days')
     setViewYear(base.getFullYear())
@@ -617,6 +636,109 @@ export function YdDatePicker({
     return cells.find((cell) => !cell.disabled)?.iso ?? null
   }, [cells, focusedIso, selectedDate, today])
 
+  /*
+   * F2 cell editing targets day cells only. Month and year grids already advance one
+   * level per activation, so a numeric editor there would add no keyboard benefit.
+   * F2 单元格编辑仅针对日期单元格；月/年网格每次确认即前进一级，额外数字编辑器没有键盘收益。
+   */
+  function resetDayEdit(): void {
+    setEditorIso(null)
+    setEditorValue('')
+    setEditorInvalid(false)
+  }
+
+  function startDayEdit(): void {
+    if (disabled || readonly || editorIso !== null) return
+    const cell = cells.find((item) => item.iso === focusedIso)
+    if (!cell || cell.disabled) return
+    setEditorIso(cell.iso)
+    // Outside cells seed the full ISO date so Enter keeps that exact day; digits still target
+    // the visible month. | 外部单元格以完整 ISO 日期初始化，Enter 保持该日期；输入数字仍按可见月份解析。
+    setEditorValue(cell.inMonth ? String(cell.date.getDate()) : cell.iso)
+    setEditorInvalid(false)
+  }
+
+  // A day number selects within the visible month; a full ISO date may target another month.
+  // 日期数字在可见月份内选择；完整 ISO 日期可定位到其他月份。
+  function commitDayEdit(): void {
+    if (editorIso === null) return
+    const raw = editorValue.trim()
+    let target: Date | null = null
+    if (/^\d{1,2}$/.test(raw)) {
+      const day = Number(raw)
+      const lastDay = daysInMonth(viewYear, viewMonth)
+      if (day >= 1 && day <= lastDay) target = new Date(viewYear, viewMonth, day)
+    } else {
+      target = parseIsoDate(raw)
+    }
+    if (!target || isDateDisabled(target)) {
+      setEditorInvalid(true)
+      return
+    }
+    resetDayEdit()
+    selectDate(target)
+  }
+
+  function cancelDayEdit(restoreFocus = false): void {
+    if (editorIso === null) return
+    const iso = editorIso
+    resetDayEdit()
+    if (restoreFocus) {
+      setFocusedIso(iso)
+      focusDay(iso)
+    }
+  }
+
+  // Tab leaves the editor without committing and advances the roving focus one day. When the
+  // bound blocks the move, focus returns to the edited cell instead of falling to the body.
+  // Tab 不提交并退出编辑器，同时把漫游焦点前移一天；边界阻断移动时焦点回到原单元格，而非落到 body。
+  function leaveDayEdit(direction: 1 | -1): void {
+    if (editorIso === null) return
+    const iso = editorIso
+    resetDayEdit()
+    setFocusedIso(iso)
+    if (!moveFocus(direction)) focusDay(iso)
+  }
+
+  function onDayEditorKeyDown(event: ReactKeyboardEvent<HTMLInputElement>): void {
+    // Arrow keys must move the caret, never the grid. | 方向键必须移动光标，而不是网格。
+    event.stopPropagation()
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      commitDayEdit()
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      cancelDayEdit(true)
+    } else if (event.key === 'Tab') {
+      event.preventDefault()
+      leaveDayEdit(event.shiftKey ? -1 : 1)
+    }
+  }
+
+  useEffect(() => {
+    if (!editorIso) return
+    const frame = requestAnimationFrame(() => {
+      editorRef.current?.focus()
+      editorRef.current?.select()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [editorIso])
+
+  // The popover listens for Escape at document capture; a window capture guard cancels the
+  // editor first and stops the panel from closing.
+  // 弹层在 document 捕获阶段监听 Escape；window 捕获守卫先取消编辑并阻止弹层关闭。
+  useEffect(() => {
+    if (!editorIso) return
+    function onEscapeCapture(event: KeyboardEvent): void {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      cancelDayEdit(true)
+    }
+    window.addEventListener('keydown', onEscapeCapture, true)
+    return () => window.removeEventListener('keydown', onEscapeCapture, true)
+  }, [editorIso])
+
   const displayValue = currentValue || ''
   const visibleText = displayValue || resolvedPlaceholder
   const externalLabelledby = ariaLabelledby ?? rawLabelledBy
@@ -636,6 +758,10 @@ export function YdDatePicker({
         open={isOpen}
         onOpenChange={(next) => {
           if (next && (disabled || readonly)) return
+          if (!next) {
+            setEditorIso(null)
+            setEditorInvalid(false)
+          }
           setIsOpen(next)
         }}
         placement="bottom-start"
@@ -798,27 +924,73 @@ export function YdDatePicker({
               >
                 {weeks.map((week, weekIndex) => (
                   <div key={weekIndex} role="row" className="contents">
-                    {week.map((cell) => (
-                      <button
-                        key={cell.iso}
-                        type="button"
-                        className="yd-calendar-day"
-                        role="gridcell"
-                        data-date={cell.iso}
-                        data-outside={cell.inMonth ? undefined : 'true'}
-                        data-selected={cell.selected ? 'true' : undefined}
-                        data-today={cell.today ? 'true' : undefined}
-                        aria-selected={cell.selected}
-                        aria-current={cell.today ? 'date' : undefined}
-                        aria-label={cell.label}
-                        disabled={cell.disabled}
-                        tabIndex={tabbableIso === cell.iso ? 0 : -1}
-                        onClick={() => selectDate(cell.date)}
-                        onFocus={() => setFocusedIso(cell.iso)}
-                      >
-                        {cell.date.getDate()}
-                      </button>
-                    ))}
+                    {week.map((cell) =>
+                      editorIso === cell.iso ? (
+                        <div
+                          key={cell.iso}
+                          className="yd-calendar-day relative p-0"
+                          role="gridcell"
+                          data-date={cell.iso}
+                          data-editing="true"
+                          data-outside={cell.inMonth ? undefined : 'true'}
+                          data-selected={cell.selected ? 'true' : undefined}
+                          data-today={cell.today ? 'true' : undefined}
+                          aria-selected={cell.selected}
+                          aria-current={cell.today ? 'date' : undefined}
+                          aria-label={cell.label}
+                          tabIndex={-1}
+                        >
+                          <input
+                            ref={editorRef}
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            className={cx(
+                              'h-full w-full min-w-0 bg-transparent p-0 text-center text-[0.8125rem] tabular-nums focus-visible:outline-2 focus-visible:outline-primary',
+                              editorInvalid && 'text-danger',
+                            )}
+                            value={editorValue}
+                            aria-label={`${cell.label}, ${t('common.edit')}`}
+                            aria-invalid={editorInvalid || undefined}
+                            aria-describedby={editorInvalid ? editorErrorId : undefined}
+                            onChange={(event) => {
+                              setEditorValue(event.target.value)
+                              setEditorInvalid(false)
+                            }}
+                            onKeyDown={onDayEditorKeyDown}
+                            onClick={(event) => event.stopPropagation()}
+                            onBlur={() => {
+                              if (editorIso !== null) cancelDayEdit()
+                            }}
+                          />
+                          {editorInvalid && (
+                            <span id={editorErrorId} className="sr-only" role="alert">
+                              {t('input.invalid')}
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <button
+                          key={cell.iso}
+                          type="button"
+                          className="yd-calendar-day"
+                          role="gridcell"
+                          data-date={cell.iso}
+                          data-outside={cell.inMonth ? undefined : 'true'}
+                          data-selected={cell.selected ? 'true' : undefined}
+                          data-today={cell.today ? 'true' : undefined}
+                          aria-selected={cell.selected}
+                          aria-current={cell.today ? 'date' : undefined}
+                          aria-label={cell.label}
+                          disabled={cell.disabled}
+                          tabIndex={tabbableIso === cell.iso ? 0 : -1}
+                          onClick={() => selectDate(cell.date)}
+                          onFocus={() => setFocusedIso(cell.iso)}
+                        >
+                          {cell.date.getDate()}
+                        </button>
+                      ),
+                    )}
                   </div>
                 ))}
               </div>
@@ -979,6 +1151,14 @@ export function YdTimePicker({
     minute: null,
     second: null,
   })
+  // F2 edits one option at a time through a numeric input rendered outside the listboxes.
+  // F2 通过一个位于 listbox 之外的数字输入框一次编辑一个选项。
+  const [editor, setEditor] = useState<{ column: TimeColumn; value: number } | null>(null)
+  const [editorValue, setEditorValue] = useState('')
+  const [editorInvalid, setEditorInvalid] = useState(false)
+  const editorRef = useRef<HTMLInputElement | null>(null)
+  const editorInputId = `${triggerId}-edit`
+  const editorErrorId = `${triggerId}-edit-error`
 
   const currentValue = value !== undefined ? value : internalValue
   const parts = parseTimeValue(currentValue)
@@ -1089,6 +1269,115 @@ export function YdTimePicker({
       ?.focus()
   }
 
+  function columnLabel(column: TimeColumn): string {
+    if (column === 'hour') return t('time.hour')
+    if (column === 'minute') return t('time.minute')
+    return t('time.second')
+  }
+
+  function resetOptionEdit(): void {
+    setEditor(null)
+    setEditorValue('')
+    setEditorInvalid(false)
+  }
+
+  function startOptionEdit(column: TimeColumn, option: number): void {
+    if (disabled || readonly || editor !== null) return
+    if (!columnAvailable(column, option)) return
+    setEditor({ column, value: option })
+    setEditorValue(pad2(option))
+    setEditorInvalid(false)
+  }
+
+  function restoreOptionFocus(column: TimeColumn): void {
+    requestAnimationFrame(() => {
+      const option = tabbableValue(column)
+      if (option !== null) {
+        setActive(column, option)
+        focusOption(column, option)
+        return
+      }
+      panelRef.current
+        ?.querySelector<HTMLElement>(`[data-col="${column}"][tabindex="0"]`)
+        ?.focus()
+    })
+  }
+
+  function cancelOptionEdit(restoreFocus = false): void {
+    const target = editor
+    if (!target) return
+    resetOptionEdit()
+    if (restoreFocus) restoreOptionFocus(target.column)
+  }
+
+  // Enter commits the numeric value but keeps the popover open so column navigation can continue.
+  // Enter 提交数值但保持弹层打开，以便继续使用列导航。
+  function commitOptionEdit(): void {
+    const target = editor
+    if (!target) return
+    const raw = editorValue.trim()
+    const maximum = target.column === 'hour' ? 23 : 59
+    if (!/^\d{1,2}$/.test(raw) || Number(raw) > maximum) {
+      setEditorInvalid(true)
+      return
+    }
+    const option = Number(raw)
+    const base = parts ?? { hour: 0, minute: 0, second: 0 }
+    const next: TimeParts = { ...base, [target.column]: option }
+    if (!withSeconds) next.second = 0
+    if (!boundCheck(next)) {
+      setEditorInvalid(true)
+      return
+    }
+    const text = formatTimeParts(next, withSeconds)
+    if (value === undefined) setInternalValue(text)
+    onChange?.(text)
+    resetOptionEdit()
+    requestAnimationFrame(() => {
+      if (columnValues(target.column).includes(option)) {
+        setActive(target.column, option)
+        focusOption(target.column, option)
+      } else {
+        restoreOptionFocus(target.column)
+      }
+    })
+  }
+
+  function onEditorKeyDown(event: ReactKeyboardEvent<HTMLInputElement>): void {
+    event.stopPropagation()
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      commitOptionEdit()
+    } else if (event.key === 'Escape' || event.key === 'Tab') {
+      event.preventDefault()
+      cancelOptionEdit(true)
+    }
+  }
+
+  useEffect(() => {
+    if (!editor) return
+    const frame = requestAnimationFrame(() => {
+      editorRef.current?.focus()
+      editorRef.current?.select()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [editor])
+
+  // The popover listens for Escape at document capture; a window capture guard cancels the
+  // editor first and stops the panel from closing.
+  // 弹层在 document 捕获阶段监听 Escape；window 捕获守卫先取消编辑并阻止弹层关闭。
+  useEffect(() => {
+    if (!editor) return
+    function onEscapeCapture(event: KeyboardEvent): void {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopPropagation()
+      cancelOptionEdit(true)
+    }
+    window.addEventListener('keydown', onEscapeCapture, true)
+    return () => window.removeEventListener('keydown', onEscapeCapture, true)
+  }, [editor])
+
   function nextAvailableIndex(column: TimeColumn, start: number, direction: 1 | -1): number {
     const values = columnValues(column)
     for (let index = start; index >= 0 && index < values.length; index += direction) {
@@ -1115,6 +1404,14 @@ export function YdTimePicker({
     if (disabled || readonly) return
     const values = columnValues(column)
     if (values.length === 0) return
+    if (event.key === 'F2') {
+      event.preventDefault()
+      const element = event.target instanceof HTMLElement ? event.target : null
+      const raw = element?.closest<HTMLElement>('[role="option"][data-value]')?.dataset.value
+      const option = raw !== undefined && raw !== '' ? Number(raw) : tabbableValue(column)
+      if (option !== null) startOptionEdit(column, option)
+      return
+    }
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault()
       moveToColumn(column, event.key === 'ArrowRight' ? 1 : -1)
@@ -1160,6 +1457,7 @@ export function YdTimePicker({
   }
 
   function closeAndFocus(): void {
+    resetOptionEdit()
     setIsOpen(false)
     requestAnimationFrame(() => triggerRef.current?.focus())
   }
@@ -1212,7 +1510,10 @@ export function YdTimePicker({
   }
 
   useEffect(() => {
-    if (!isOpen) return
+    if (!isOpen) {
+      resetOptionEdit()
+      return
+    }
     setActiveValues({ hour: null, minute: null, second: null })
     const frame = requestAnimationFrame(() => {
       const panel = panelRef.current
@@ -1234,6 +1535,7 @@ export function YdTimePicker({
         open={isOpen}
         onOpenChange={(next) => {
           if (next && (disabled || readonly)) return
+          if (!next) resetOptionEdit()
           setIsOpen(next)
         }}
         placement="bottom-start"
@@ -1293,6 +1595,44 @@ export function YdTimePicker({
         )}
       >
         <div ref={panelRef}>
+          {editor && (
+            <div
+              className="flex items-center gap-2 border-b border-border px-2 py-1.5"
+              data-editing="true"
+            >
+              <label htmlFor={editorInputId} className="text-xs font-semibold text-subtle">
+                {columnLabel(editor.column)}
+              </label>
+              <input
+                ref={editorRef}
+                id={editorInputId}
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                className={cx(
+                  'h-7 w-16 rounded-control border bg-surface px-2 text-center text-sm text-foreground focus-visible:outline-2 focus-visible:outline-primary',
+                  editorInvalid ? 'border-danger text-danger' : 'border-border-strong',
+                )}
+                value={editorValue}
+                aria-label={`${columnLabel(editor.column)}, ${t('common.edit')}`}
+                aria-invalid={editorInvalid || undefined}
+                aria-describedby={editorInvalid ? editorErrorId : undefined}
+                onChange={(event) => {
+                  setEditorValue(event.target.value)
+                  setEditorInvalid(false)
+                }}
+                onKeyDown={onEditorKeyDown}
+                onBlur={() => {
+                  if (editor) cancelOptionEdit()
+                }}
+              />
+              {editorInvalid && (
+                <span id={editorErrorId} className="text-xs text-danger" role="alert">
+                  {t('input.invalid')}
+                </span>
+              )}
+            </div>
+          )}
           <div className="yd-time-columns">
             <div className="yd-time-column">
               <p className="yd-menu-label">{t('time.hour')}</p>

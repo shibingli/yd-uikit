@@ -2,10 +2,11 @@
  * React YdSearchSelect local filtering and async search regression tests.
  * React YdSearchSelect 本地过滤与异步检索回归测试。
  */
-import { act, createElement, type ReactElement } from 'react'
+import { act, createElement, useState, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { YdDialog } from './overlays'
 import { YdSearchSelect } from './primitives'
 import { YdProvider } from './provider'
 import type { YdSelectOption } from './types'
@@ -236,6 +237,30 @@ describe('YdSearchSelect async search', () => {
     expect(document.querySelector('[role="alert"]')?.textContent).toBe('Service unavailable')
   })
 
+  it('names the search combobox from the field label and keeps one field-named combobox', async () => {
+    const container = await mount(
+      withProvider(
+        createElement(YdSearchSelect, {
+          options: baseOptions,
+          value: null,
+          multiple: true,
+          ariaLabel: 'Assignees',
+        }),
+      ),
+    )
+    const trigger = container.querySelector<HTMLElement>('[role="combobox"]')
+    if (!trigger) throw new Error('expected trigger')
+    await act(async () => trigger.click())
+
+    const search = document.querySelector<HTMLInputElement>('.yd-select-search input')
+    expect(search?.getAttribute('aria-label')).toContain('Assignees')
+    const fieldNamed = Array.from(document.querySelectorAll('[role="combobox"]')).filter(
+      (element) => element.getAttribute('aria-label') === 'Assignees',
+    )
+    expect(fieldNamed).toHaveLength(1)
+    expect(fieldNamed[0]).toBe(trigger)
+  })
+
   it('is SSR safe and emits no portal markup on the server', () => {
     const markup = renderToString(
       createElement(YdSearchSelect, {
@@ -247,5 +272,56 @@ describe('YdSearchSelect async search', () => {
     expect(markup).toContain('role="combobox"')
     expect(markup).not.toContain('role="listbox"')
     expect(markup).not.toMatch(/style=/)
+  })
+})
+
+function StackedSearchSelectOverlay() {
+  const [dialogOpen, setDialogOpen] = useState(false)
+  return createElement(
+    'div',
+    null,
+    createElement(YdSearchSelect, {
+      options: baseOptions,
+      value: null,
+      multiple: true,
+      ariaLabel: 'Assignees',
+    }),
+    createElement(
+      'button',
+      { id: 'open-overlay', type: 'button', onClick: () => setDialogOpen(true) },
+      'Open dialog',
+    ),
+    createElement(YdDialog, {
+      open: dialogOpen,
+      onOpenChange: setDialogOpen,
+      title: 'Above',
+      children: 'Dialog body',
+    }),
+  )
+}
+
+describe('YdSearchSelect stacked Escape handling', () => {
+  it('lets the dialog consume the first Escape and keeps the select open', async () => {
+    const container = await mount(withProvider(createElement(StackedSearchSelectOverlay)))
+    const trigger = container.querySelector<HTMLElement>('[role="combobox"]')
+    if (!trigger) throw new Error('expected trigger')
+    await act(async () => trigger.click())
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull()
+
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('#open-overlay')?.click()
+    })
+    expect(document.querySelector('[role="dialog"]')).not.toBeNull()
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull()
+
+    await act(async () => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(document.querySelector('[role="listbox"]')).toBeNull()
   })
 })

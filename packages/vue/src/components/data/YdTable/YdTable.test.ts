@@ -107,3 +107,78 @@ describe('YdTable actions column', () => {
     expect((col.element as HTMLElement).style.width).toBe('120px')
   })
 })
+
+describe('YdTable header stickiness', () => {
+  it('marks the table as non-sticky when stickyHeader is false', () => {
+    const wrapper = mount(YdTable, {
+      props: { columns, rows, stickyHeader: false },
+    })
+
+    expect(wrapper.find('table').attributes('data-sticky-header')).toBe('false')
+    expect(wrapper.find('thead').classes()).not.toContain('sticky')
+    expect(wrapper.find('thead').attributes('data-sticky')).toBeUndefined()
+  })
+
+  it('keeps the sticky header opt-in by default', () => {
+    const wrapper = mount(YdTable, { props: { columns, rows } })
+
+    expect(wrapper.find('table').attributes('data-sticky-header')).toBe('true')
+    expect(wrapper.find('thead').classes()).toContain('sticky')
+    expect(wrapper.find('thead').attributes('data-sticky')).toBe('true')
+  })
+})
+
+describe('YdTable column options', () => {
+  it('removes hidden columns from the header and body', () => {
+    const wrapper = mount(YdTable, {
+      props: {
+        columns: [
+          { key: 'name', label: 'Name' },
+          { key: 'secret', label: 'Secret', hidden: true },
+        ],
+        rows: [{ id: 1, name: 'Alpha', secret: 'classified' }],
+      },
+    })
+
+    expect(wrapper.findAll('thead th')).toHaveLength(1)
+    expect(wrapper.find('thead').text()).not.toContain('Secret')
+    expect(wrapper.findAll('tbody tr')[0].findAll('td')).toHaveLength(1)
+    expect(wrapper.find('tbody').text()).not.toContain('classified')
+  })
+
+  it('writes minWidth to header and cell styles', () => {
+    const wrapper = mount(YdTable, {
+      props: {
+        columns: [{ key: 'name', label: 'Name', minWidth: 160 }],
+        rows,
+      },
+    })
+
+    expect((wrapper.find('thead th').element as HTMLElement).style.minWidth).toBe('160px')
+    expect(
+      (wrapper.find('tbody td').element as HTMLElement).style.minWidth,
+    ).toBe('160px')
+  })
+
+  it('marks fixed columns with sticky positioning classes on both axes', () => {
+    const wrapper = mount(YdTable, {
+      props: {
+        columns: [
+          { key: 'name', label: 'Name', fixed: 'left' },
+          { key: 'role', label: 'Role', fixed: 'right' },
+        ],
+        rows: [{ id: 1, name: 'Alpha', role: 'Admin' }],
+      },
+    })
+
+    const headers = wrapper.findAll('thead th')
+    expect(headers[0].classes()).toContain('yd-table-fixed-left')
+    expect(headers[0].attributes('data-fixed')).toBe('left')
+    expect(headers[1].classes()).toContain('yd-table-fixed-right')
+    expect(headers[1].attributes('data-fixed')).toBe('right')
+
+    const cells = wrapper.findAll('tbody td')
+    expect(cells[0].classes()).toContain('yd-table-fixed-left')
+    expect(cells[1].classes()).toContain('yd-table-fixed-right')
+  })
+})

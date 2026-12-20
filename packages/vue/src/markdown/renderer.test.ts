@@ -3,12 +3,20 @@
  * Vue Markdown 安全测试：SSR/hydration 一致性、XSS 转义与 Mermaid 降级。
  */
 /* eslint-disable vue/one-component-per-file -- test fixtures are intentionally co-located */
+import DOMPurify from 'dompurify'
 import { createApp, createSSRApp, h, nextTick, ref, type App } from 'vue'
 import { renderToString } from 'vue/server-renderer'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { prepareInlineStyleHtml } from '@yd-uikit/headless'
+import { enhanceMarkdownActions, prepareInlineStyleHtml } from '@yd-uikit/headless'
 import YdMarkdownRenderer from './YdMarkdownRenderer.vue'
-import { renderMarkdown, renderMarkdownPlaceholder, renderMermaidBlocks } from './renderer'
+import {
+  clearMarkdownCache,
+  createMarkdownRenderThrottle,
+  getMarkdownCacheStats,
+  renderMarkdown,
+  renderMarkdownPlaceholder,
+  renderMermaidBlocks,
+} from './renderer'
 
 /*
  * Count CSP style-restoration calls while delegating to the real headless helpers.
@@ -71,6 +79,7 @@ vi.mock('mermaid', () => ({
 const apps: App[] = []
 
 beforeEach(() => {
+  clearMarkdownCache()
   styleCalls.prepare = 0
   styleCalls.restore = 0
   styleCalls.adopt = 0
@@ -263,6 +272,152 @@ describe('Markdown code languages', () => {
     const html = renderMarkdown('```c\nint main(void) { return 0; }\n```')
     expect(html).toContain('<pre')
     expect(html).toContain('hljs')
+  })
+
+  it('emits the code-block, copy and table structure shared with React', () => {
+    const container = document.createElement('div')
+    container.innerHTML = renderMarkdown(
+      '```ts\nconst value = 1\n```\n\n| A | B |\n| - | - |\n| 1 | 2 |',
+    )
+    expect(container.querySelector('pre.hljs > code.language-ts')).not.toBeNull()
+    expect(container.querySelector('table th')?.textContent).toBe('A')
+
+    enhanceMarkdownActions(container, {
+      copyCode: 'copy',
+      copyDiagram: 'copy diagram',
+      exportDiagram: 'export',
+      copied: 'copied',
+      exportFailed: 'failed',
+    })
+    expect(container.querySelector('pre.hljs > button.yd-md-copy')).not.toBeNull()
+  })
+})
+
+describe('sanitisation contract', () => {
+  it('escapes raw HTML and neutralises javascript: links', () => {
+    const html = renderMarkdown(
+      '<script>alert(1)</script><img src=x onerror=alert(1)> [x](javascript:alert(1))',
+    )
+    const container = document.createElement('div')
+    container.innerHTML = html
+    // Escaped source text stays readable, but no executable node or attribute survives.
+    // 转义后的源码文本仍可读，但不会留下可执行节点或属性。
+    expect(container.querySelector('script')).toBeNull()
+    expect(container.querySelector('img')).toBeNull()
+    expect(container.querySelector('[onerror]')).toBeNull()
+    expect(container.querySelector('a[href^="javascript"]')).toBeNull()
+    expect(html).not.toContain('<script')
+    expect(html).not.toContain('<img')
+    expect(html).not.toContain('href="javascript:')
+  })
+
+  it('opens external links safely while in-page anchors stay local', () => {
+    const container = document.createElement('div')
+    container.innerHTML = renderMarkdown('[out](https://example.com) [in](#section)')
+    const links = Array.from(container.querySelectorAll('a'))
+    expect(links).toHaveLength(2)
+    expect(links[0].getAttribute('target')).toBe('_blank')
+    expect(links[0].getAttribute('rel')).toBe('noopener noreferrer')
+    expect(links[1].hasAttribute('target')).toBe(false)
+    expect(links[1].hasAttribute('rel')).toBe(false)
+  })
+
+  it('renders KaTeX without trusting dangerous commands', () => {
+    const html = renderMarkdown('$\\href{javascript:alert(1)}{x}$')
+    expect(html).not.toContain('href="javascript:')
+    expect(html).not.toContain('<script')
+  })
+})
+
+describe('render cache bounds', () => {
+  it('keeps the cache bounded after 200 distinct oversized sources', () => {
+    const chunk = 'x'.repeat(200 * 1024)
+    for (let index = 0; index < 200; index += 1) {
+      renderMarkdown(`${chunk}${index}`)
+    }
+    expect(getMarkdownCacheStats()).toEqual({ entries: 0, characters: 0 })
+  }, 60000)
+
+  it('evicts oldest entries when the total character budget is exceeded', () => {
+    const body = 'a'.repeat(8 * 1024)
+    for (let index = 0; index < 200; index += 1) {
+      renderMarkdown(`${body}-${index}`)
+    }
+    const stats = getMarkdownCacheStats()
+    expect(stats.entries).toBeGreaterThan(0)
+    expect(stats.entries).toBeLessThan(200)
+    expect(stats.characters).toBeLessThanOrEqual(512 * 1024)
+  })
+
+  it('reuses cached sanitised HTML for a repeated small source', () => {
+    const sanitize = vi.spyOn(DOMPurify, 'sanitize')
+    const source = '# cached message'
+    const first = renderMarkdown(source)
+    expect(renderMarkdown(source)).toBe(first)
+    expect(sanitize).toHaveBeenCalledTimes(1)
+  })
+
+  it('skips caching for partial, disabled and oversized renders', () => {
+    renderMarkdown('# partial one', { partial: true })
+    renderMarkdown('# partial two', { cache: false })
+    renderMarkdown(`${'y'.repeat(200 * 1024)} oversized one`)
+    expect(getMarkdownCacheStats()).toEqual({ entries: 0, characters: 0 })
+  })
+})
+
+describe('streaming render throttle', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('coalesces rapid source changes and ignores unchanged values', () => {
+    vi.useFakeTimers()
+    const applied: string[] = []
+    const throttle = createMarkdownRenderThrottle('start', (value) => applied.push(value))
+
+    for (let index = 0; index < 5; index += 1) {
+      vi.advanceTimersByTime(10)
+      throttle.push(`chunk-${index}`)
+    }
+    expect(applied).toEqual(['chunk-0'])
+
+    vi.advanceTimersByTime(200)
+    expect(applied).toEqual(['chunk-0', 'chunk-4'])
+
+    throttle.push('chunk-4')
+    vi.advanceTimersByTime(200)
+    expect(applied).toEqual(['chunk-0', 'chunk-4'])
+    throttle.cancel()
+  })
+
+  it('coalesces rapid streaming updates into fewer component renders', async () => {
+    const source = ref('start')
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const app = createApp({ render: () => h(YdMarkdownRenderer, { source: source.value }) })
+    apps.push(app)
+    app.mount(container)
+    await nextTick()
+    await nextTick()
+
+    vi.useFakeTimers()
+    try {
+      const callsBefore = styleCalls.prepare
+      for (let index = 0; index < 6; index += 1) {
+        source.value = `stream chunk ${index}`
+        await nextTick()
+        vi.advanceTimersByTime(10)
+      }
+      await vi.advanceTimersByTimeAsync(200)
+      await nextTick()
+      await nextTick()
+
+      expect(container.textContent).toContain('stream chunk 5')
+      expect(styleCalls.prepare - callsBefore).toBeLessThan(6)
+      expect(styleCalls.prepare - callsBefore).toBeLessThanOrEqual(3)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

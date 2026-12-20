@@ -2,10 +2,18 @@
  * React provider size, toast lifecycle and StrictMode recovery tests.
  * React Provider 尺寸、轻提示生命周期与 StrictMode 恢复测试。
  */
-import { StrictMode, act, createElement, type ReactElement } from 'react'
-import { createRoot, type Root } from 'react-dom/client'
+import { StrictMode, act, createElement, useEffect, type ReactElement } from 'react'
+import { createRoot, hydrateRoot, type Root } from 'react-dom/client'
+import { renderToString } from 'react-dom/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { YdProvider, useToast, useYdI18n, useYdTheme } from './provider'
+import {
+  YdProvider,
+  useToast,
+  useYdConfig,
+  useYdI18n,
+  useYdSize,
+  useYdTheme,
+} from './provider'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -63,6 +71,55 @@ function ProviderProbe() {
     createElement('button', { id: 'set-locale', type: 'button', onClick: () => setLocale('en-US') }, 'locale'),
     createElement('button', { id: 'set-theme', type: 'button', onClick: () => setMode('dark') }, 'theme'),
   )
+}
+
+function HydrationProbe() {
+  const { locale, t } = useYdI18n()
+  const { mode, resolved, density } = useYdTheme()
+  return createElement(
+    'div',
+    null,
+    createElement('span', { id: 'ssr-save' }, t('common.save')),
+    createElement('span', { id: 'ssr-locale' }, locale),
+    createElement('span', { id: 'ssr-theme' }, `${mode}:${resolved}:${density}`),
+  )
+}
+
+function ConfigProbe({ onMount }: { onMount: () => void }) {
+  const config = useYdConfig()
+  const size = useYdSize()
+  const { locale } = useYdI18n()
+  const { mode, density } = useYdTheme()
+  useEffect(() => {
+    onMount()
+  }, [onMount])
+  return createElement(
+    'div',
+    null,
+    createElement('span', { id: 'cfg-size' }, size),
+    createElement('span', { id: 'cfg-teleport' }, String(config.teleportTo ?? '')),
+    createElement('span', { id: 'cfg-locale' }, locale),
+    createElement('span', { id: 'cfg-mode' }, mode),
+    createElement('span', { id: 'cfg-density' }, density),
+  )
+}
+
+function hydrationTree(): ReactElement {
+  return createElement(YdProvider, {
+    withToasts: false,
+    children: createElement(HydrationProbe),
+  })
+}
+
+function captureConsole(): string[] {
+  const messages: string[] = []
+  vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+    messages.push(args.map((arg) => String(arg)).join(' '))
+  })
+  vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+    messages.push(args.map((arg) => String(arg)).join(' '))
+  })
+  return messages
 }
 
 function toastProvider(apiRef: { current: ToastApi | null }): ReactElement {
@@ -290,5 +347,156 @@ describe('YdToast viewport', () => {
 
     await unmountLast()
     expect(vi.getTimerCount()).toBe(baseline)
+  })
+})
+
+describe('YdProvider SSR hydration', () => {
+  it('server-renders zh-CN defaults and adopts persisted en-US without hydration warnings', async () => {
+    localStorage.setItem('yd-uikit:locale', 'en-US')
+    const markup = renderToString(hydrationTree())
+    expect(markup).toContain('保存')
+    expect(markup).toContain('zh-CN')
+    expect(markup).not.toContain('Save')
+
+    const container = document.createElement('div')
+    container.innerHTML = markup
+    document.body.appendChild(container)
+    const messages = captureConsole()
+    const recoverable: string[] = []
+    const holder: { root: Root | null } = { root: null }
+    await act(async () => {
+      holder.root = hydrateRoot(container, hydrationTree(), {
+        onRecoverableError: (error) => {
+          recoverable.push(String(error))
+        },
+      })
+    })
+
+    expect(messages.filter((message) => /hydrat/i.test(message))).toEqual([])
+    expect(recoverable).toEqual([])
+    expect(container.querySelector('#ssr-save')?.textContent).toBe('Save')
+    expect(container.querySelector('#ssr-locale')?.textContent).toBe('en-US')
+    expect(document.documentElement.lang).toBe('en-US')
+
+    const hydratedRoot = holder.root
+    if (!hydratedRoot) throw new Error('hydration root missing | 缺少水合根节点')
+    await act(async () => hydratedRoot.unmount())
+    container.remove()
+  })
+
+  it('renders stable server snapshots and applies persisted theme state after hydration', async () => {
+    localStorage.setItem('yd-uikit:theme', 'dark')
+    localStorage.setItem('yd-uikit:density', 'compact')
+    const first = renderToString(hydrationTree())
+    const second = renderToString(hydrationTree())
+    expect(first).toBe(second)
+    expect(first).toContain('system:light:comfortable')
+
+    const container = document.createElement('div')
+    container.innerHTML = first
+    document.body.appendChild(container)
+    const messages = captureConsole()
+    const recoverable: string[] = []
+    const holder: { root: Root | null } = { root: null }
+    await act(async () => {
+      holder.root = hydrateRoot(container, hydrationTree(), {
+        onRecoverableError: (error) => {
+          recoverable.push(String(error))
+        },
+      })
+    })
+
+    expect(messages.filter((message) => /hydrat/i.test(message))).toEqual([])
+    expect(recoverable).toEqual([])
+    expect(container.querySelector('#ssr-theme')?.textContent).toBe('dark:dark:compact')
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(document.documentElement.dataset.density).toBe('compact')
+
+    const hydratedRoot = holder.root
+    if (!hydratedRoot) throw new Error('hydration root missing | 缺少水合根节点')
+    await act(async () => hydratedRoot.unmount())
+    container.remove()
+  })
+
+  it('keeps explicit locale and themeMode props ahead of persisted values', async () => {
+    localStorage.setItem('yd-uikit:locale', 'en-US')
+    localStorage.setItem('yd-uikit:theme', 'dark')
+    await mount(
+      createElement(YdProvider, {
+        persist: true,
+        withToasts: false,
+        locale: 'zh-CN',
+        themeMode: 'light',
+        children: createElement(ProviderProbe),
+      }),
+    )
+
+    expect(document.querySelector('#locale-value')?.textContent).toBe('zh-CN')
+    expect(document.querySelector('#mode-value')?.textContent).toBe('light:light')
+    expect(document.documentElement.dataset.theme).toBe('light')
+  })
+})
+
+describe('YdProvider config propagation', () => {
+  interface ConfigProps {
+    size: 'md' | 'sm'
+    teleportTo: string
+    locale: string
+    themeMode: 'light' | 'dark'
+    density: 'comfortable' | 'compact'
+  }
+
+  function configTree(props: ConfigProps, onMount: () => void): ReactElement {
+    return createElement(YdProvider, {
+      persist: false,
+      withToasts: false,
+      ...props,
+      children: createElement(
+        'div',
+        null,
+        createElement('section', null, createElement(ConfigProbe, { onMount })),
+      ),
+    })
+  }
+
+  it('updates nested consumers without remounting', async () => {
+    let mounts = 0
+    const onMount = (): void => {
+      mounts += 1
+    }
+    await mount(
+      configTree(
+        { size: 'md', teleportTo: '#first', locale: 'zh-CN', themeMode: 'light', density: 'comfortable' },
+        onMount,
+      ),
+    )
+    expect(document.querySelector('#cfg-size')?.textContent).toBe('md')
+    expect(document.querySelector('#cfg-teleport')?.textContent).toBe('#first')
+    expect(document.querySelector('#cfg-locale')?.textContent).toBe('zh-CN')
+    expect(document.querySelector('#cfg-mode')?.textContent).toBe('light')
+    expect(document.querySelector('#cfg-density')?.textContent).toBe('comfortable')
+
+    await rerender(
+      configTree(
+        { size: 'sm', teleportTo: '#second', locale: 'en-US', themeMode: 'dark', density: 'compact' },
+        onMount,
+      ),
+    )
+    expect(document.querySelector('#cfg-size')?.textContent).toBe('sm')
+    expect(document.querySelector('#cfg-teleport')?.textContent).toBe('#second')
+    expect(document.querySelector('#cfg-locale')?.textContent).toBe('en-US')
+    expect(document.querySelector('#cfg-mode')?.textContent).toBe('dark')
+    expect(document.querySelector('#cfg-density')?.textContent).toBe('compact')
+    expect(mounts).toBe(1)
+  })
+})
+
+describe('useToast outside YdProvider', () => {
+  it('throws a clear error that names the provider', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const apiRef: { current: ToastApi | null } = { current: null }
+    expect(() => renderToString(createElement(ToastProbe, { apiRef }))).toThrow(
+      /useToast must be used inside <YdProvider>/,
+    )
   })
 })

@@ -8,6 +8,7 @@ import {
   YdCol,
   YdFormField,
   YdInput,
+  YdLayout,
   YdMenuTree,
   YdNavMenu,
   YdPageHeader,
@@ -36,6 +37,7 @@ const wizardIndex = ref(0)
 const workspace = ref('')
 const invited = ref('')
 const menuOpen = ref(true)
+const layoutCollapsed = ref(false)
 const selectedNode = ref('projects')
 const checkedNodes = ref<string[]>(['read', 'write'])
 const expandedNodes = ref<string[]>(['workspace', 'projects'])
@@ -153,6 +155,10 @@ function finishWizard(): void {
 
 function selectHorizontal(item: YdNavItem): void {
   toast.info(t('navigation.nav_toast', { label: item.label }))
+}
+
+function selectLayout(label: string): void {
+  toast.info(t('navigation.nav_toast', { label }))
 }
 </script>
 
@@ -319,6 +325,81 @@ function selectHorizontal(item: YdNavItem): void {
       </div>
     </YdCard>
 
+    <YdCard :title="t('navigation.layout_title')" :description="t('navigation.layout_desc')">
+      <div class="layout-demo overflow-hidden rounded-card border border-border">
+        <YdLayout
+          :collapsed="layoutCollapsed"
+          header-height="2.75rem"
+          aside-width="11rem"
+          collapsed-width="3.25rem"
+          content-padding="0.75rem"
+          :sticky-header="false"
+          :sticky-aside="false"
+        >
+          <template #header>
+            <div class="flex w-full items-center justify-between gap-2">
+              <span class="truncate text-xs font-semibold text-foreground">
+                {{ t('navigation.tree_workspace') }}
+              </span>
+              <YdButton
+                size="xs"
+                variant="ghost"
+                tone="neutral"
+                :icon="layoutCollapsed ? 'panel-left-open' : 'panel-left-close'"
+                icon-only
+                :aria-label="t('navigation.layout_collapse')"
+                :aria-pressed="layoutCollapsed ? 'true' : 'false'"
+                @click="layoutCollapsed = !layoutCollapsed"
+              />
+            </div>
+          </template>
+          <template #aside>
+            <nav class="flex flex-col gap-1 p-2" :aria-label="t('navigation.layout_nav_aria')">
+              <YdButton
+                size="sm"
+                variant="ghost"
+                tone="neutral"
+                icon="house"
+                block
+                @click="selectLayout(t('navigation.nav_home'))"
+              >
+                {{ t('navigation.nav_home') }}
+              </YdButton>
+              <YdButton
+                size="sm"
+                variant="ghost"
+                tone="neutral"
+                icon="users"
+                block
+                @click="selectLayout(t('navigation.tab_members'))"
+              >
+                {{ t('navigation.tab_members') }}
+              </YdButton>
+              <YdButton
+                size="sm"
+                variant="ghost"
+                tone="neutral"
+                icon="settings"
+                block
+                @click="selectLayout(t('navigation.nav_settings'))"
+              >
+                {{ t('navigation.nav_settings') }}
+              </YdButton>
+            </nav>
+          </template>
+          <div class="rounded-control bg-surface-2 p-3">
+            <p class="text-sm font-semibold text-foreground">{{ t('navigation.overview_title') }}</p>
+            <p class="mt-1 text-xs text-muted">{{ t('navigation.overview_text') }}</p>
+          </div>
+          <template #footer>
+            <span class="text-xs text-subtle">
+              {{ t('navigation.layout_footer') }} · {{ t('navigation.synced') }}
+            </span>
+          </template>
+        </YdLayout>
+      </div>
+    </YdCard>
+
     <YdCard :title="t('navigation.grid_title')">
       <YdRow :gutter="12" :row-gutter="12">
         <YdCol :span="24" :md="12" :lg="8">
@@ -350,3 +431,10 @@ function selectHorizontal(item: YdNavItem): void {
     </YdCard>
   </div>
 </template>
+
+<style scoped>
+/* Keep the embedded layout demo compact instead of filling the viewport. | 让内嵌布局示例保持紧凑，而非占满视口。 */
+.layout-demo :deep(.yd-layout) {
+  min-height: 22rem;
+}
+</style>

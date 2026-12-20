@@ -15,7 +15,7 @@ import {
   type ChatStreamEvent,
   type ChatStreamOptions,
 } from '@yd-uikit/headless'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { useYdI18n } from '../../../config'
 import type { YdChatAttachment, YdChatMessage } from '../../../types'
 import YdAvatar from '../../primitives/YdAvatar/YdAvatar.vue'
@@ -43,8 +43,12 @@ const props = withDefaults(
     allowEdit?: boolean
     allowClear?: boolean
     submitOnEnter?: boolean
-    /** Maximum attachment size in bytes. | 附件大小上限（字节）。 */
+    /** Maximum size per attachment in bytes. | 单个附件大小上限（字节）。 */
     maxAttachmentSize?: number
+    /** Maximum number of pending attachments (default 10). | 待发送附件数量上限（默认 10）。 */
+    maxAttachmentCount?: number
+    /** Maximum total size of pending attachments in bytes (default 20 MiB). | 待发送附件总大小上限（字节，默认 20 MiB）。 */
+    maxTotalAttachmentSize?: number
     accept?: string
     height?: string
     /** Multi-line composer (textarea) or single-line composer (input). */
@@ -53,6 +57,8 @@ const props = withDefaults(
     /** Native SSE/WebSocket transport. When set, the panel manages the assistant reply. */
     /** 原生 SSE/WebSocket 传输。设置后由面板管理助手回复。 */
     stream?: ChatStreamOptions
+    /** Maximum rendered messages; 0 renders all (default 100). | 最多渲染的消息数；0 表示全部渲染（默认 100）。 */
+    windowSize?: number
   }>(),
   {
     title: '',
@@ -73,10 +79,13 @@ const props = withDefaults(
     allowClear: true,
     submitOnEnter: true,
     maxAttachmentSize: 20 * 1024 * 1024,
+    maxAttachmentCount: 10,
+    maxTotalAttachmentSize: 20 * 1024 * 1024,
     accept: 'image/*,.pdf,.txt,.md,.json',
     height: '34rem',
     multiline: true,
     stream: undefined,
+    windowSize: 100,
   },
 )
 
@@ -100,14 +109,17 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useYdI18n()
+const autoId = useId()
 const draft = ref('')
 const draftAttachments = ref<YdChatAttachment[]>([])
 const editingId = ref<string | null>(null)
 const editDraft = ref('')
 const emptyPrompt = ref(false)
 const copiedId = ref<string | null>(null)
+const copyStatus = ref<'copied' | 'failed' | ''>('')
 const following = ref(true)
 const scrollRef = ref<HTMLElement | null>(null)
+const loadEarlierRef = ref<HTMLButtonElement | null>(null)
 const inputRef = ref<HTMLTextAreaElement | HTMLInputElement | null>(null)
 const editRef = ref<HTMLTextAreaElement | null>(null)
 const fileInputRef = ref<HTMLInputElement | null>(null)
@@ -115,6 +127,7 @@ let composing = false
 let copyTimer: ReturnType<typeof setTimeout> | null = null
 const objectUrls = new Set<string>()
 const managedStreaming = ref(false)
+const reconnecting = ref(false)
 const streamStatus = ref<string>('idle')
 const activeAssistantId = ref<string | null>(null)
 let streamController: ChatStreamController | null = null
@@ -126,12 +139,94 @@ const streamBuffers = new Map<string, { content: string; reasoning: string }>()
 /** Conversations at or above this size render message rows off-screen. | 达到该消息数后，消息行改为离屏渲染。 */
 const CHAT_LONG_LIST_THRESHOLD = 50
 
+/** Normalized message window; 0 disables windowing. | 规范化消息窗口；0 表示关闭窗口化。 */
+const windowLimit = computed(() => {
+  const size = Math.floor(props.windowSize)
+  return Number.isFinite(size) && size > 0 ? size : 0
+})
+/** Explicit window start; null follows the latest window. | 显式窗口起点；null 表示跟随最新窗口。 */
+const windowStart = ref<number | null>(null)
+/** Start of the latest N messages. | 最近 N 条消息的起点。 */
+const latestWindowStart = computed(() =>
+  windowLimit.value > 0 ? Math.max(0, messages.value.length - windowLimit.value) : 0,
+)
+/** First rendered message index. | 首个渲染消息索引。 */
+const visibleStart = computed(() => {
+  if (windowLimit.value === 0) return 0
+  if (following.value || windowStart.value === null) return latestWindowStart.value
+  return Math.min(windowStart.value, latestWindowStart.value)
+})
+const visibleMessages = computed(() => messages.value.slice(visibleStart.value))
+/** Maps window indexes back to the original messages. | 将窗口索引映射回原始消息。 */
+const indexOffset = computed(() => visibleStart.value)
+const hasEarlierMessages = computed(() => visibleStart.value > 0)
+const windowedHint = computed(() =>
+  t('chat.windowed_hint', { count: visibleMessages.value.length, total: messages.value.length }),
+)
+watch(windowLimit, () => {
+  // A caller-driven window change resets manual expansion. | 调用方调整窗口大小时重置手动展开。
+  windowStart.value = null
+})
+watch(following, (active) => {
+  // Returning to the latest window discards a frozen expansion. | 回到最新窗口时丢弃冻结的展开状态。
+  if (active) windowStart.value = null
+})
+
 function formatFileSize(bytes: number): string {
   if (bytes >= 1024 * 1024) {
     return `${Math.round((bytes / (1024 * 1024)) * 10) / 10} MB`
   }
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`
   return `${bytes} B`
+}
+
+/** Keeps only the basename so errors never echo a full path. | 仅保留文件名，错误信息不会泄露完整路径。 */
+function safeFileName(name: string): string {
+  const trimmed = name.trim()
+  const separator = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'))
+  const basename = separator >= 0 ? trimmed.slice(separator + 1) : trimmed
+  return basename || 'file'
+}
+
+/** Enforces the accept list because the input attribute is only a chooser hint. | 输入框的 accept 只是选择提示，此处执行实际校验。 */
+function matchesAccept(file: { name: string; type?: string }, accept: string): boolean {
+  const tokens = accept
+    .split(',')
+    .map((token) => token.trim().toLowerCase())
+    .filter(Boolean)
+  if (tokens.length === 0) return true
+  const name = file.name.toLowerCase()
+  const type = (file.type ?? '').toLowerCase()
+  return tokens.some((token) => {
+    if (token === '*' || token === '*/*') return true
+    if (token.startsWith('.')) return name.endsWith(token)
+    if (token.endsWith('/*')) return type.startsWith(token.slice(0, -1))
+    return type === token
+  })
+}
+
+let attachmentSequence = 0
+/** Collision-free attachment id even without crypto.randomUUID. | 即使没有 crypto.randomUUID 也不会冲突的附件 id。 */
+function nextAttachmentId(): string {
+  attachmentSequence += 1
+  const unique =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+  return `att-${unique}-${attachmentSequence}`
+}
+
+function createOwnedObjectUrl(file: File): string | undefined {
+  if (typeof URL.createObjectURL !== 'function') return undefined
+  const url = URL.createObjectURL(file)
+  if (url) objectUrls.add(url)
+  return url
+}
+
+function revokeOwnedObjectUrl(url?: string): void {
+  if (!url || !url.startsWith('blob:') || !objectUrls.has(url)) return
+  objectUrls.delete(url)
+  if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url)
 }
 
 function scheduleStreamFlush(): void {
@@ -174,6 +269,14 @@ function patchMessage(id: string, patch: Partial<YdChatMessage>): void {
 }
 
 function onStreamEvent(event: ChatStreamEvent): void {
+  if (event.type === 'reconnect') {
+    // A retry is pending; keep the streaming affordance and label it clearly.
+    // 重试等待中；保留流式反馈并明确标注。
+    reconnecting.value = true
+    managedStreaming.value = true
+    return
+  }
+  reconnecting.value = false
   const id = activeAssistantId.value
   if (!id) return
   if (event.type === 'delta' || event.type === 'reasoning') {
@@ -317,9 +420,74 @@ function onScroll(): void {
   following.value = distance < 28
 }
 
+/** Sums the rendered height of rows about to leave the window. | 累计即将移出窗口的消息行高度。 */
+function measureRemovedRows(from: number, to: number): number {
+  const element = scrollRef.value
+  if (!element) return 0
+  let height = 0
+  for (const row of element.querySelectorAll<HTMLElement>('.yd-chat-row')) {
+    const index = Number(row.dataset.messageIndex)
+    if (!Number.isFinite(index) || index < from || index >= to) continue
+    height += row.offsetHeight || row.getBoundingClientRect().height || 0
+  }
+  return height
+}
+
+let pendingTrimScroll = 0
+/** Subtracts trimmed row height from scrollTop after the DOM updates. | DOM 更新后从 scrollTop 扣除被裁剪行的高度。 */
+function compensateTrim(height: number): void {
+  if (height <= 0) return
+  pendingTrimScroll += height
+  void nextTick(() => {
+    const element = scrollRef.value
+    const total = pendingTrimScroll
+    pendingTrimScroll = 0
+    if (!element || total <= 0) return
+    element.scrollTop = Math.max(0, element.scrollTop - total)
+  })
+}
+
+/** Reveals the previous window while preserving the reading anchor. | 展开上一窗口消息并保持阅读锚点。 */
+async function loadEarlier(): Promise<void> {
+  const element = scrollRef.value
+  if (!element || !hasEarlierMessages.value || windowLimit.value === 0) return
+  const previousHeight = element.scrollHeight
+  // Capture the pre-update first-visible index before the window moves.
+  // 窗口移动前记录更新前的首个可见索引。
+  const firstRevealed = visibleStart.value
+  following.value = false
+  windowStart.value = Math.max(0, firstRevealed - windowLimit.value)
+  await nextTick()
+  // Older rows appeared above, so shift the offset by the added height.
+  // 更早的消息出现在上方，用新增高度修正滚动偏移。
+  const delta = element.scrollHeight - previousHeight
+  if (delta > 0) element.scrollTop += delta
+  await nextTick()
+  // Keep focus on the button while it remains; otherwise stay on the reading anchor.
+  // 按钮仍存在时保持焦点，否则保持在阅读锚点所在行。
+  const button = loadEarlierRef.value
+  if (button) {
+    button.focus({ preventScroll: true })
+    return
+  }
+  const focusTarget =
+    scrollRef.value?.querySelector<HTMLElement>(
+      `.yd-chat-row[data-message-index="${firstRevealed}"]`,
+    ) ?? scrollRef.value
+  focusTarget?.focus({ preventScroll: true })
+}
+
 const lastSignature = computed(() => {
   const last = messages.value[messages.value.length - 1]
   return `${messages.value.length}:${last?.content.length ?? 0}:${last?.reasoning?.length ?? 0}:${last?.status ?? ''}`
+})
+
+// Announce a finished answer once instead of streaming every token to screen readers.
+// 完成一条回答只播报一次，而不是把每个 token 都交给读屏器。
+const completionAnnouncement = computed(() => {
+  const last = messages.value[messages.value.length - 1]
+  if (!last || last.role !== 'assistant' || last.status !== 'complete') return ''
+  return `${roleLabel(last)}: ${last.content}`
 })
 
 watch(
@@ -331,16 +499,51 @@ watch(
 )
 
 watch(
-  () => messages.value.length,
-  (length) => {
-    // External appends must not steal the user's reading position.
-    // 外部追加消息不得打断用户当前阅读位置。
+  () => [messages.value[0]?.id ?? '', messages.value.length] as const,
+  ([firstId, length], [previousFirstId, previousLength]) => {
     if (length === 0) {
+      // An empty conversation always resumes follow mode. | 空会话恢复跟随模式。
+      windowStart.value = null
       following.value = true
       return
     }
-    if (following.value) void nextTick(scrollToBottom)
+    if (windowLimit.value === 0) {
+      windowStart.value = null
+      return
+    }
+    const limit = windowLimit.value
+    const previousLatest = Math.max(0, previousLength - limit)
+    const previousStart =
+      windowStart.value === null ? previousLatest : Math.min(windowStart.value, previousLatest)
+    const previousRendered = previousLength - previousStart
+    // A replaced or truncated conversation must not inherit a huge window.
+    // 被替换或缩短的会话不得继承过大的窗口。
+    if ((previousLength > 0 && firstId !== previousFirstId) || length < previousRendered) {
+      windowStart.value = null
+      if (following.value) void nextTick(scrollToBottom)
+      return
+    }
+    if (following.value) {
+      // Follow mode always pins to the latest window. | 跟随模式始终固定最新窗口。
+      windowStart.value = null
+      void nextTick(scrollToBottom)
+      return
+    }
+    if (length <= previousLength) return
+    // Freeze the window start so appended rows never hide content being read.
+    // 冻结窗口起点，追加消息不会隐藏正在阅读的内容。
+    const start =
+      windowStart.value === null ? previousLatest : Math.min(windowStart.value, previousLatest)
+    windowStart.value = start
+    const cap = limit * 2
+    if (length - start <= cap) return
+    // Drop the oldest rows once the window exceeds its hard cap.
+    // 窗口超过硬上限后丢弃最旧的消息行。
+    const nextStart = length - cap
+    compensateTrim(measureRemovedRows(start, nextStart))
+    windowStart.value = nextStart
   },
+  { flush: 'pre' },
 )
 
 function resizeInput(): void {
@@ -443,14 +646,17 @@ function stopStreaming(): void {
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.isComposing || composing || event.keyCode === 229) return
+  if (event.key !== 'Enter') return
   const withModifier = event.ctrlKey || event.metaKey
-  if (event.key === 'Enter') {
-    if (event.shiftKey) return
-    if (props.submitOnEnter || withModifier) {
-      event.preventDefault()
-      submit()
-    }
+  const shouldSubmit = !event.shiftKey && (props.submitOnEnter || withModifier)
+  if (shouldSubmit) {
+    event.preventDefault()
+    submit()
+    return
   }
+  // A single-line input has no newline; block its implicit form submission.
+  // 单行输入无法换行，阻止浏览器隐式提交表单。
+  if (!props.multiline) event.preventDefault()
 }
 
 function onCompositionStart(): void {
@@ -468,55 +674,86 @@ function triggerAttach(): void {
 function onFiles(event: Event): void {
   const input = event.target as HTMLInputElement
   const files = Array.from(input.files ?? [])
+  const next = [...draftAttachments.value]
+  let totalBytes = next.reduce((sum, item) => sum + (item.size ?? 0), 0)
   for (const file of files) {
+    const name = safeFileName(file.name)
+    // The picker accept attribute is a hint; enforce the same list here.
+    // 选择器的 accept 只是提示，这里执行同样的白名单校验。
+    if (!matchesAccept({ name: file.name, type: file.type }, props.accept)) {
+      emit('attachment-error', t('chat.upload_hint'))
+      continue
+    }
+    if (next.length >= props.maxAttachmentCount) {
+      emit(
+        'attachment-error',
+        t('chat.attachment_count_limit', { max: props.maxAttachmentCount }),
+      )
+      break
+    }
     if (file.size > props.maxAttachmentSize) {
       // Report the concrete limit instead of the type-support hint.
       // 明确报告超出的大小上限，而不是复用文件类型提示。
       emit(
         'attachment-error',
         t('chat.attachment_too_large', {
-          name: file.name,
+          name,
           max: formatFileSize(props.maxAttachmentSize),
         }),
       )
       continue
     }
-    emptyPrompt.value = false
-    const url = URL.createObjectURL(file)
-    objectUrls.add(url)
-    draftAttachments.value.push({
-      id:
-        typeof crypto !== 'undefined' && 'randomUUID' in crypto
-          ? crypto.randomUUID()
-          : `att-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    if (totalBytes + file.size > props.maxTotalAttachmentSize) {
+      emit(
+        'attachment-error',
+        t('chat.attachment_too_large', {
+          name,
+          max: formatFileSize(props.maxTotalAttachmentSize),
+        }),
+      )
+      continue
+    }
+    totalBytes += file.size
+    next.push({
+      id: nextAttachmentId(),
       name: file.name,
       size: file.size,
       type: file.type,
-      url,
+      url: createOwnedObjectUrl(file),
       uploaded: false,
     })
   }
+  emptyPrompt.value = false
+  draftAttachments.value = next
   input.value = ''
   void nextTick(resizeInput)
 }
 
 function removeAttachment(id: string): void {
   const target = draftAttachments.value.find((item) => item.id === id)
-  if (target?.url?.startsWith('blob:')) {
-    URL.revokeObjectURL(target.url)
-    objectUrls.delete(target.url)
-  }
+  revokeOwnedObjectUrl(target?.url)
   draftAttachments.value = draftAttachments.value.filter((item) => item.id !== id)
 }
 
 async function copyMessage(message: YdChatMessage): Promise<void> {
   const result = await copyText(message.content)
-  if (!result.ok) return
-  copiedId.value = message.id
-  emit('copy', message)
   if (copyTimer) clearTimeout(copyTimer)
+  if (!result.ok) {
+    // Copy failures must be announced, never reported as success.
+    // 复制失败必须播报，绝不能冒充成功。
+    copiedId.value = null
+    copyStatus.value = 'failed'
+    copyTimer = setTimeout(() => {
+      copyStatus.value = ''
+    }, 1600)
+    return
+  }
+  copiedId.value = message.id
+  copyStatus.value = 'copied'
+  emit('copy', message)
   copyTimer = setTimeout(() => {
     copiedId.value = null
+    copyStatus.value = ''
   }, 1600)
 }
 
@@ -552,6 +789,13 @@ function cancelEdit(): void {
 }
 
 function clearChat(): void {
+  // Only revoke Blob URLs created by this panel; caller-owned URLs stay valid.
+  // 仅回收本面板创建的 Blob URL，调用方自有的 URL 保持可用。
+  for (const attachment of draftAttachments.value) revokeOwnedObjectUrl(attachment.url)
+  for (const message of messages.value) {
+    for (const attachment of message.attachments ?? []) revokeOwnedObjectUrl(attachment.url)
+  }
+  draftAttachments.value = []
   emit('clear')
 }
 
@@ -574,7 +818,9 @@ onBeforeUnmount(() => {
   streamDisposers = []
   streamController?.destroy()
   streamController = null
-  for (const url of objectUrls) URL.revokeObjectURL(url)
+  for (const url of objectUrls) {
+    if (typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url)
+  }
   objectUrls.clear()
 })
 
@@ -611,8 +857,8 @@ defineExpose({ scrollToBottom, focus: () => inputRef.value?.focus(), submit })
       class="yd-chat-messages"
       :data-long-list="messages.length >= CHAT_LONG_LIST_THRESHOLD ? 'true' : undefined"
       role="log"
-      aria-live="polite"
-      aria-relevant="additions text"
+      aria-live="off"
+      tabindex="-1"
       @scroll.passive="onScroll"
     >
       <div v-if="messages.length === 0" class="m-auto max-w-lg text-center">
@@ -640,13 +886,40 @@ defineExpose({ scrollToBottom, focus: () => inputRef.value?.focus(), submit })
         </slot>
       </div>
 
+      <div v-if="hasEarlierMessages" class="flex flex-col items-center gap-1 py-1">
+        <button
+          ref="loadEarlierRef"
+          type="button"
+          class="yd-btn"
+          data-variant="outline"
+          data-tone="neutral"
+          data-size="xs"
+          data-yd-chat-load-earlier
+          :aria-describedby="`yd-chat-window-${autoId}`"
+          @click="loadEarlier"
+        >
+          <YdIcon name="arrow-up" :size="12" decorative />
+          {{ t('chat.load_earlier') }}
+        </button>
+        <span
+          :id="`yd-chat-window-${autoId}`"
+          class="sr-only"
+          aria-live="off"
+          data-yd-chat-window-hint
+        >
+          {{ windowedHint }}
+        </span>
+      </div>
+
       <div
-        v-for="(message, index) in messages"
+        v-for="(message, index) in visibleMessages"
         :key="message.id"
         class="yd-chat-row"
         :data-role="message.role"
+        :data-message-index="index + indexOffset"
+        tabindex="-1"
       >
-        <slot name="avatar" :message="message" :index="index">
+        <slot name="avatar" :message="message" :index="index + indexOffset">
           <YdAvatar
             v-if="showAvatar"
             size="sm"
@@ -661,9 +934,9 @@ defineExpose({ scrollToBottom, focus: () => inputRef.value?.focus(), submit })
             <span v-if="timeLabel(message)">{{ timeLabel(message) }}</span>
             <span v-if="message.status === 'streaming'" class="inline-flex items-center gap-1 text-primary">
               <YdSpinner :size="10" decorative />
-              {{ t('chat.streaming') }}
+              {{ reconnecting ? t('chat.reconnecting') : t('chat.streaming') }}
             </span>
-            <span v-else-if="message.status === 'error'" class="text-danger">{{ t('chat.error') }}</span>
+            <span v-else-if="message.status === 'error'" class="text-danger" role="status">{{ t('chat.error') }}</span>
           </div>
 
           <details
@@ -701,7 +974,7 @@ defineExpose({ scrollToBottom, focus: () => inputRef.value?.focus(), submit })
               </div>
             </div>
             <template v-else>
-              <slot name="message" :message="message" :index="index">
+              <slot name="message" :message="message" :index="index + indexOffset">
                 <div class="whitespace-pre-wrap">{{ message.content }}<span v-if="message.status === 'streaming'" class="yd-chat-cursor" aria-hidden="true" /></div>
               </slot>
               <div v-if="message.a2ui?.length" class="mt-2">
@@ -751,6 +1024,7 @@ defineExpose({ scrollToBottom, focus: () => inputRef.value?.focus(), submit })
                 icon-only
                 icon="thumbs-up"
                 :aria-label="t('chat.feedback_helpful')"
+                :aria-pressed="message.feedback === 'up' ? 'true' : 'false'"
                 :title="t('chat.feedback_helpful')"
                 @click="toggleFeedback(message, 'up')"
               />
@@ -761,6 +1035,7 @@ defineExpose({ scrollToBottom, focus: () => inputRef.value?.focus(), submit })
                 icon-only
                 icon="thumbs-down"
                 :aria-label="t('chat.feedback_not_helpful')"
+                :aria-pressed="message.feedback === 'down' ? 'true' : 'false'"
                 :title="t('chat.feedback_not_helpful')"
                 @click="toggleFeedback(message, 'down')"
               />
@@ -788,7 +1063,7 @@ defineExpose({ scrollToBottom, focus: () => inputRef.value?.focus(), submit })
               :title="t('chat.edit')"
               @click="startEdit(message)"
             />
-            <slot name="message-actions" :message="message" :index="index" />
+            <slot name="message-actions" :message="message" :index="index + indexOffset" />
           </div>
         </div>
       </div>
@@ -798,6 +1073,9 @@ defineExpose({ scrollToBottom, focus: () => inputRef.value?.focus(), submit })
         {{ t('chat.thinking') }}
       </div>
     </div>
+
+    <span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-yd-chat-announcement="completion">{{ completionAnnouncement }}</span>
+    <span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-yd-chat-announcement="copy">{{ copyStatus === 'copied' ? t('chat.copied') : copyStatus === 'failed' ? t('common.copy_failed') : '' }}</span>
 
     <button
       v-if="!following && messages.length > 0"

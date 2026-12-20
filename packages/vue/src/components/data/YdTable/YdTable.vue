@@ -75,7 +75,9 @@ const selected = defineModel<string[]>('selected', { default: () => [] })
 
 const { t } = useYdI18n()
 const slots = useSlots()
-const columnCount = computed(() => props.columns.length + (props.selectable ? 1 : 0) + (slots.actions ? 1 : 0))
+// Hidden columns are removed from every table region, including captions and spans. | 隐藏列从表格所有区域移除，包括标题与跨度计算。
+const visibleColumns = computed(() => props.columns.filter((column) => !column.hidden))
+const columnCount = computed(() => visibleColumns.value.length + (props.selectable ? 1 : 0) + (slots.actions ? 1 : 0))
 const hasActions = computed(() => Boolean(slots.actions))
 const showState = computed(() => props.loading || Boolean(props.error) || props.rows.length === 0)
 const virtualEnabled = computed(() => props.virtual && !showState.value)
@@ -178,6 +180,23 @@ function alignClass(column: YdTableColumn<Row>): string {
   return 'text-left'
 }
 
+/*
+ * Width and minimum width are written through CSSOM so strict CSP hosts keep working.
+ * 宽度与最小宽度通过 CSSOM 写入，兼容严格 CSP 的宿主。
+ */
+function columnStyle(column: YdTableColumn<Row>): Record<string, string> | undefined {
+  const style: Record<string, string> = {}
+  if (column.width !== undefined) style.width = toCssSize(column.width)
+  if (column.minWidth !== undefined) style.minWidth = toCssSize(column.minWidth)
+  return Object.keys(style).length > 0 ? style : undefined
+}
+
+function fixedClass(column: YdTableColumn<Row>): string | undefined {
+  if (column.fixed === 'left') return 'yd-table-fixed-left'
+  if (column.fixed === 'right') return 'yd-table-fixed-right'
+  return undefined
+}
+
 function ariaSort(column: YdTableColumn<Row>): 'ascending' | 'descending' | 'none' | undefined {
   if (!column.sortable) return undefined
   if (sortKey.value !== column.key) return 'none'
@@ -238,13 +257,20 @@ const actionsColumnStyle = computed(() =>
 </script>
 
 <template>
-  <div ref="containerRef" class="yd-table-wrap" v-yd-style="{ height: scrollHeight }" @scroll.passive="handleScroll">
+  <div
+    ref="containerRef"
+    class="yd-table-wrap"
+    :data-sticky-header="stickyHeader ? 'true' : 'false'"
+    v-yd-style="{ height: scrollHeight }"
+    @scroll.passive="handleScroll"
+  >
     <div v-if="$slots.toolbar" class="yd-table-toolbar">
       <slot name="toolbar" />
     </div>
     <table
       class="yd-table"
       :data-virtual="virtualEnabled ? 'true' : undefined"
+      :data-sticky-header="stickyHeader ? 'true' : 'false'"
       :aria-rowcount="rows.length + 1"
       :aria-busy="loading ? 'true' : undefined"
     >
@@ -252,13 +278,13 @@ const actionsColumnStyle = computed(() =>
       <colgroup>
         <col v-if="selectable" class="yd-table-select-col" />
         <col
-          v-for="column in columns"
+          v-for="column in visibleColumns"
           :key="column.key"
-          v-yd-style="column.width ? { width: toCssSize(column.width) } : undefined"
+          v-yd-style="column.width !== undefined ? { width: toCssSize(column.width) } : undefined"
         />
         <col v-if="hasActions" class="yd-table-actions-col" v-yd-style="actionsColumnStyle" />
       </colgroup>
-      <thead :class="stickyHeader ? 'sticky top-0 z-[1]' : undefined">
+      <thead :class="stickyHeader ? 'sticky top-0 z-[1]' : undefined" :data-sticky="stickyHeader ? 'true' : undefined">
         <tr aria-rowindex="1">
           <th v-if="selectable" scope="col" class="w-11">
             <YdCheckbox
@@ -272,12 +298,13 @@ const actionsColumnStyle = computed(() =>
             />
           </th>
           <th
-            v-for="column in columns"
+            v-for="column in visibleColumns"
             :key="column.key"
             scope="col"
-            :class="alignClass(column)"
+            :class="[alignClass(column), fixedClass(column)]"
+            :data-fixed="column.fixed"
             :aria-sort="ariaSort(column)"
-            v-yd-style="column.width ? { width: toCssSize(column.width) } : undefined"
+            v-yd-style="columnStyle(column)"
           >
             <button
               v-if="column.sortable"
@@ -309,7 +336,7 @@ const actionsColumnStyle = computed(() =>
         <template v-if="loading">
           <tr v-for="index in loadingRows" :key="`skeleton-${index}`">
             <td v-if="selectable"><div class="yd-skeleton h-4 w-4" /></td>
-            <td v-for="column in columns" :key="column.key">
+            <td v-for="column in visibleColumns" :key="column.key">
               <div class="yd-skeleton h-3" v-yd-style="{ width: `${40 + ((index * 17) % 45)}%` }" />
             </td>
             <td v-if="hasActions"><div class="yd-skeleton ml-auto h-3 w-14" /></td>
@@ -363,9 +390,16 @@ const actionsColumnStyle = computed(() =>
               />
             </td>
             <td
-              v-for="column in columns"
+              v-for="column in visibleColumns"
               :key="column.key"
-              :class="[alignClass(column), column.mono ? 'yd-numeric' : undefined, column.ellipsis ? 'truncate' : undefined]"
+              :class="[
+                alignClass(column),
+                column.mono ? 'yd-numeric' : undefined,
+                column.ellipsis ? 'truncate' : undefined,
+                fixedClass(column),
+              ]"
+              :data-fixed="column.fixed"
+              v-yd-style="columnStyle(column)"
             >
               <slot
                 :name="`cell-${column.key}`"
@@ -391,3 +425,37 @@ const actionsColumnStyle = computed(() =>
     </div>
   </div>
 </template>
+
+<style scoped>
+/*
+ * Scope the token sticky header to the opt-in flag without editing shared tokens CSS.
+ * 通过局部样式把 Token 的粘性表头限定到显式开关，无需修改共享 Token CSS。
+ */
+.yd-table[data-sticky-header='false'] :deep(th) {
+  position: static;
+  z-index: auto;
+}
+
+/*
+ * Fixed columns stick to their edge; the token table keeps separate borders and backgrounds.
+ * 固定列吸附到对应边缘；Token 表格继续使用独立边框与背景。
+ */
+.yd-table-wrap :deep(.yd-table-fixed-left) {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  background: var(--color-surface);
+}
+
+.yd-table-wrap :deep(.yd-table-fixed-right) {
+  position: sticky;
+  right: 0;
+  z-index: 3;
+  background: var(--color-surface);
+}
+
+.yd-table-wrap :deep(thead .yd-table-fixed-left),
+.yd-table-wrap :deep(thead .yd-table-fixed-right) {
+  background: var(--color-surface-2);
+}
+</style>

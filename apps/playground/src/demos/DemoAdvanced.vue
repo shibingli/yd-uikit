@@ -17,8 +17,10 @@ import {
   YdWorkflowDesigner,
   createWorkflowEdge,
   createWorkflowNode,
+  type YdWorkflowExecutionContext,
   type YdWorkflowGraph,
   type YdWorkflowNode,
+  type YdWorkflowNodeResult,
   type YdWorkflowRunResult,
 } from '@yd-uikit/vue/flow'
 import { YdA2uiRenderer, createA2uiStore } from '@yd-uikit/vue/a2ui'
@@ -361,6 +363,19 @@ watch(locale, () => {
   workflowCopy = next
 })
 
+/**
+ * Demo executor: approvals choose the approved branch; other nodes return their id.
+ * A real host injects its backend executor instead.
+ * 演示执行器：审批节点选择“通过”分支，其他节点返回自身 ID。
+ * 真实宿主应注入后端执行器。
+ */
+function workflowExecutor(context: YdWorkflowExecutionContext): YdWorkflowNodeResult {
+  if (context.node.type === 'approval') {
+    return { status: 'success', branch: 'approved', output: { approved: true } }
+  }
+  return { status: 'success', output: { node: context.node.id } }
+}
+
 function onWorkflowRun(result: YdWorkflowRunResult): void {
   if (result.status === 'success') {
     toast.success(t('advanced.workflow_success'), t('advanced.workflow_run_title'))
@@ -548,6 +563,7 @@ function insertFormula(): void {
     <YdCard :title="t('advanced.workflow_title')" :description="t('advanced.workflow_desc')">
       <YdWorkflowDesigner
         v-model="workflowModel"
+        :executor="workflowExecutor"
         height="40rem"
         @node-select="onWorkflowSelect"
         @run="onWorkflowRun"

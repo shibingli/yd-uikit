@@ -5,6 +5,65 @@
  * 可视化设计器（BaklavaJS）与执行适配器共同消费该框架无关模型。
  */
 
+import {
+  compileWorkflowExpression,
+  type CompiledWorkflowExpression,
+  type WorkflowExpressionScope,
+} from './workflowExpression.js'
+
+/** Script execution mode for workflow conditions. | 工作流条件的脚本执行模式。 */
+export type WorkflowScriptMode = 'expression' | 'body'
+
+/** Explicitly allowlisted synchronous host function. | 显式允许的同步宿主函数。 */
+export type WorkflowScriptFunction = (...args: unknown[]) => unknown
+
+export interface WorkflowScriptScope extends WorkflowExpressionScope {
+  /** Only functions explicitly registered by the host are callable. | 仅可调用宿主显式注册的函数。 */
+  functions: Record<string, WorkflowScriptFunction>
+}
+
+export interface WorkflowScriptAuditIssue {
+  code: string
+  message: string
+  line?: number
+  column?: number
+}
+
+export interface WorkflowScriptAudit {
+  ok: boolean
+  issues: WorkflowScriptAuditIssue[]
+  nodes: number
+}
+
+export interface WorkflowScriptEvaluateOptions {
+  mode?: WorkflowScriptMode
+  signal?: AbortSignal
+  /** Evaluation deadline; implementations clamp to their own hard cap. | 求值截止时间；实现会钳制到自身硬上限。 */
+  timeoutMs?: number
+  /** Memory limit in MiB; implementations clamp to their own hard cap. | 内存上限（MiB）；实现会钳制到自身硬上限。 */
+  memoryLimitMb?: number
+}
+
+/**
+ * Host-injected sandbox runtime for arbitrary JavaScript conditions.
+ * YD-UIKit never evaluates tenant JavaScript with `eval`/`new Function`; a runtime must
+ * provide its own isolated interpreter (the reference implementation uses QuickJS WASM).
+ * YD-UIKit 绝不用 `eval`/`new Function` 执行租户 JavaScript；运行时必须提供自身隔离解释器
+ * （参考实现使用 QuickJS WASM）。
+ */
+export interface WorkflowScriptRuntime {
+  audit(
+    source: string,
+    mode?: WorkflowScriptMode,
+    allowedFunctions?: readonly string[],
+  ): WorkflowScriptAudit
+  evaluate(
+    source: string,
+    scope: WorkflowScriptScope,
+    options?: WorkflowScriptEvaluateOptions,
+  ): Promise<unknown>
+}
+
 export type YdWorkflowCategory =
   | 'trigger'
   | 'action'
@@ -50,6 +109,12 @@ export interface YdWorkflowNodeDefinition {
   outputs: YdWorkflowPort[]
   config: YdWorkflowConfigField[]
   maxInstances?: number
+  /**
+   * Branch requirement for successful results. `required` nodes must name an output port;
+   * `all` (the default) activates every output when no branch is returned.
+   * 成功结果的分支要求。`required` 节点必须指定输出端口；`all`（默认）在未返回分支时激活全部输出。
+   */
+  branchPolicy?: 'all' | 'required'
 }
 
 export interface YdWorkflowNodePosition {
@@ -103,6 +168,32 @@ export interface YdWorkflowIssue {
   nodeId?: string
   edgeId?: string
 }
+
+/**
+ * Absolute safety caps applied to every workflow run, including imported graphs.
+ * Applications cannot raise them at runtime; the values are documented in the
+ * workflow design and exposed so editors can bound their configuration fields.
+ * 每次工作流运行（含导入图）都会执行的绝对安全上限。
+ * 应用不能在运行时提高这些值；设计文档会记录它们，编辑器据此限制配置字段。
+ */
+export const WORKFLOW_SAFETY_LIMITS = {
+  /** Per-attempt executor timeout in seconds. | 单次执行器超时（秒）。 */
+  nodeTimeoutSeconds: 600,
+  /** Per-attempt executor timeout in milliseconds. | 单次执行器超时（毫秒）。 */
+  nodeTimeoutMs: 10 * 60 * 1000,
+  /** Retries after the first attempt. | 首次尝试之后的重试次数。 */
+  nodeRetries: 10,
+  /** Default loop iterations. | 默认循环轮次。 */
+  defaultLoopIterations: 3,
+  /** Absolute loop iteration cap. | 循环轮次绝对上限。 */
+  loopIterations: 100,
+  /** Maximum number of concurrent node executions. | 并发节点执行数上限。 */
+  maxParallel: 16,
+  /** Total wall-clock budget for one run. | 单次运行总时长预算。 */
+  runDurationMs: 30 * 60 * 1000,
+  /** Total executor attempts allowed in one run. | 单次运行允许的执行器总尝试次数。 */
+  totalAttempts: 1000,
+} as const
 
 export const WORKFLOW_COLORS = {
   trigger: '#0f766e',
@@ -192,8 +283,20 @@ export const BUILTIN_WORKFLOW_NODES: YdWorkflowNodeDefinition[] = [
       { id: 'false', labelKey: 'flow.false' },
     ],
     config: [
+      {
+        key: 'mode',
+        type: 'select',
+        labelKey: 'flow.config_condition_mode',
+        defaultValue: 'executor',
+        options: [
+          { value: 'executor', labelKey: 'flow.condition_mode_executor' },
+          { value: 'safe', labelKey: 'flow.condition_mode_safe' },
+          { value: 'javascript', labelKey: 'flow.condition_mode_javascript' },
+        ],
+      },
       { key: 'expression', type: 'textarea', labelKey: 'flow.config_expression', required: true },
     ],
+    branchPolicy: 'required',
   },
   // `parallel` is a fan-out/fan-in marker. The built-in runner starts same-level nodes
   // concurrently (bounded by `maxParallel`), activates every branch port by default, and only
@@ -229,7 +332,24 @@ export const BUILTIN_WORKFLOW_NODES: YdWorkflowNodeDefinition[] = [
     inputs: [inPort],
     outputs: [{ ...outPort }],
     config: [
-      { key: 'maxIterations', type: 'number', labelKey: 'flow.config_max_iterations', defaultValue: 3, min: 1 },
+      {
+        key: 'maxIterations',
+        type: 'number',
+        labelKey: 'flow.config_max_iterations',
+        defaultValue: WORKFLOW_SAFETY_LIMITS.defaultLoopIterations,
+        min: 1,
+        max: WORKFLOW_SAFETY_LIMITS.loopIterations,
+      },
+      {
+        key: 'conditionMode',
+        type: 'select',
+        labelKey: 'flow.config_condition_mode',
+        defaultValue: 'safe',
+        options: [
+          { value: 'safe', labelKey: 'flow.condition_mode_safe' },
+          { value: 'javascript', labelKey: 'flow.condition_mode_javascript' },
+        ],
+      },
       { key: 'condition', type: 'textarea', labelKey: 'flow.config_condition' },
     ],
   },
@@ -259,8 +379,22 @@ export const BUILTIN_WORKFLOW_NODES: YdWorkflowNodeDefinition[] = [
     config: [
       { key: 'tool', type: 'text', labelKey: 'flow.config_tool', required: true },
       { key: 'args', type: 'json', labelKey: 'flow.config_args', defaultValue: {} },
-      { key: 'timeout', type: 'number', labelKey: 'flow.config_timeout', defaultValue: 30, min: 1 },
-      { key: 'retries', type: 'number', labelKey: 'flow.config_retries', defaultValue: 0, min: 0 },
+      {
+        key: 'timeout',
+        type: 'number',
+        labelKey: 'flow.config_timeout',
+        defaultValue: 30,
+        min: 1,
+        max: WORKFLOW_SAFETY_LIMITS.nodeTimeoutSeconds,
+      },
+      {
+        key: 'retries',
+        type: 'number',
+        labelKey: 'flow.config_retries',
+        defaultValue: 0,
+        min: 0,
+        max: WORKFLOW_SAFETY_LIMITS.nodeRetries,
+      },
     ],
   },
   {
@@ -278,6 +412,7 @@ export const BUILTIN_WORKFLOW_NODES: YdWorkflowNodeDefinition[] = [
       { key: 'approver', type: 'text', labelKey: 'flow.config_approver', required: true },
       { key: 'instructions', type: 'textarea', labelKey: 'flow.config_instructions' },
     ],
+    branchPolicy: 'required',
   },
   {
     type: 'delay',
@@ -346,9 +481,15 @@ export function createWorkflowId(prefix = 'wf'): string {
   return `${prefix}_${Date.now().toString(36)}_${random}`
 }
 
+// Keys that could mutate Object.prototype when assigned during a clone.
+// 克隆赋值时可能污染 Object.prototype 的键。
+const DANGEROUS_CONFIG_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
 /**
  * Clones JSON-like configuration values so node defaults never share object references.
+ * Prototype-polluting keys are dropped because imported graphs are untrusted.
  * 克隆类 JSON 配置值，确保节点默认值不会共享对象引用。
+ * 导入图不可信，因此丢弃可能造成原型污染的键。
  */
 function cloneWorkflowValue<T>(value: T): T {
   if (value === null || typeof value !== 'object') return value
@@ -357,7 +498,10 @@ function cloneWorkflowValue<T>(value: T): T {
   }
   const source = value as Record<string, unknown>
   const result: Record<string, unknown> = {}
-  for (const [key, item] of Object.entries(source)) result[key] = cloneWorkflowValue(item)
+  for (const [key, item] of Object.entries(source)) {
+    if (DANGEROUS_CONFIG_KEYS.has(key)) continue
+    result[key] = cloneWorkflowValue(item)
+  }
   return result as T
 }
 
@@ -372,6 +516,9 @@ export function createWorkflowNode(
   for (const field of definition?.config ?? []) {
     if (field.defaultValue !== undefined) config[field.key] = cloneWorkflowValue(field.defaultValue)
   }
+  // Config overrides merge onto generated defaults; every other override still replaces.
+  // 配置覆盖会合并到生成的默认值之上；其他字段仍整体替换。
+  const { config: configOverrides, ...restOverrides } = overrides
   return {
     id: createWorkflowId('node'),
     type,
@@ -379,9 +526,9 @@ export function createWorkflowNode(
     // 本地化由宿主 UI 负责；默认标题不得保存为原始 `flow.*` 键。
     title: definition ? '' : type,
     position,
-    config,
+    config: { ...config, ...configOverrides },
     status: 'idle',
-    ...overrides,
+    ...restOverrides,
   }
 }
 
@@ -433,6 +580,17 @@ export function validateWorkflowGraph(
   const seenNodeIds = new Set<string>()
   const duplicateNodeIds = new Set<string>()
   for (const node of graph.nodes) {
+    // Prototype-like ids would become object keys during execution; reject them explicitly.
+    // 原型类 ID 会在执行时成为对象键；必须显式拒绝。
+    if (DANGEROUS_CONFIG_KEYS.has(node.id)) {
+      issues.push({
+        severity: 'error',
+        code: 'unsafe_node_id',
+        messageKey: 'flow.issue_unsafe_node_id',
+        params: { id: node.id },
+        nodeId: node.id,
+      })
+    }
     if (seenNodeIds.has(node.id)) duplicateNodeIds.add(node.id)
     seenNodeIds.add(node.id)
   }
@@ -511,6 +669,42 @@ export function validateWorkflowGraph(
             nodeId: node.id,
           })
         }
+      }
+      // Typed fields reject malformed or out-of-range values instead of failing at run time.
+      // 类型化字段拒绝非法或越界值，避免到运行时才失败。
+      if (!empty && field.type === 'number') {
+        const parsed = readConfigNumber(value)
+        const outOfRange =
+          parsed !== null &&
+          ((field.min !== undefined && parsed < field.min) ||
+            (field.max !== undefined && parsed > field.max))
+        if (parsed === null || outOfRange) {
+          issues.push({
+            severity: 'error',
+            code: 'invalid_number',
+            messageKey: 'flow.issue_invalid_number',
+            params: { field: field.labelKey, node: node.title },
+            nodeId: node.id,
+          })
+        }
+      } else if (!empty && field.type === 'select' && field.options && field.options.length > 0) {
+        if (!field.options.some((option) => option.value === String(value))) {
+          issues.push({
+            severity: 'error',
+            code: 'invalid_option',
+            messageKey: 'flow.issue_invalid_option',
+            params: { field: field.labelKey, node: node.title },
+            nodeId: node.id,
+          })
+        }
+      } else if (!empty && field.type === 'boolean' && typeof value !== 'boolean') {
+        issues.push({
+          severity: 'error',
+          code: 'invalid_boolean',
+          messageKey: 'flow.issue_invalid_boolean',
+          params: { field: field.labelKey, node: node.title },
+          nodeId: node.id,
+        })
       }
     }
   }
@@ -764,21 +958,36 @@ export function autoLayoutWorkflow(
 }
 
 const GRAPH_LIMITS = { nodes: 500, edges: 2000 }
+const WORKFLOW_POSITION_LIMIT = 1_000_000
 
 export interface WorkflowNormalizeResult {
   graph: YdWorkflowGraph
   errors: string[]
+  /**
+   * Recoverable findings: dropped malformed nodes or edges and unknown node types.
+   * Errors keep their original meaning so existing imports remain compatible.
+   * 可恢复问题：被丢弃的畸形节点或连线，以及未知节点类型。
+   * `errors` 语义保持不变，现有导入逻辑仍然兼容。
+   */
+  warnings?: string[]
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
+/** Coordinates outside this range are meaningless and bounded for layout safety. | 超出范围的坐标没有意义，为布局安全做边界限制。 */
+function normalizeWorkflowCoordinate(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0
+  return Math.min(WORKFLOW_POSITION_LIMIT, Math.max(-WORKFLOW_POSITION_LIMIT, value))
+}
+
 /** Parses untrusted JSON into a bounded, structurally safe workflow graph. */
 export function normalizeWorkflowGraph(raw: unknown): WorkflowNormalizeResult {
   const errors: string[] = []
+  const warnings: string[] = []
   if (!isRecord(raw)) {
-    return { graph: createEmptyWorkflowGraph(), errors: ['invalid_graph'] }
+    return { graph: createEmptyWorkflowGraph(), errors: ['invalid_graph'], warnings }
   }
   if (raw.version !== undefined && raw.version !== 1) errors.push('unsupported_version')
   const rawNodes = Array.isArray(raw.nodes) ? raw.nodes : []
@@ -788,28 +997,40 @@ export function normalizeWorkflowGraph(raw: unknown): WorkflowNormalizeResult {
   const nodeIds = new Set<string>()
   const nodes: YdWorkflowNode[] = []
   for (const item of rawNodes.slice(0, GRAPH_LIMITS.nodes)) {
-    if (!isRecord(item)) continue
+    if (!isRecord(item)) {
+      warnings.push('invalid_node')
+      continue
+    }
     // Missing or empty ids must be reported, never silent. | 缺失或空 ID 必须报告，不能静默丢弃。
     if (typeof item.id !== 'string') {
       errors.push('invalid_node_id')
+      warnings.push('invalid_node')
       continue
     }
-    if (typeof item.type !== 'string') continue
+    if (typeof item.type !== 'string') {
+      warnings.push('invalid_node')
+      continue
+    }
     // Truncate first so deduplication and edge references use the stored id.
     // 先截断，确保去重与边引用使用实际存储的 ID。
     const id = item.id.slice(0, 128)
     if (!id) {
       errors.push('invalid_node_id')
+      warnings.push('invalid_node')
       continue
     }
     if (nodeIds.has(id)) {
       // Duplicate ids are reported instead of being dropped silently. | 重复 ID 需报告，不能静默去重。
       errors.push('duplicate_node_id')
+      warnings.push('duplicate_node_id')
       continue
     }
     nodeIds.add(id)
     const type = item.type.slice(0, 64)
     const definition = getWorkflowNodeDefinition(type)
+    // Unknown types are kept so hosts can render a degraded placeholder, but they are surfaced.
+    // 未知类型会保留以便宿主渲染降级占位，同时显式上报。
+    if (!definition) warnings.push('unknown_node_type')
     const rawTitle = typeof item.title === 'string' ? item.title.slice(0, 200) : ''
     const position = isRecord(item.position) ? item.position : {}
     nodes.push({
@@ -819,8 +1040,8 @@ export function normalizeWorkflowGraph(raw: unknown): WorkflowNormalizeResult {
       // 空标题由宿主本地化；未知类型回退为类型名。
       title: rawTitle || (definition ? '' : type),
       position: {
-        x: typeof position.x === 'number' && Number.isFinite(position.x) ? position.x : 0,
-        y: typeof position.y === 'number' && Number.isFinite(position.y) ? position.y : 0,
+        x: normalizeWorkflowCoordinate(position.x),
+        y: normalizeWorkflowCoordinate(position.y),
       },
       config: isRecord(item.config) ? (cloneWorkflowValue(item.config) as Record<string, unknown>) : {},
       status: 'idle',
@@ -830,11 +1051,15 @@ export function normalizeWorkflowGraph(raw: unknown): WorkflowNormalizeResult {
   const edgeIds = new Set<string>()
   for (const item of rawEdges.slice(0, GRAPH_LIMITS.edges)) {
     if (!isRecord(item) || typeof item.source !== 'string' || typeof item.target !== 'string') {
+      warnings.push('invalid_edge')
       continue
     }
     const source = item.source.slice(0, 128)
     const target = item.target.slice(0, 128)
-    if (!nodeIds.has(source) || !nodeIds.has(target)) continue
+    if (!nodeIds.has(source) || !nodeIds.has(target)) {
+      warnings.push('dangling_edge')
+      continue
+    }
     let id = typeof item.id === 'string' ? item.id.slice(0, 128) : ''
     if (!id) {
       // A missing edge id is safe to generate; only collisions lose identity.
@@ -844,6 +1069,7 @@ export function normalizeWorkflowGraph(raw: unknown): WorkflowNormalizeResult {
       // Keep both edges but report the collision; never replace an id silently.
       // 保留两条边并报告冲突；不得静默替换 ID。
       errors.push('duplicate_edge_id')
+      warnings.push('duplicate_edge_id')
       id = createWorkflowId('edge')
     }
     edgeIds.add(id)
@@ -867,9 +1093,14 @@ export function normalizeWorkflowGraph(raw: unknown): WorkflowNormalizeResult {
       name: typeof raw.name === 'string' ? raw.name.slice(0, 200) : '',
       nodes,
       edges,
-      metadata: isRecord(raw.metadata) ? raw.metadata : undefined,
+      // Metadata is untrusted too; deep-clone it so later host mutations stay isolated.
+      // 元数据同样不可信；深拷贝后宿主后续修改不会互相影响。
+      metadata: isRecord(raw.metadata)
+        ? (cloneWorkflowValue(raw.metadata) as Record<string, unknown>)
+        : undefined,
     },
     errors,
+    warnings,
   }
 }
 
@@ -914,7 +1145,7 @@ export interface YdWorkflowExecutionContext {
 export interface YdWorkflowNodeResult {
   status?: 'success' | 'failed' | 'skipped'
   output?: unknown
-  /** Which output ports become active; defaults to all outputs. | 激活的输出端口；默认全部。 */
+  /** Which output ports become active; defaults to all outputs unless the definition requires a branch. | 激活的输出端口；默认全部，定义要求分支时除外。 */
   branch?: string | string[]
   /**
    * Loop continuation flag: true continues, false stops. Takes precedence over
@@ -951,16 +1182,31 @@ export interface RunWorkflowOptions {
   executor?: YdWorkflowExecutor
   signal?: AbortSignal
   onEvent?: (event: YdWorkflowRunEvent) => void
+  /** Concurrent node executions; clamped to [1, WORKFLOW_SAFETY_LIMITS.maxParallel]. | 并发节点执行数，限制在安全范围内。 */
   maxParallel?: number
+  /** Root node ids to run; defaults to every start and webhook node. | 要运行的根节点 ID，默认为全部开始与 Webhook 节点。 */
+  rootIds?: string[]
+  /** Wall-clock budget; callers may lower but never raise the safety cap. | 总时长预算；调用方可降低，不能超过安全上限。 */
+  maxRunDurationMs?: number
+  /** Total executor attempts; callers may lower but never raise the safety cap. | 执行器总尝试次数；调用方可降低，不能超过安全上限。 */
+  maxTotalAttempts?: number
   /** Node catalog used for validation and branch ports. | 用于校验与分支端口解析的节点目录。 */
   definitions?: readonly YdWorkflowNodeDefinition[]
+  /** Opt-in sandbox runtime for `javascript` condition/loop modes. | 可选的 `javascript` 条件/循环沙箱运行时。 */
+  scriptRuntime?: WorkflowScriptRuntime
+  /** Explicit synchronous host functions exposed as `scope.functions`. | 作为 `scope.functions` 暴露的显式同步宿主函数。 */
+  scriptFunctions?: Record<string, WorkflowScriptFunction>
+  /** Hard cap for one script evaluation in milliseconds (default 500, max 5000). | 单次脚本求值硬上限（默认 500，最大 5000）。 */
+  scriptTimeoutMs?: number
+  /** Memory cap per script runtime in MiB (default 16, max 64). | 单次脚本运行时内存上限（默认 16，最大 64）。 */
+  scriptMemoryLimitMb?: number
 }
 
 /** Safety caps for untrusted node configuration. | 不可信节点配置的安全上限。 */
-const MAX_NODE_RETRIES = 10
-const MAX_NODE_TIMEOUT_MS = 10 * 60 * 1000
-const DEFAULT_LOOP_ITERATIONS = 3
-const MAX_LOOP_ITERATIONS = 100
+const MAX_NODE_RETRIES = WORKFLOW_SAFETY_LIMITS.nodeRetries
+const MAX_NODE_TIMEOUT_MS = WORKFLOW_SAFETY_LIMITS.nodeTimeoutMs
+const DEFAULT_LOOP_ITERATIONS = WORKFLOW_SAFETY_LIMITS.defaultLoopIterations
+const MAX_LOOP_ITERATIONS = WORKFLOW_SAFETY_LIMITS.loopIterations
 
 class WorkflowTimeoutError extends Error {
   constructor() {
@@ -973,6 +1219,68 @@ class WorkflowAbortError extends Error {
   constructor() {
     super('workflow_aborted')
     this.name = 'WorkflowAbortError'
+  }
+}
+
+class WorkflowBudgetError extends Error {
+  constructor(message: 'flow.run_timeout' | 'flow.attempts_exceeded') {
+    super(message)
+    this.name = 'WorkflowBudgetError'
+  }
+}
+
+/** Shared run-level budget counted across retries and loop iterations. | 跨重试与循环轮次共享的运行预算。 */
+interface WorkflowRunBudget {
+  readonly maxAttempts: number
+  readonly deadline: number
+  readonly controller: AbortController
+  attempts: number
+  error?: 'flow.run_timeout' | 'flow.attempts_exceeded'
+}
+
+/** Invalid or hostile concurrency values fall back instead of skipping execution. | 非法或恶意并发值回退，而不是跳过执行。 */
+function normalizeMaxParallel(value: number | undefined): number {
+  if (typeof value !== 'number' || Number.isNaN(value)) return 4
+  if (value === Number.POSITIVE_INFINITY) return WORKFLOW_SAFETY_LIMITS.maxParallel
+  if (value === Number.NEGATIVE_INFINITY) return 1
+  const floored = Math.floor(value)
+  if (!Number.isFinite(floored)) return 4
+  return Math.min(WORKFLOW_SAFETY_LIMITS.maxParallel, Math.max(1, floored))
+}
+
+/** Callers may shorten the run budget but never extend it past the safety cap. | 调用方可缩短运行预算，但不能超过安全上限。 */
+function normalizeRunDuration(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    return WORKFLOW_SAFETY_LIMITS.runDurationMs
+  }
+  return Math.min(value, WORKFLOW_SAFETY_LIMITS.runDurationMs)
+}
+
+/** Callers may lower the attempt budget but never raise it past the safety cap. | 调用方可降低尝试预算，但不能超过安全上限。 */
+function normalizeTotalAttempts(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 1) {
+    return WORKFLOW_SAFETY_LIMITS.totalAttempts
+  }
+  return Math.min(Math.floor(value), WORKFLOW_SAFETY_LIMITS.totalAttempts)
+}
+
+/**
+ * Reserves one executor attempt. Exhaustion aborts the shared run signal so concurrent
+ * executors stop promptly even when they ignore cancellation.
+ * 预占一次执行器尝试。预算耗尽会中止共享运行信号，使并发执行器即使忽略取消也能及时停止。
+ */
+function consumeWorkflowAttempt(budget: WorkflowRunBudget): void {
+  if (budget.error) throw new WorkflowBudgetError(budget.error)
+  if (Date.now() >= budget.deadline) {
+    budget.error = 'flow.run_timeout'
+    budget.controller.abort()
+    throw new WorkflowBudgetError('flow.run_timeout')
+  }
+  budget.attempts += 1
+  if (budget.attempts > budget.maxAttempts) {
+    budget.error = 'flow.attempts_exceeded'
+    budget.controller.abort()
+    throw new WorkflowBudgetError('flow.attempts_exceeded')
   }
 }
 
@@ -1021,287 +1329,181 @@ function readLoopIterations(value: unknown): number {
   return Math.min(MAX_LOOP_ITERATIONS, Math.max(1, Math.floor(parsed)))
 }
 
-interface LoopExpressionScope {
-  iteration: number
-  output: unknown
-  inputs: Record<string, unknown>
-  config: Record<string, unknown>
-}
-
-type LoopExpressionToken =
-  | { type: 'number'; value: number }
-  | { type: 'string'; value: string }
-  | { type: 'identifier'; value: string }
-  | { type: 'operator'; value: string }
-  | { type: 'dot' }
-  | { type: 'lparen' }
-  | { type: 'rparen' }
-  | { type: 'eof' }
-
-const LOOP_IDENTIFIER_START = /[A-Za-z_$]/
-const LOOP_IDENTIFIER_PART = /[A-Za-z0-9_$]/
-const LOOP_DIGIT = /[0-9]/
-
 /**
- * Tokenizes the deliberately small loop-condition language. No code is executed: only literals,
- * `iteration` / `output` / `inputs` / `config` paths, comparisons, `!`, `&&`, `||` and parentheses.
- * 对刻意收敛的循环条件语言做词法分析。不执行任何代码：仅支持字面量、
- * `iteration` / `output` / `inputs` / `config` 路径、比较、`!`、`&&`、`||` 与括号。
+ * Lazily compiled configured condition. Malformed expressions fail only when the
+ * executor has not already provided a continuation signal.
+ * 按需编译的配置条件。仅当执行器未提供续行信号时才因非法表达式失败。
  */
-function tokenizeLoopExpression(expression: string): LoopExpressionToken[] {
-  const tokens: LoopExpressionToken[] = []
-  let index = 0
-  while (index < expression.length) {
-    const char = expression[index]
-    if (/\s/.test(char)) {
-      index += 1
-      continue
-    }
-    if (char === '"' || char === "'") {
-      const quote = char
-      let value = ''
-      index += 1
-      let closed = false
-      while (index < expression.length) {
-        const current = expression[index]
-        if (current === '\\') {
-          const escaped = expression[index + 1]
-          if (escaped === undefined) throw new Error('flow.loop_condition_invalid')
-          value += escaped
-          index += 2
-          continue
-        }
-        if (current === quote) {
-          closed = true
-          index += 1
-          break
-        }
-        value += current
-        index += 1
-      }
-      if (!closed) throw new Error('flow.loop_condition_invalid')
-      tokens.push({ type: 'string', value })
-      continue
-    }
-    if (
-      LOOP_DIGIT.test(char) ||
-      (char === '-' && expression[index + 1] !== undefined && LOOP_DIGIT.test(expression[index + 1]))
-    ) {
-      const start = index
-      index += 1
-      while (index < expression.length && /[0-9.]/.test(expression[index])) index += 1
-      const numeric = Number(expression.slice(start, index))
-      if (!Number.isFinite(numeric)) throw new Error('flow.loop_condition_invalid')
-      tokens.push({ type: 'number', value: numeric })
-      continue
-    }
-    if (LOOP_IDENTIFIER_START.test(char)) {
-      const start = index
-      index += 1
-      while (index < expression.length && LOOP_IDENTIFIER_PART.test(expression[index])) index += 1
-      tokens.push({ type: 'identifier', value: expression.slice(start, index) })
-      continue
-    }
-    const three = expression.slice(index, index + 3)
-    if (three === '===' || three === '!==') {
-      tokens.push({ type: 'operator', value: three })
-      index += 3
-      continue
-    }
-    const two = expression.slice(index, index + 2)
-    if (['==', '!=', '<=', '>=', '&&', '||'].includes(two)) {
-      tokens.push({ type: 'operator', value: two })
-      index += 2
-      continue
-    }
-    if (['<', '>', '!'].includes(char)) {
-      tokens.push({ type: 'operator', value: char })
-      index += 1
-      continue
-    }
-    if (char === '.') {
-      tokens.push({ type: 'dot' })
-      index += 1
-      continue
-    }
-    if (char === '(') {
-      tokens.push({ type: 'lparen' })
-      index += 1
-      continue
-    }
-    if (char === ')') {
-      tokens.push({ type: 'rparen' })
-      index += 1
-      continue
-    }
-    throw new Error('flow.loop_condition_invalid')
-  }
-  tokens.push({ type: 'eof' })
-  return tokens
+interface LoopConditionState {
+  compiled?: CompiledWorkflowExpression | null
 }
 
-function resolveLoopIdentifier(name: string, scope: LoopExpressionScope): unknown {
-  if (name === 'iteration') return scope.iteration
-  if (name === 'output') return scope.output
-  if (name === 'inputs') return scope.inputs
-  if (name === 'config') return scope.config
-  // Unqualified input values are convenient in simple conditions. | 简单条件可直接引用输入值。
-  return scope.inputs[name]
-}
-
-function readLoopPath(root: unknown, path: readonly string[]): unknown {
-  let value = root
-  for (const key of path) {
-    if (Array.isArray(value)) {
-      const index = Number(key)
-      value = Number.isInteger(index) ? value[index] : undefined
-    } else if (isRecord(value)) {
-      value = value[key]
-    } else {
-      return undefined
-    }
-  }
-  return value
-}
-
-function compareLoopValues(operator: string, left: unknown, right: unknown): boolean {
-  switch (operator) {
-    case '===':
-    case '==':
-      return left === right
-    case '!==':
-    case '!=':
-      return left !== right
-    case '<':
-      if (typeof left === 'number' && typeof right === 'number') return left < right
-      if (typeof left === 'string' && typeof right === 'string') return left < right
-      return false
-    case '<=':
-      if (typeof left === 'number' && typeof right === 'number') return left <= right
-      if (typeof left === 'string' && typeof right === 'string') return left <= right
-      return false
-    case '>':
-      if (typeof left === 'number' && typeof right === 'number') return left > right
-      if (typeof left === 'string' && typeof right === 'string') return left > right
-      return false
-    case '>=':
-      if (typeof left === 'number' && typeof right === 'number') return left >= right
-      if (typeof left === 'string' && typeof right === 'string') return left >= right
-      return false
-    default:
-      throw new Error('flow.loop_condition_invalid')
-  }
-}
-
-/**
- * Evaluates a loop condition without `eval` / `new Function`. Unsupported syntax throws so the
- * caller can fail the node explicitly instead of silently continuing.
- * 不使用 `eval` / `new Function` 求值循环条件。不支持的语法会抛出，调用方须显式失败而非静默继续。
- */
-function evaluateLoopExpression(expression: string, scope: LoopExpressionScope): boolean {
-  const tokens = tokenizeLoopExpression(expression)
-  let index = 0
-  const peek = (): LoopExpressionToken => tokens[index] ?? { type: 'eof' }
-  const advance = (): LoopExpressionToken => {
-    const token = peek()
-    index += 1
-    return token
-  }
-  const matchOperator = (value: string): boolean => {
-    const token = peek()
-    if (token.type === 'operator' && token.value === value) {
-      index += 1
-      return true
-    }
-    return false
-  }
-  const parseOr = (): boolean => {
-    let value = parseAnd()
-    // Both sides are parsed even on a short-circuit so the whole token stream is consumed.
-    // 即使短路也要解析右侧，确保整个词法流被消费。
-    while (matchOperator('||')) value = parseAnd() || value
-    return value
-  }
-  const parseAnd = (): boolean => {
-    let value = Boolean(parseEquality())
-    while (matchOperator('&&')) value = Boolean(parseEquality()) && value
-    return value
-  }
-  const parseEquality = (): unknown => {
-    let value: unknown = parseRelational()
-    for (;;) {
-      const token = peek()
-      if (token.type !== 'operator' || !['===', '!==', '==', '!='].includes(token.value)) return value
-      advance()
-      value = compareLoopValues(token.value, value, parseRelational())
-    }
-  }
-  const parseRelational = (): unknown => {
-    let value: unknown = parseUnary()
-    for (;;) {
-      const token = peek()
-      if (token.type !== 'operator' || !['<', '<=', '>', '>='].includes(token.value)) return value
-      advance()
-      const right = parseUnary()
-      value = compareLoopValues(token.value, value, right)
-    }
-  }
-  const parseUnary = (): unknown => {
-    if (matchOperator('!')) return !parseUnary()
-    return parsePrimary()
-  }
-  const parsePrimary = (): unknown => {
-    const token = advance()
-    if (token.type === 'number') return token.value
-    if (token.type === 'string') return token.value
-    if (token.type === 'lparen') {
-      const value = parseOr()
-      if (advance().type !== 'rparen') throw new Error('flow.loop_condition_invalid')
-      return value
-    }
-    if (token.type === 'identifier') {
-      if (token.value === 'true') return true
-      if (token.value === 'false') return false
-      if (token.value === 'null') return null
-      const path = [token.value]
-      while (peek().type === 'dot') {
-        advance()
-        const part = advance()
-        if (part.type !== 'identifier') throw new Error('flow.loop_condition_invalid')
-        path.push(part.value)
-      }
-      return readLoopPath(resolveLoopIdentifier(path[0]!, scope), path.slice(1))
-    }
-    throw new Error('flow.loop_condition_invalid')
-  }
-  const value = parseOr()
-  if (peek().type !== 'eof') throw new Error('flow.loop_condition_invalid')
-  return Boolean(value)
-}
 
 /**
  * Decides whether another loop iteration should run. Executor-provided flags win over the
  * configured expression so dynamic workflows can stop early.
  * 决定是否继续下一轮循环。执行器提供的标记优先于配置表达式，使动态工作流可以提前结束。
  */
-function shouldContinueLoop(
+const SCRIPT_TIMEOUT_DEFAULT_MS = 500
+const SCRIPT_TIMEOUT_MAX_MS = 5000
+const SCRIPT_MEMORY_DEFAULT_MB = 16
+const SCRIPT_MEMORY_MAX_MB = 64
+
+/** Clamps script resource limits so hostile node config cannot raise them. | 钳制脚本资源上限，恶意节点配置无法提高。 */
+function normalizeScriptTimeout(value: unknown): number {
+  const parsed = readConfigNumber(value)
+  if (parsed === null || parsed <= 0) return SCRIPT_TIMEOUT_DEFAULT_MS
+  return Math.min(SCRIPT_TIMEOUT_MAX_MS, Math.max(1, Math.floor(parsed)))
+}
+
+function normalizeScriptMemory(value: unknown): number {
+  const parsed = readConfigNumber(value)
+  if (parsed === null || parsed <= 0) return SCRIPT_MEMORY_DEFAULT_MB
+  return Math.min(SCRIPT_MEMORY_MAX_MB, Math.max(1, Math.floor(parsed)))
+}
+
+/** Loop conditions keep the safe evaluator unless JavaScript is explicitly selected. | 循环条件默认安全求值器，除非显式选择 JavaScript。 */
+function readLoopConditionMode(value: unknown): 'safe' | 'javascript' {
+  return value === 'javascript' ? 'javascript' : 'safe'
+}
+
+/** Condition nodes keep the executor contract unless a built-in mode is selected. | 条件节点默认执行器契约，除非选择内置模式。 */
+function readConditionNodeMode(value: unknown): 'safe' | 'javascript' | 'executor' {
+  return value === 'javascript' || value === 'safe' ? value : 'executor'
+}
+
+interface ScriptEvaluationContext {
+  runtime?: WorkflowScriptRuntime
+  functions: Record<string, WorkflowScriptFunction>
+  timeoutMs: number
+  memoryLimitMb: number
+  signal: AbortSignal
+}
+
+/**
+ * Evaluates a configured condition with the selected mode. Executor-provided flags always win.
+ * 按所选模式求值配置条件；执行器提供的标记始终优先。
+ */
+async function resolveLoopCondition(
   node: YdWorkflowNode,
   result: YdWorkflowNodeResult,
-  scope: LoopExpressionScope,
-): boolean | null {
-  if (typeof result.condition === 'boolean') return result.condition
+  scope: WorkflowExpressionScope,
+  conditionState: LoopConditionState,
+  script: ScriptEvaluationContext,
+): Promise<{ next: boolean } | { error: string }> {
+  if (typeof result.condition === 'boolean') return { next: result.condition }
   if (isRecord(result.output) && typeof result.output.condition === 'boolean') {
-    return result.output.condition
+    return { next: result.output.condition }
   }
   const configured = node.config.condition
-  if (configured === undefined || configured === null || configured === '') return true
-  if (typeof configured === 'boolean') return configured
-  if (typeof configured !== 'string') return null
-  if (configured.trim() === '') return true
+  if (configured === undefined || configured === null || configured === '') return { next: true }
+  if (typeof configured === 'boolean') return { next: configured }
+  if (typeof configured !== 'string') return { error: 'flow.loop_condition_invalid' }
+  if (configured.trim() === '') return { next: true }
+  if (readLoopConditionMode(node.config.conditionMode) === 'javascript') {
+    if (!script.runtime) return { error: 'flow.script_runtime_missing' }
+    try {
+      const value = await script.runtime.evaluate(
+        configured,
+        { ...scope, functions: script.functions },
+        {
+          mode: 'expression',
+          signal: script.signal,
+          timeoutMs: script.timeoutMs,
+          memoryLimitMb: script.memoryLimitMb,
+        },
+      )
+      if (typeof value !== 'boolean') return { error: 'flow.script_result_invalid' }
+      return { next: value }
+    } catch (error) {
+      const code = (error as { code?: unknown }).code
+      return {
+        error:
+          typeof code === 'string' && code.startsWith('flow.script_')
+            ? code
+            : 'flow.script_evaluation_failed',
+      }
+    }
+  }
+  if (conditionState.compiled === undefined) {
+    try {
+      conditionState.compiled = compileWorkflowExpression(configured)
+    } catch {
+      conditionState.compiled = null
+    }
+  }
+  if (conditionState.compiled === null) return { error: 'flow.loop_condition_invalid' }
   try {
-    return evaluateLoopExpression(configured, scope)
+    return { next: Boolean(conditionState.compiled(scope)) }
   } catch {
-    return null
+    return { error: 'flow.loop_condition_invalid' }
+  }
+}
+
+/**
+ * Built-in condition node evaluation for `safe` / `javascript` modes. Executor mode keeps the
+ * existing host-decision contract and never reaches this function.
+ * `safe`/`javascript` 模式的内置条件节点求值；executor 模式保持既有宿主决策契约。
+ */
+async function evaluateConditionNode(
+  node: YdWorkflowNode,
+  mode: 'safe' | 'javascript',
+  inputs: Record<string, unknown>,
+  script: ScriptEvaluationContext,
+): Promise<YdWorkflowNodeResult> {
+  const expression = node.config.expression
+  if (typeof expression !== 'string' || expression.trim() === '') {
+    return { status: 'failed', message: 'flow.condition_expression_required' }
+  }
+  let value: unknown
+  if (mode === 'javascript') {
+    if (!script.runtime) return { status: 'failed', message: 'flow.script_runtime_missing' }
+    try {
+      value = await script.runtime.evaluate(
+        expression,
+        {
+          iteration: 0,
+          output: undefined,
+          previousOutput: undefined,
+          inputs,
+          config: node.config,
+          functions: script.functions,
+        },
+        {
+          mode: 'expression',
+          signal: script.signal,
+          timeoutMs: script.timeoutMs,
+          memoryLimitMb: script.memoryLimitMb,
+        },
+      )
+    } catch (error) {
+      const code = (error as { code?: unknown }).code
+      return {
+        status: 'failed',
+        message:
+          typeof code === 'string' && code.startsWith('flow.script_')
+            ? code
+            : 'flow.script_evaluation_failed',
+      }
+    }
+  } else {
+    try {
+      value = compileWorkflowExpression(expression)({
+        iteration: 0,
+        output: undefined,
+        previousOutput: undefined,
+        inputs,
+        config: node.config,
+      })
+    } catch {
+      return { status: 'failed', message: 'flow.condition_expression_invalid' }
+    }
+  }
+  if (typeof value !== 'boolean') return { status: 'failed', message: 'flow.script_result_invalid' }
+  return {
+    status: 'success',
+    branch: value ? 'true' : 'false',
+    output: { condition: value },
   }
 }
 
@@ -1375,12 +1577,16 @@ async function invokeNodeWithPolicy(
   context: YdWorkflowExecutionContext,
   nodeSignal: AbortSignal,
   policy: NodeExecutionPolicy,
+  budget: WorkflowRunBudget,
 ): Promise<YdWorkflowNodeResult> {
   let attempts = 0
   for (;;) {
     attempts += 1
     try {
+      consumeWorkflowAttempt(budget)
       const result = await executeNodeAttempt(executor, context, nodeSignal, policy.timeoutMs)
+      // Budget exhaustion outranks success and retries. | 预算耗尽优先于成功与重试。
+      if (budget.error) return { status: 'failed', message: budget.error }
       // Abort outranks retries. A failure that happened while aborting stays a failure.
       // 中止优先于重试。中止期间发生的失败保持为失败。
       if (nodeSignal.aborted) {
@@ -1389,6 +1595,8 @@ async function invokeNodeWithPolicy(
       if (result.status === 'failed' && attempts <= policy.retries) continue
       return result
     } catch (error) {
+      // Budget exhaustion is a run-level failure, not a cancellation. | 预算耗尽属于运行级失败，而非取消。
+      if (budget.error) return { status: 'failed', message: budget.error }
       // Abort wins over retries: the run is being cancelled or another node failed.
       // 中止优先于重试：本次运行已取消，或同批其他节点失败。
       if (nodeSignal.aborted) return { status: 'skipped' }
@@ -1414,9 +1622,12 @@ async function invokeLoopNode(
   context: YdWorkflowExecutionContext,
   nodeSignal: AbortSignal,
   policy: NodeExecutionPolicy,
+  budget: WorkflowRunBudget,
+  script: ScriptEvaluationContext,
 ): Promise<YdWorkflowNodeResult> {
   const started = Date.now()
   const maxIterations = readLoopIterations(context.node.config.maxIterations)
+  const conditionState: LoopConditionState = {}
   let last: YdWorkflowNodeResult | undefined
   let previousOutput: unknown
   for (let iteration = 0; iteration < maxIterations; iteration += 1) {
@@ -1426,31 +1637,63 @@ async function invokeLoopNode(
       { ...context, iteration, previousOutput },
       nodeSignal,
       policy,
+      budget,
     )
     if (result.status === 'skipped') return { ...result, durationMs: Date.now() - started }
     if (result.status === 'failed') return { ...result, durationMs: Date.now() - started }
     last = result
+    const priorOutput = previousOutput
     previousOutput = result.output
-    const next = shouldContinueLoop(context.node, result, {
-      iteration: iteration + 1,
-      output: previousOutput,
-      inputs: context.inputs,
-      config: context.node.config,
-    })
-    if (next === null) {
+    const evaluation = await resolveLoopCondition(
+      context.node,
+      result,
+      {
+        iteration: iteration + 1,
+        output: previousOutput,
+        previousOutput: priorOutput,
+        inputs: context.inputs,
+        config: context.node.config,
+      },
+      conditionState,
+      { ...script, signal: nodeSignal },
+    )
+    if ('error' in evaluation) {
       return {
         status: 'failed',
-        message: 'flow.loop_condition_invalid',
+        message: evaluation.error,
         durationMs: Date.now() - started,
       }
     }
-    if (!next) break
+    if (!evaluation.next) break
   }
   return {
     ...(last ?? {}),
     status: 'success',
     durationMs: Date.now() - started,
   }
+}
+
+/**
+ * Resolves the output ports activated by a successful node. Unknown ports fail the node
+ * instead of silently succeeding; required-policy nodes must return a branch.
+ * 解析成功节点激活的输出端口。未知端口使节点失败而非静默成功；required 策略节点必须返回分支。
+ */
+function resolveWorkflowBranches(
+  branch: YdWorkflowNodeResult['branch'],
+  outputPorts: readonly string[],
+  policy: 'all' | 'required',
+): { branches?: string[]; error?: 'flow.branch_required' | 'flow.branch_invalid' } {
+  if (branch === undefined || branch === null) {
+    return policy === 'required'
+      ? { error: 'flow.branch_required' }
+      : { branches: [...outputPorts] }
+  }
+  const requested = Array.isArray(branch) ? branch : [branch]
+  if (requested.length === 0) return { error: 'flow.branch_invalid' }
+  for (const port of requested) {
+    if (!outputPorts.includes(port)) return { error: 'flow.branch_invalid' }
+  }
+  return { branches: requested }
 }
 
 interface WorkflowInputContribution {
@@ -1480,7 +1723,7 @@ function collectNodeInputs(
     contributions.push({ sourcePort: edge.sourcePort, value: upstream.output })
     byPort.set(edge.targetPort, contributions)
   }
-  const inputs: Record<string, unknown> = {}
+  const inputs: Record<string, unknown> = Object.create(null) as Record<string, unknown>
   for (const [port, contributions] of byPort) {
     if (contributions.length === 1) {
       inputs[port] = contributions[0].value
@@ -1500,10 +1743,37 @@ function collectNodeInputs(
   return inputs
 }
 
+/**
+ * Abort-aware delay used by the built-in executor. Clearing the timer on abort prevents
+ * stale timers from keeping the process or test runner alive.
+ * 内置执行器使用的可中止等待。中止时清除定时器，避免残留计时器阻止进程或测试运行。
+ */
+function waitForWorkflowDelay(delayMs: number, signal: AbortSignal): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve(false)
+      return
+    }
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      signal.removeEventListener('abort', onAbort)
+      resolve(false)
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve(true)
+    }, delayMs)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
 async function defaultExecutor(context: YdWorkflowExecutionContext): Promise<YdWorkflowNodeResult> {
-  const delay = context.node.type === 'delay' ? Number(context.node.config.durationMs ?? 0) : 120
-  await new Promise((resolve) => setTimeout(resolve, Math.max(0, Math.min(delay, 10_000))))
-  if (context.signal.aborted) return { status: 'skipped' }
+  const configured = context.node.type === 'delay' ? Number(context.node.config.durationMs ?? 0) : 120
+  // Built-in waits stay short and bounded even for imported configurations.
+  // 即使来自导入配置，内置等待也保持短且受限。
+  const delay = Number.isFinite(configured) ? Math.max(0, Math.min(configured, 10_000)) : 0
+  const completed = await waitForWorkflowDelay(delay, context.signal)
+  if (!completed || context.signal.aborted) return { status: 'skipped' }
   return { status: 'success', output: { node: context.node.id } }
 }
 
@@ -1517,6 +1787,9 @@ async function defaultExecutor(context: YdWorkflowExecutionContext): Promise<YdW
  * - `loop` repeats the executor up to `maxIterations`, stopping on an explicit condition.
  * - `parallel` fans out to same-level branches; joins run only after all active inbound edges
  *   have produced outputs. Concurrency remains bounded by `maxParallel`.
+ * - `branchPolicy: 'required'` nodes must return a known branch; unknown ports fail the node.
+ * - `rootIds` limits execution to selected triggers; every other node still receives a result.
+ * - Run duration and total attempt budgets abort the run once exhausted.
  *
  * 按拓扑序执行可达节点。分支端口控制下游边是否激活；没有激活入边的节点会被跳过。
  *
@@ -1524,30 +1797,78 @@ async function defaultExecutor(context: YdWorkflowExecutionContext): Promise<YdW
  * - 节点配置 `timeout`（秒）与 `retries` 包裹每次执行器尝试；终态失败通过信号中止同批其他执行器。
  * - `loop` 最多重复执行器 `maxIterations` 次，遇到显式条件即停止。
  * - `parallel` 扇出到同层分支；汇合节点等待全部激活入边产出后才运行。并发仍受 `maxParallel` 限制。
+ * - `branchPolicy: 'required'` 节点必须返回已知分支；未知端口会使节点失败。
+ * - `rootIds` 限定运行选中的触发器；其余节点仍会得到结果。
+ * - 运行时长与总尝试预算耗尽后会中止本次运行。
  */
 export async function runWorkflowGraph(
   graph: YdWorkflowGraph,
   options: RunWorkflowOptions = {},
 ): Promise<YdWorkflowRunResult> {
   const startedAt = Date.now()
-  const emit = options.onEvent ?? (() => undefined)
+  // Host callbacks must never fail a node or reject the run. | 宿主回调绝不能使节点失败或拒绝运行。
+  const emit = (event: YdWorkflowRunEvent): void => {
+    try {
+      options.onEvent?.(event)
+    } catch {
+      // Swallow host callback failures; the workflow keeps running. | 忽略宿主回调异常，工作流继续运行。
+    }
+  }
   const definitions = options.definitions ?? BUILTIN_WORKFLOW_NODES
-  const issues = validateWorkflowGraph(graph, definitions)
-  // Structural errors block execution, not only cycles. | 结构错误阻断执行，而不仅是环路。
-  const blocking = issues.find((issue) => issue.severity === 'error')
-  if (blocking) {
+
+  /** Fills every node without a result so UIs never leave nodes idle after a run. | 为没有结果的节点补上跳过状态，避免运行后 UI 仍显示空闲。 */
+  const finalizeNodes = (nodes: Record<string, YdWorkflowNodeResult>): void => {
+    for (const node of graph.nodes) {
+      if (nodes[node.id] !== undefined) continue
+      nodes[node.id] = { status: 'skipped' }
+      emit({ type: 'node-skip', nodeId: node.id, status: 'skipped' })
+    }
+  }
+
+  /** Terminal structural rejection: no executor runs and every node ends skipped. | 结构性拒绝：不执行任何执行器，所有节点标记跳过。 */
+  const rejectRun = (message: string): YdWorkflowRunResult => {
+    const nodes: Record<string, YdWorkflowNodeResult> = {}
+    for (const node of graph.nodes) {
+      if (nodes[node.id] === undefined) nodes[node.id] = { status: 'skipped' }
+    }
     const result: YdWorkflowRunResult = {
       status: 'failed',
-      nodes: {},
+      nodes,
       startedAt,
       finishedAt: Date.now(),
-      error: blocking.messageKey,
+      error: message,
     }
-    emit({ type: 'error', message: blocking.messageKey, result })
+    emit({ type: 'error', message, result })
+    // Every node is announced once, even when the graph contains duplicate ids.
+    // 即使图中存在重复 ID，每个节点也只通知一次。
+    for (const nodeId of Object.keys(nodes)) {
+      emit({ type: 'node-skip', nodeId, status: 'skipped' })
+    }
     // Every terminal path emits finish, including structural rejection. | 所有终止路径都发出 finish，结构拒绝也不例外。
     emit({ type: 'finish', result })
     return result
   }
+
+  const issues = validateWorkflowGraph(graph, definitions)
+  // Structural errors block execution, not only cycles. | 结构错误阻断执行，而不仅是环路。
+  const blocking = issues.find((issue) => issue.severity === 'error')
+  if (blocking) return rejectRun(blocking.messageKey)
+
+  const roots = graph.nodes.filter((node) => node.type === 'start' || node.type === 'webhook')
+  const allRootIds = new Set(roots.map((node) => node.id))
+  let selectedRootIds = allRootIds
+  if (options.rootIds !== undefined) {
+    // A non-root or empty selection is a structural error before any executor runs.
+    // 选择非根节点或空集合属于结构错误，执行器不得启动。
+    if (
+      options.rootIds.length === 0 ||
+      options.rootIds.some((id) => !allRootIds.has(id))
+    ) {
+      return rejectRun('flow.root_invalid')
+    }
+    selectedRootIds = new Set(options.rootIds)
+  }
+
   const levels = topologicalLevels(graph) ?? []
   const nodeMap = new Map(graph.nodes.map((node) => [node.id, node]))
   const outgoing = new Map<string, YdWorkflowEdge[]>()
@@ -1557,26 +1878,65 @@ export async function runWorkflowGraph(
     incoming.set(edge.target, [...(incoming.get(edge.target) ?? []), edge])
   }
   const activeEdges = new Set<string>()
-  const results: Record<string, YdWorkflowNodeResult> = {}
+  // Null-prototype maps keep `__proto__`-like ids as data instead of mutating prototypes.
+  // 空原型映射让 `__proto__` 类 ID 只作为数据，不会改写原型。
+  const results: Record<string, YdWorkflowNodeResult> = Object.create(null) as Record<
+    string,
+    YdWorkflowNodeResult
+  >
   const executor = options.executor ?? defaultExecutor
-  const maxParallel = Math.max(1, options.maxParallel ?? 4)
-  const startNodes = graph.nodes.filter((node) => node.type === 'start' || node.type === 'webhook')
-  for (const edge of graph.edges) {
-    if (startNodes.some((node) => node.id === edge.source)) activeEdges.add(edge.id)
-  }
+  const maxParallel = normalizeMaxParallel(options.maxParallel)
+  // Trigger outputs activate only after the trigger succeeds and selects its branches;
+  // a skipped trigger must never light up the whole downstream graph.
+  // 触发器仅在成功并选择分支后激活输出；跳过的触发器不得点亮整条下游。
   emit({ type: 'start' })
   let failed = false
-  let failedNodeId: string | undefined
+  let failureMessage: string | undefined
   // A failed node aborts the shared signal so concurrent executors in the same batch stop
   // promptly even when their promises ignore cancellation.
   // 失败节点会中止共享信号，使同批并发执行器即使忽略取消也能及时停止。
   const failureController = new AbortController()
+  const runDurationMs = normalizeRunDuration(options.maxRunDurationMs)
+  const budget: WorkflowRunBudget = {
+    maxAttempts: normalizeTotalAttempts(options.maxTotalAttempts),
+    deadline: startedAt + runDurationMs,
+    controller: new AbortController(),
+    attempts: 0,
+  }
+  // The run-level timer settles a hung executor even without a per-node timeout.
+  // 运行级计时器即使没有节点超时配置，也能结束挂起的执行器。
+  const budgetTimer = setTimeout(() => {
+    if (budget.error) return
+    budget.error = 'flow.run_timeout'
+    budget.controller.abort()
+  }, runDurationMs)
+
+  const failRun = (message: string): void => {
+    if (!failed) {
+      failed = true
+      failureMessage = message
+    }
+    failureController.abort()
+  }
+  const scriptContext: ScriptEvaluationContext = {
+    runtime: options.scriptRuntime,
+    functions: options.scriptFunctions ?? {},
+    timeoutMs: normalizeScriptTimeout(options.scriptTimeoutMs),
+    memoryLimitMb: normalizeScriptMemory(options.scriptMemoryLimitMb),
+    signal: options.signal ?? new AbortController().signal,
+  }
 
   const runNode = async (nodeId: string): Promise<void> => {
     const node = nodeMap.get(nodeId)
     if (!node || failed) return
     const incomingEdges = incoming.get(nodeId) ?? []
     const isRoot = node.type === 'start' || node.type === 'webhook'
+    // Triggers that were not selected are skipped and activate nothing. | 未选中的触发器直接跳过，不激活任何连线。
+    if (isRoot && !selectedRootIds.has(nodeId)) {
+      results[nodeId] = { status: 'skipped' }
+      emit({ type: 'node-skip', nodeId, status: 'skipped' })
+      return
+    }
     // Non-root nodes run only when at least one incoming edge is active. A node with no
     // incoming edge is unreachable unless it is a trigger, so it must be skipped.
     // 非根节点仅在至少一条入边激活时执行；无入边的节点不可达（触发器除外），必须跳过。
@@ -1596,6 +1956,8 @@ export async function runWorkflowGraph(
     }
     if (failureController.signal.aborted) nodeController.abort()
     else failureController.signal.addEventListener('abort', abortNode, { once: true })
+    if (budget.controller.signal.aborted) nodeController.abort()
+    else budget.controller.signal.addEventListener('abort', abortNode, { once: true })
     try {
       const inputs = collectNodeInputs(nodeId, incoming, activeEdges, results)
       const policy = readNodeExecutionPolicy(node)
@@ -1606,70 +1968,94 @@ export async function runWorkflowGraph(
         signal: nodeController.signal,
         log: (message, level = 'info') => emit({ type: 'log', nodeId, message, level }),
       }
+      const conditionMode = node.type === 'condition' ? readConditionNodeMode(node.config.mode) : 'executor'
+      const script = { ...scriptContext, signal: nodeController.signal }
       const output =
         node.type === 'loop'
-          ? await invokeLoopNode(executor, context, nodeController.signal, policy)
-          : await invokeNodeWithPolicy(executor, context, nodeController.signal, policy)
-      const status = output.status ?? 'success'
-      results[nodeId] = { ...output, status, durationMs: output.durationMs ?? Date.now() - started }
-      emit({ type: 'node-finish', nodeId, status, message: output.message })
-      if (status === 'failed') {
-        if (!failed) {
-          failed = true
-          failedNodeId = nodeId
+          ? await invokeLoopNode(executor, context, nodeController.signal, policy, budget, script)
+          : conditionMode !== 'executor'
+            ? await evaluateConditionNode(node, conditionMode, inputs, script)
+            : await invokeNodeWithPolicy(executor, context, nodeController.signal, policy, budget)
+      let status = output.status ?? 'success'
+      let message = output.message
+      let branches: string[] | undefined
+      if (status === 'success') {
+        const definition = getWorkflowNodeDefinition(node.type, definitions)
+        const outputPorts = definition?.outputs.map((port) => port.id) ?? ['out']
+        const resolution = resolveWorkflowBranches(
+          output.branch,
+          outputPorts,
+          definition?.branchPolicy ?? 'all',
+        )
+        if (resolution.error) {
+          // Invalid or missing branches must fail the node, never silently succeed.
+          // 分支缺失或非法必须使节点失败，绝不能静默成功。
+          status = 'failed'
+          message = resolution.error
+        } else {
+          branches = resolution.branches
         }
-        failureController.abort()
+      }
+      results[nodeId] = {
+        ...output,
+        status,
+        ...(message !== undefined ? { message } : {}),
+        durationMs: output.durationMs ?? Date.now() - started,
+      }
+      emit({ type: 'node-finish', nodeId, status, message })
+      if (status === 'failed') {
+        const failure = message ?? 'workflow_failed'
+        failRun(failure)
         // Surface runtime failures explicitly; finish still closes the run. | 显式上报运行时失败；finish 仍负责收尾。
-        emit({ type: 'error', nodeId, message: output.message ?? 'workflow_failed' })
+        emit({ type: 'error', nodeId, message: failure })
         return
       }
       if (status === 'success') {
-        const definition = getWorkflowNodeDefinition(node.type, definitions)
-        const allPorts = definition?.outputs.map((port) => port.id) ?? ['out']
-        const branches =
-          output.branch === undefined
-            ? allPorts
-            : Array.isArray(output.branch)
-              ? output.branch
-              : [output.branch]
         for (const edge of outgoing.get(nodeId) ?? []) {
-          if (branches.includes(edge.sourcePort)) activeEdges.add(edge.id)
+          if (branches?.includes(edge.sourcePort)) activeEdges.add(edge.id)
         }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       results[nodeId] = { status: 'failed', message }
-      if (!failed) {
-        failed = true
-        failedNodeId = nodeId
-      }
-      failureController.abort()
+      failRun(message)
       emit({ type: 'node-finish', nodeId, status: 'failed', message })
       emit({ type: 'error', nodeId, message })
     } finally {
       options.signal?.removeEventListener('abort', abortNode)
       failureController.signal.removeEventListener('abort', abortNode)
+      budget.controller.signal.removeEventListener('abort', abortNode)
     }
   }
 
-  for (const level of levels) {
-    if (failed || options.signal?.aborted) break
-    for (let index = 0; index < level.length; index += maxParallel) {
-      const batch = level.slice(index, index + maxParallel)
-      await Promise.all(batch.map(runNode))
-      if (failed) break
+  try {
+    for (const level of levels) {
+      if (failed || options.signal?.aborted) break
+      for (let index = 0; index < level.length; index += maxParallel) {
+        const batch = level.slice(index, index + maxParallel)
+        await Promise.all(batch.map(runNode))
+        if (failed) break
+      }
     }
+  } finally {
+    clearTimeout(budgetTimer)
   }
 
+  if (!failed && budget.error) {
+    // Exhaustion can fire between batches; report it before finishing. | 预算可能在批次之间耗尽；收尾前显式上报。
+    failed = true
+    failureMessage = budget.error
+    emit({ type: 'error', message: budget.error })
+  }
+  finalizeNodes(results)
   const cancelled = Boolean(options.signal?.aborted)
-  const failure = failedNodeId ? results[failedNodeId]?.message : undefined
   const result: YdWorkflowRunResult = {
     // A failure is terminal even when the caller aborts afterwards. | 已失败后再中止不得覆盖为取消。
     status: failed ? 'failed' : cancelled ? 'cancelled' : 'success',
     nodes: results,
     startedAt,
     finishedAt: Date.now(),
-    ...(failed ? { error: failure ?? 'workflow_failed' } : {}),
+    ...(failed ? { error: failureMessage ?? 'workflow_failed' } : {}),
   }
   emit({ type: 'finish', result })
   return result

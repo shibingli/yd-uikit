@@ -1,0 +1,92 @@
+{
+  "version": 1,
+  "id": "seed-approval-loop",
+  "name": "Approval polling loop (JavaScript conditions)",
+  "nodes": [
+    {
+      "id": "start",
+      "type": "start",
+      "title": "Start",
+      "position": { "x": 0, "y": 160 },
+      "config": {}
+    },
+    {
+      "id": "loop",
+      "type": "loop",
+      "title": "Poll approval",
+      "position": { "x": 220, "y": 160 },
+      "config": {
+        "maxIterations": 6,
+        "conditionMode": "javascript",
+        "condition": "iteration <= 3 && inputs.ticket.priority !== 'low'"
+      }
+    },
+    {
+      "id": "condition",
+      "type": "condition",
+      "title": "Approved or force review",
+      "position": { "x": 440, "y": 160 },
+      "config": {
+        "mode": "javascript",
+        "expression": "(scope) => inputs.approved === true || functions.contains(inputs.note, 'force')"
+      }
+    },
+    {
+      "id": "approved",
+      "type": "end",
+      "title": "Approved",
+      "position": { "x": 680, "y": 80 },
+      "config": {}
+    },
+    {
+      "id": "review",
+      "type": "action",
+      "title": "Manual review",
+      "position": { "x": 680, "y": 240 },
+      "config": { "name": "Manual review" }
+    }
+  ],
+  "edges": [
+    { "id": "e-start-loop", "source": "start", "sourcePort": "out", "target": "loop", "targetPort": "in", "arrow": "end", "animated": false },
+    { "id": "e-loop-condition", "source": "loop", "sourcePort": "out", "target": "condition", "targetPort": "in", "arrow": "end", "animated": false },
+    { "id": "e-condition-true", "source": "condition", "sourcePort": "true", "target": "approved", "targetPort": "in", "arrow": "end", "animated": false },
+    { "id": "e-condition-false", "source": "condition", "sourcePort": "false", "target": "review", "targetPort": "in", "arrow": "end", "animated": false }
+  ],
+  "metadata": {
+    "seed": true,
+    "note": "Example only; the workflow-script-runtime service does not execute workflow graphs."
+  },
+  "seedScopes": [
+    {
+      "nodeId": "loop",
+      "mode": "expression",
+      "source": "iteration <= 3 && inputs.ticket.priority !== 'low'",
+      "functions": [],
+      "scope": {
+        "iteration": 1,
+        "output": { "approved": false },
+        "previousOutput": null,
+        "inputs": {
+          "ticket": { "priority": "high", "id": "T-1042" }
+        },
+        "config": { "maxIterations": 6, "conditionMode": "javascript" }
+      }
+    },
+    {
+      "nodeId": "condition",
+      "mode": "expression",
+      "source": "(scope) => inputs.approved === true || functions.contains(inputs.note, 'force')",
+      "functions": ["contains"],
+      "scope": {
+        "iteration": 0,
+        "output": null,
+        "previousOutput": { "approved": true },
+        "inputs": {
+          "approved": true,
+          "note": "approved by owner"
+        },
+        "config": { "mode": "javascript" }
+      }
+    }
+  ]
+}

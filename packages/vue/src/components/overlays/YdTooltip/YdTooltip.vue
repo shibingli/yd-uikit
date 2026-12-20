@@ -5,6 +5,7 @@
  */
 import { computed, onBeforeUnmount, ref, useId, useSlots, watch } from 'vue'
 import type { YdPlacement } from '@yd-uikit/headless'
+import { useYdConfig } from '../../../config'
 import { useFloating } from '../../../composables/useFloating'
 
 const props = withDefaults(
@@ -26,7 +27,10 @@ const props = withDefaults(
 
 const autoId = useId()
 const slots = useSlots()
+const config = useYdConfig()
 const tooltipId = `yd-tooltip-${autoId}`
+// Honour the provider teleport target instead of hardcoding body. | 遵循提供者配置的传送目标，而非硬编码 body。
+const teleportTarget = computed(() => config.teleportTo.value ?? 'body')
 const visible = ref(false)
 const floating = useFloating({ placement: props.placement, offset: 6, closeOnOutside: true })
 const { floatingRef } = floating
@@ -91,7 +95,7 @@ onBeforeUnmount(clearTimers)
   >
     <slot :describedby="tooltipId" :open="visible" />
   </span>
-  <Teleport to="body">
+  <Teleport :to="teleportTarget">
     <div
       v-if="visible"
       :id="tooltipId"

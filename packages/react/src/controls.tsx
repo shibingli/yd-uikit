@@ -101,7 +101,11 @@ export function YdLocaleSwitch({
     option.label ||
     (option.labelKey ? t(option.labelKey) : option.value === 'zh-CN' ? t('locale.zh_cn') : option.value === 'en-US' ? t('locale.en_us') : option.value)
   const current = options.find((option) => option.value === locale)
-  const short = locale.startsWith('zh') ? '中' : locale.startsWith('en') ? 'EN' : locale.slice(0, 2).toUpperCase()
+  const short = locale.startsWith('zh')
+    ? t('locale.short_zh')
+    : locale.startsWith('en')
+      ? t('locale.short_en')
+      : locale.slice(0, 2).toUpperCase()
   const cycle = () => {
     const index = options.findIndex((option) => option.value === locale)
     const next = options[(index + 1) % Math.max(1, options.length)]

@@ -332,6 +332,63 @@ describe('YdMenuTree', () => {
     ).toBe('Search nodes…')
     expect(document.querySelector('[role="status"]')?.textContent).toContain('No nodes')
   })
+
+  it('virtualizes large visible windows and keeps roving focus reachable', async () => {
+    const nodes: YdTreeNode[] = Array.from({ length: 5000 }, (_, index) => ({
+      key: `node-${index}`,
+      label: `Node ${index}`,
+    }))
+    await mount(createElement(YdMenuTree, { nodes }))
+
+    const rendered = treeItems()
+    expect(rendered.length).toBeGreaterThan(0)
+    expect(rendered.length).toBeLessThan(100)
+
+    await act(async () => rendered[0].focus())
+    await press(document.activeElement, 'End')
+    expect(document.activeElement?.getAttribute('data-tree-key')).toBe('node-4999')
+    expect(treeItems().length).toBeLessThan(100)
+  })
+
+  it('cascades a parent toggle from the indexed state without rescanning rows', async () => {
+    const children: YdTreeNode[] = Array.from({ length: 2000 }, (_, index) => ({
+      key: `child-${index}`,
+      label: `Child ${index}`,
+    }))
+    const nodes: YdTreeNode[] = [
+      { key: 'root', label: 'Root', children },
+      { key: 'other', label: 'Other' },
+    ]
+    const onCheckedChange = vi.fn()
+    await mount(
+      createElement(YdMenuTree, {
+        nodes,
+        checkable: true,
+        defaultExpandedKeys: ['root'],
+        onCheckedChange,
+      }),
+    )
+
+    await click(
+      document.querySelector<HTMLInputElement>('[data-tree-key="root"] input[type="checkbox"]'),
+    )
+    const checked = onCheckedChange.mock.calls.at(-1)?.[0] as string[]
+    expect(checked).toHaveLength(2001)
+    expect(checked).toContain('root')
+    expect(checked).toContain('child-1999')
+    expect(checked).not.toContain('other')
+    expect(document.querySelector('[data-tree-key="root"]')?.getAttribute('aria-checked')).toBe(
+      'true',
+    )
+
+    await click(
+      document.querySelector<HTMLInputElement>('[data-tree-key="child-0"] input[type="checkbox"]'),
+    )
+    expect(document.querySelector('[data-tree-key="root"]')?.getAttribute('aria-checked')).toBe(
+      'mixed',
+    )
+    expect(treeItems().length).toBeLessThan(150)
+  })
 })
 
 // ---------------------------------------------------------------------------

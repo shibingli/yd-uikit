@@ -68,20 +68,16 @@ const configSample = '{"tenant":"yd-cloud","locale":"zh-CN"}'
           :title="t('overview.stat_components')"
           value="60+"
           icon="blocks"
-          delta="+12"
-          trend="up"
           :description="t('overview.stat_components_desc')"
         />
       </YdCol>
       <YdCol :span="24" :md="6">
         <YdStatCard
-          :title="t('overview.stat_js')"
-          value="35.6 KB"
-          icon="activity"
+          :title="t('overview.stat_cdn')"
+          value="0"
+          icon="wifi-off"
           tone="success"
-          delta="-18%"
-          trend="down"
-          :description="t('overview.stat_js_desc')"
+          :description="t('overview.stat_cdn_desc')"
         />
       </YdCol>
       <YdCol :span="24" :md="6">

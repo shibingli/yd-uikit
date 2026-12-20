@@ -29,6 +29,9 @@ export type WorkflowNodeInstance = AbstractNode & {
   status: YdWorkflowNodeStatus
   message?: string
   durationMs?: number
+  // Baklava stores a per-node resize width; rendering uses it to anchor chrome.
+  // Baklava 为每个节点保存缩放宽度；渲染用它锚定附属控件。
+  width?: number
 }
 
 export type WorkflowConnection = Connection & {
@@ -43,39 +46,103 @@ const constructorCache = new Map<string, AbstractNodeConstructor>()
 // 嵌套值可能与调用方模型共享，因此每次读取都重新序列化。
 const configJsonCache = new WeakMap<object, string | null>()
 
+/**
+ * Serializes JSON-like data without throwing on cycles, BigInt or hostile toJSON values.
+ * Cycles are replaced with a stable marker so the result stays valid JSON for downstream parsing.
+ * 序列化类 JSON 数据，循环引用、BigInt 或恶意 toJSON 均不抛出。
+ * 循环引用替换为稳定标记，保证结果仍是可被下游解析的合法 JSON。
+ */
+export function safeJsonStringify(value: unknown, fallback = '{}'): string {
+  try {
+    const seen = new WeakSet<object>()
+    const json = JSON.stringify(value, (_key, item: unknown) => {
+      // BigInt cannot be JSON-encoded; a stable marker preserves the rest of the payload.
+      // BigInt 无法 JSON 编码；稳定标记可保留其余负载。
+      if (typeof item === 'bigint') return `bigint:${item.toString()}`
+      if (item !== null && typeof item === 'object') {
+        if (seen.has(item)) return '[Circular]'
+        seen.add(item)
+      }
+      return item
+    })
+    return json ?? fallback
+  } catch {
+    return fallback
+  }
+}
+
 function configJson(config: Record<string, unknown>): string {
   const cached = configJsonCache.get(config)
   if (cached !== undefined) {
     if (cached !== null) return cached
-    return JSON.stringify(config)
+    return safeJsonStringify(config)
   }
   const flat = Object.values(config).every(
     (value) => value === null || typeof value !== 'object',
   )
-  const json = JSON.stringify(config)
+  const json = safeJsonStringify(config)
   configJsonCache.set(config, flat ? json : null)
   return json
 }
 
+/** Keys that must never become own clone properties. | 绝不可成为克隆自有属性的键。 */
+const UNSAFE_CONFIG_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+/**
+ * Defines a cloned config key as an own data property without invoking the legacy
+ * `__proto__` setter, so untrusted keys cannot reassign the clone's prototype.
+ * 将克隆配置键定义为自有数据属性，不触发遗留的 `__proto__` setter，
+ * 使不可信键无法改写克隆对象的原型。
+ */
+function defineConfigKey(target: Record<string, unknown>, key: string, value: unknown): void {
+  if (UNSAFE_CONFIG_KEYS.has(key)) return
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  })
+}
+
 /**
  * Clones JSON-like configuration values so defaults and incoming configs never share references.
+ * A WeakMap tracks visited objects so hostile cyclic configs are cloned instead of overflowing.
  * 克隆类 JSON 配置值，确保默认值与传入配置不会共享对象引用。
+ * 使用 WeakMap 记录已访问对象，使恶意循环配置可被克隆而不是栈溢出。
  */
-function cloneConfigValue<T>(value: T): T {
+function cloneConfigValue<T>(value: T, seen: WeakMap<object, unknown> = new WeakMap()): T {
   if (value === null || typeof value !== 'object') return value
+  if (seen.has(value)) return seen.get(value) as T
   if (Array.isArray(value)) {
-    return value.map((item) => cloneConfigValue(item)) as unknown as T
+    const result: unknown[] = []
+    seen.set(value, result)
+    for (const item of value) result.push(cloneConfigValue(item, seen))
+    return result as unknown as T
   }
   const source = value as Record<string, unknown>
   const result: Record<string, unknown> = {}
-  for (const [key, item] of Object.entries(source)) result[key] = cloneConfigValue(item)
+  seen.set(value, result)
+  for (const [key, item] of Object.entries(source)) {
+    defineConfigKey(result, key, cloneConfigValue(item, seen))
+  }
   return result as T
 }
 
-function cloneConfig(config: Record<string, unknown>): Record<string, unknown> {
+function cloneConfig(
+  config: Record<string, unknown>,
+  seen: WeakMap<object, unknown> = new WeakMap(),
+): Record<string, unknown> {
   const result: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(config)) result[key] = cloneConfigValue(value)
+  seen.set(config, result)
+  for (const [key, value] of Object.entries(config)) {
+    defineConfigKey(result, key, cloneConfigValue(value, seen))
+  }
   return result
+}
+
+/** Clones a caller config while preserving nested cycles. | 克隆调用方配置并保留嵌套循环引用。 */
+export function cloneWorkflowConfig(config: Record<string, unknown>): Record<string, unknown> {
+  return cloneConfig(config)
 }
 
 function defaultsFor(definition: YdWorkflowNodeDefinition): Record<string, unknown> {
@@ -91,30 +158,35 @@ function defaultsFor(definition: YdWorkflowNodeDefinition): Record<string, unkno
  * 内容指纹，确保定义变化后不会复用带旧端口的构造器。
  */
 function definitionFingerprint(definition: YdWorkflowNodeDefinition): string {
-  return JSON.stringify({
-    type: definition.type,
-    inputs: definition.inputs.map((port) => [
-      port.id,
-      port.dataType ?? '',
-      port.required ?? false,
-      port.multiple ?? false,
-    ]),
-    outputs: definition.outputs.map((port) => [
-      port.id,
-      port.dataType ?? '',
-      port.required ?? false,
-      port.multiple ?? false,
-    ]),
-    config: definition.config.map((field) => [
-      field.key,
-      field.type,
-      field.required ?? false,
-      field.min ?? null,
-      field.max ?? null,
-      // Distinguish a missing default from an explicit null default. | 区分缺省默认值与显式 null 默认值。
-      field.defaultValue === undefined ? '\u0000undefined' : field.defaultValue,
-    ]),
-  })
+  return safeJsonStringify(
+    {
+      type: definition.type,
+      inputs: definition.inputs.map((port) => [
+        port.id,
+        port.dataType ?? '',
+        port.required ?? false,
+        port.multiple ?? false,
+      ]),
+      outputs: definition.outputs.map((port) => [
+        port.id,
+        port.dataType ?? '',
+        port.required ?? false,
+        port.multiple ?? false,
+      ]),
+      config: definition.config.map((field) => [
+        field.key,
+        field.type,
+        field.required ?? false,
+        field.min ?? null,
+        field.max ?? null,
+        // Distinguish a missing default from an explicit null default. | 区分缺省默认值与显式 null 默认值。
+        field.defaultValue === undefined ? '\u0000undefined' : field.defaultValue,
+      ]),
+    },
+    // Stable fallback keeps constructors distinct per type and port/config shape.
+    // 稳定回退按类型与端口/配置形状保持构造器可区分。
+    `${definition.type}:${definition.inputs.length}:${definition.outputs.length}:${definition.config.length}`,
+  )
 }
 
 function buildConstructor(definition: YdWorkflowNodeDefinition): AbstractNodeConstructor {
@@ -327,8 +399,10 @@ export function applyWorkflowToBaklava(
   const extras = graphExtras(graph)
   extras.ydModelId = model.id
   extras.ydModelName = model.name
+  // Hostile or cyclic metadata must not break loading; the stable fallback is an empty record.
+  // 恶意或循环元数据不得中断加载；稳定回退为空记录。
   extras.ydMetadata = model.metadata
-    ? (JSON.parse(JSON.stringify(model.metadata)) as Record<string, unknown>)
+    ? (JSON.parse(safeJsonStringify(model.metadata)) as Record<string, unknown>)
     : undefined
   for (const node of [...graph.nodes]) graph.removeNode(node)
   const instances = new Map<string, WorkflowNodeInstance>()
@@ -389,7 +463,7 @@ function workflowIssueSignature(issue: YdWorkflowIssue): string {
     issue.code,
     issue.nodeId ?? '',
     issue.edgeId ?? '',
-    JSON.stringify(issue.params ?? {}),
+    safeJsonStringify(issue.params ?? {}),
   ].join('|')
 }
 

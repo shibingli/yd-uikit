@@ -1,0 +1,77 @@
+{
+  "version": "2026-12-20.1",
+  "functions": [
+    {
+      "name": "len",
+      "enabled": true,
+      "description": "Length of a string in Unicode code points, or the number of items in an array or object.",
+      "risk": "low; pure and deterministic"
+    },
+    {
+      "name": "contains",
+      "enabled": true,
+      "description": "Whether a string contains a substring or an array contains a deeply equal JSON value.",
+      "risk": "low; pure and deterministic"
+    },
+    {
+      "name": "startsWith",
+      "enabled": true,
+      "description": "Whether a string starts with a given prefix.",
+      "risk": "low; pure and deterministic"
+    },
+    {
+      "name": "endsWith",
+      "enabled": true,
+      "description": "Whether a string ends with a given suffix.",
+      "risk": "low; pure and deterministic"
+    },
+    {
+      "name": "lower",
+      "enabled": true,
+      "description": "Unicode-aware lowercase conversion of a string.",
+      "risk": "low; pure and deterministic"
+    },
+    {
+      "name": "upper",
+      "enabled": true,
+      "description": "Unicode-aware uppercase conversion of a string.",
+      "risk": "low; pure and deterministic"
+    },
+    {
+      "name": "trim",
+      "enabled": true,
+      "description": "Trim leading and trailing Unicode whitespace from a string.",
+      "risk": "low; pure and deterministic"
+    },
+    {
+      "name": "number",
+      "enabled": true,
+      "description": "Convert a finite string, boolean, number or null into a finite number.",
+      "risk": "low; rejects NaN and infinities"
+    },
+    {
+      "name": "string",
+      "enabled": true,
+      "description": "Convert a JSON value into a deterministic string representation.",
+      "risk": "low; pure and deterministic"
+    },
+    {
+      "name": "bool",
+      "enabled": true,
+      "description": "Convert a JSON value into JSON-style truthiness.",
+      "risk": "low; pure and deterministic"
+    },
+    {
+      "name": "jsonGet",
+      "enabled": true,
+      "description": "Read a dotted path such as inputs.customer.tier or items.0.id from JSON data.",
+      "risk": "low; blocks prototype-related path segments and never touches host memory outside the JSON value"
+    },
+    {
+      "name": "now",
+      "enabled": false,
+      "description": "Reserved example of a disabled host function; it is not implemented and cannot be enabled by policy.",
+      "risk": "medium; wall-clock access makes conditions non-deterministic, so this seed keeps it disabled"
+    }
+  ]
+}

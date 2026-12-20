@@ -4,12 +4,14 @@ import {
   YdAlert,
   YdButton,
   YdCard,
+  YdCheckbox,
   YdCheckboxGroup,
   YdCol,
   YdDatePicker,
   YdFormField,
   YdInput,
   YdPageHeader,
+  YdRadio,
   YdRadioGroup,
   YdRow,
   YdSearchSelect,
@@ -40,6 +42,9 @@ const form = reactive({
   density: 'comfortable',
 })
 const skillSelection = ref<string[]>(['vue', 'ts'])
+const standaloneCheckbox = ref(true)
+const indeterminateCheckbox = ref(false)
+const releaseChannel = ref<string | number | boolean>('stable')
 const submitted = ref(false)
 const nameError = computed(() => (submitted.value && !form.name.trim() ? t('forms.name_required') : ''))
 const emailError = computed(() =>
@@ -65,6 +70,9 @@ const summary = computed(() =>
   ),
 )
 const skillSummary = computed(() => form.skills.join(locale.value === 'zh-CN' ? '、' : ', '))
+const releaseChannelLabel = computed(() =>
+  releaseChannel.value === 'beta' ? t('forms.radio_beta') : t('forms.radio_stable'),
+)
 const transferItems = computed<YdTransferItem[]>(() => [
   { value: 'read', label: t('forms.transfer_read'), description: t('forms.transfer_read_desc') },
   { value: 'write', label: t('forms.transfer_write'), description: t('forms.transfer_write_desc') },
@@ -357,6 +365,46 @@ function reset(): void {
         </div>
       </YdCol>
     </YdRow>
+
+    <YdCard :title="t('forms.selection_title')" :description="t('forms.selection_desc')">
+      <div class="grid gap-4 md:grid-cols-2">
+        <div class="flex flex-col gap-2">
+          <p class="demo-label">{{ t('forms.selection_checkbox') }}</p>
+          <YdCheckbox v-model="standaloneCheckbox" :label="t('forms.checkbox_notify')" />
+          <YdCheckbox
+            v-model="indeterminateCheckbox"
+            indeterminate
+            :label="t('forms.checkbox_indeterminate')"
+          />
+          <YdCheckbox :model-value="true" disabled :label="t('forms.checkbox_disabled')" />
+        </div>
+        <fieldset class="m-0 flex min-w-0 flex-col gap-2 border-0 p-0">
+          <legend class="demo-label p-0">{{ t('forms.radio_channel') }}</legend>
+          <YdRadio
+            v-model="releaseChannel"
+            value="stable"
+            name="release-channel"
+            :label="t('forms.radio_stable')"
+          />
+          <YdRadio
+            v-model="releaseChannel"
+            value="beta"
+            name="release-channel"
+            :label="t('forms.radio_beta')"
+          />
+          <YdRadio
+            :model-value="releaseChannel"
+            value="legacy"
+            name="release-channel"
+            disabled
+            :label="t('forms.radio_disabled')"
+          />
+        </fieldset>
+      </div>
+      <p class="mt-3 text-xs text-subtle">
+        {{ t('forms.current_selection', { value: releaseChannelLabel }) }}
+      </p>
+    </YdCard>
 
     <YdCard :title="t('forms.permissions_title')" :description="t('forms.permissions_desc')">
       <YdTransfer v-model="transferValue" :items="transferItems" height="13rem" />

@@ -12,6 +12,9 @@
  */
 export const A2UI_LIMITS = {
   messages: 200,
+  /** Maximum live surfaces per store; further create messages fail explicitly. */
+  /** 每个存储的最大存活 surface 数；超出的创建消息显式失败。 */
+  surfaces: 64,
   components: 2000,
   idLength: 128,
   typeLength: 64,
@@ -162,6 +165,25 @@ function decodeSegment(segment: string): string {
   return segment.replace(/~1/g, '/').replace(/~0/g, '~')
 }
 
+/** Segments that could reach or reassign a prototype when used in JSON Pointers. */
+/** JSON Pointer 中使用时可能触达或改写原型链的片段。 */
+const UNSAFE_PATH_SEGMENTS = new Set(['__proto__', 'constructor', 'prototype'])
+
+/** True when a decoded segment could reach a prototype member. | 解码后的片段是否可能触达原型成员。 */
+function isUnsafePathSegment(segment: string): boolean {
+  return UNSAFE_PATH_SEGMENTS.has(segment)
+}
+
+/** Error returned when a data model write targets a prototype-manipulating segment. */
+/** 数据模型写入命中可操纵原型链的片段时返回的错误。 */
+const UNSAFE_PATH_ERROR = 'a2ui_unsafe_path_segment'
+
+/** Escapes a JSON Pointer segment: `~` becomes `~0` and `/` becomes `~1`. */
+/** 转义 JSON Pointer 片段：`~` 变为 `~0`，`/` 变为 `~1`。 */
+function encodeSegment(segment: string): string {
+  return segment.replace(/~/g, '~0').replace(/\//g, '~1')
+}
+
 /** Joins an absolute scope with a relative or absolute JSON Pointer. */
 export function joinA2uiPath(scope: string, path: string): string {
   if (!path) return scope
@@ -180,12 +202,18 @@ export function resolveA2uiPath(data: unknown, path: string, scope = ''): unknow
   for (const raw of segments) {
     if (current === null || current === undefined) return undefined
     const segment = decodeSegment(raw)
+    // Prototype-manipulating segments never resolve, even when inherited. | 可操纵原型链的片段一律不解析，包括继承成员。
+    if (isUnsafePathSegment(segment)) return undefined
     if (Array.isArray(current)) {
       if (segment === '-') return undefined
       const index = Number(segment)
       if (!Number.isInteger(index)) return undefined
+      // Only own entries resolve, so polluted prototypes cannot leak data. | 仅解析自有条目，避免被污染的原型泄漏数据。
+      if (!Object.prototype.hasOwnProperty.call(current, index)) return undefined
       current = current[index]
     } else if (isRecord(current)) {
+      // Own properties only: inherited members such as `toString` must not leak. | 仅自有属性：不得泄漏 `toString` 等继承成员。
+      if (!Object.prototype.hasOwnProperty.call(current, segment)) return undefined
       current = current[segment]
     } else {
       return undefined
@@ -195,18 +223,28 @@ export function resolveA2uiPath(data: unknown, path: string, scope = ''): unknow
 }
 
 /** Immutably sets a JSON Pointer value, cloning only the changed path. */
+/** 按 JSON Pointer 不可变写入值，仅克隆变更路径。 */
 export function setA2uiPath(data: unknown, path: string, value: unknown): unknown {
   const pointer = normalizePointer(path)
   if (pointer === '') return withinA2uiLimits(value) ? value : data
   const segments = pointer.split('/').slice(1).map(decodeSegment)
-  if (segments.length > A2UI_LIMITS.pathSegments || !withinA2uiLimits(value)) return data
+  if (
+    segments.length > A2UI_LIMITS.pathSegments ||
+    segments.some(isUnsafePathSegment) ||
+    !withinA2uiLimits(value)
+  ) {
+    // Unsafe or oversized writes leave the caller's model untouched. | 不安全或超限的写入不改动调用方的数据模型。
+    return data
+  }
   const clone = Array.isArray(data) ? [...data] : isRecord(data) ? { ...data } : {}
   let current: UnknownRecord | unknown[] = clone
   for (let index = 0; index < segments.length - 1; index += 1) {
     const segment = segments[index]
     if (Array.isArray(current)) {
       const arrayIndex = Number(segment)
-      const existing = current[arrayIndex]
+      const existing = Object.prototype.hasOwnProperty.call(current, arrayIndex)
+        ? current[arrayIndex]
+        : undefined
       const next: UnknownRecord | unknown[] = Array.isArray(existing)
         ? [...existing]
         : isRecord(existing)
@@ -215,7 +253,9 @@ export function setA2uiPath(data: unknown, path: string, value: unknown): unknow
       current[arrayIndex] = next
       current = next
     } else {
-      const existing = current[segment]
+      const existing = Object.prototype.hasOwnProperty.call(current, segment)
+        ? current[segment]
+        : undefined
       const next: UnknownRecord | unknown[] = Array.isArray(existing)
         ? [...existing]
         : isRecord(existing)
@@ -353,8 +393,10 @@ export function resolveA2uiStringList(
 
 function normalizeComponent(raw: unknown): A2uiComponent | null {
   if (!isRecord(raw)) return null
-  const id = asString(raw.id).slice(0, A2UI_LIMITS.idLength)
-  if (!id) return null
+  // Reject overlong ids instead of truncating: truncation could merge distinct components.
+  // 拒绝超长 ID 而非截断，避免不同组件被合并。
+  const id = asString(raw.id)
+  if (!id || id.length > A2UI_LIMITS.idLength) return null
   const component = raw.component
   if (typeof component === 'string' && component) {
     const { id: _id, component: _component, ...props } = raw
@@ -441,16 +483,25 @@ function addA2uiComponents(
   surface: A2uiSurface,
   rawComponents: unknown[],
   warnings?: Set<string>,
-): boolean {
-  let rejected = false
+): string[] {
+  const errors: string[] = []
+  const record = (error: string): void => {
+    if (!errors.includes(error)) errors.push(error)
+  }
   for (const raw of rawComponents) {
+    if (isRecord(raw) && asString(raw.id).length > A2UI_LIMITS.idLength) {
+      // Explicit rejection keeps two distinct overlong ids from colliding after truncation.
+      // 显式拒绝，避免两个不同的超长 ID 截断后相互碰撞。
+      record('a2ui_component_id_too_long')
+      continue
+    }
     const component = normalizeComponent(raw)
     if (!component) continue
     if (
       !surface.components.has(component.id) &&
       surface.components.size >= A2UI_LIMITS.components
     ) {
-      rejected = true
+      record('too_many_a2ui_components')
       continue
     }
     surface.components.set(component.id, component)
@@ -458,14 +509,40 @@ function addA2uiComponents(
       for (const code of collectA2uiValueWarnings(component.props)) warnings.add(code)
     }
   }
-  return rejected
+  return errors
 }
 
-function applyDataContents(data: unknown, contents: unknown): unknown {
-  if (!Array.isArray(contents)) return data
+/**
+ * Reports whether an absolute or relative JSON Pointer contains a prototype-manipulating segment.
+ * Segments are decoded before comparison so pointer escaping cannot smuggle a blocked name.
+ * 判断绝对或相对 JSON Pointer 是否含可操纵原型链的片段。
+ * 比较前先解码片段，避免通过指针转义夹带被拦截的名称。
+ */
+function hasUnsafePathSegment(path: string): boolean {
+  for (const raw of normalizePointer(path).split('/').slice(1)) {
+    if (isUnsafePathSegment(decodeSegment(raw))) return true
+  }
+  return false
+}
+
+function applyDataContents(
+  data: unknown,
+  contents: unknown,
+  errors: string[],
+): { data: unknown; changed: boolean } {
+  if (!Array.isArray(contents)) return { data, changed: true }
   let next = data
+  let applied = false
+  let rejected = false
   for (const entry of contents.slice(0, A2UI_LIMITS.arrayItems)) {
     if (!isRecord(entry) || typeof entry.key !== 'string') continue
+    const key = entry.key.slice(0, A2UI_LIMITS.idLength)
+    // Block prototype keys before they reach the path writer. | 在进入路径写入器前拦截原型键。
+    if (isUnsafePathSegment(key)) {
+      rejected = true
+      if (!errors.includes(UNSAFE_PATH_ERROR)) errors.push(UNSAFE_PATH_ERROR)
+      continue
+    }
     const raw =
       entry.valueString ??
       entry.valueNumber ??
@@ -474,9 +551,10 @@ function applyDataContents(data: unknown, contents: unknown): unknown {
       entry.value
     const parsed = parseValueMap(raw)
     if (parsed === undefined) continue
-    next = setA2uiPath(next, `/${entry.key.slice(0, A2UI_LIMITS.idLength)}`, parsed)
+    next = setA2uiPath(next, `/${encodeSegment(key)}`, parsed)
+    applied = true
   }
-  return next
+  return { data: next, changed: rejected ? applied : true }
 }
 
 function parseValueMap(value: unknown, depth = 0): unknown {
@@ -552,6 +630,14 @@ export class A2uiStore {
       this.surfaceVersions.set(id, (this.surfaceVersions.get(id) ?? 0) + 1)
     }
     for (const listener of this.listeners) listener()
+  }
+
+  /**
+   * Reports whether creating a new surface would exceed the live surface cap.
+   * 判断创建新 surface 是否会超过存活上限。
+   */
+  private exceedsSurfaceLimit(surfaceId: string): boolean {
+    return !this.surfacesMap.has(surfaceId) && this.surfacesMap.size >= A2UI_LIMITS.surfaces
   }
 
   private ensureSurface(surfaceId: string, catalogId = 'basic', theme: UnknownRecord = {}): A2uiSurface {
@@ -632,6 +718,9 @@ export class A2uiStore {
       const payload = message.createSurface
       const surfaceId = boundedSurfaceId(payload.surfaceId)
       if (!surfaceId) return { error: 'createSurface requires surfaceId. | createSurface 缺少 surfaceId。' }
+      if (this.exceedsSurfaceLimit(surfaceId)) {
+        return { surfaceId, error: 'too_many_a2ui_surfaces' }
+      }
       let error: string | undefined
       let catalogId = asString(payload.catalogId) || 'basic'
       if (catalogId.length > A2UI_LIMITS.idLength) {
@@ -644,8 +733,11 @@ export class A2uiStore {
         error = [error, 'a2ui_theme_too_large'].filter(Boolean).join('; ')
       }
       const surface = this.ensureSurface(surfaceId, catalogId, theme)
-      if (Array.isArray(payload.components) && addA2uiComponents(surface, payload.components, warnings)) {
-        error = 'too_many_a2ui_components'
+      if (Array.isArray(payload.components)) {
+        const componentErrors = addA2uiComponents(surface, payload.components, warnings)
+        if (componentErrors.length > 0) {
+          error = [error, ...componentErrors].filter(Boolean).join('; ')
+        }
       }
       if (payload.dataModel !== undefined) {
         if (withinA2uiLimits(payload.dataModel)) surface.data = payload.dataModel
@@ -659,28 +751,40 @@ export class A2uiStore {
       const payload = message.updateComponents
       const surfaceId = boundedSurfaceId(payload.surfaceId)
       if (!surfaceId) return { error: 'updateComponents requires surfaceId. | updateComponents 缺少 surfaceId。' }
+      if (this.exceedsSurfaceLimit(surfaceId)) {
+        return { surfaceId, error: 'too_many_a2ui_surfaces' }
+      }
       const surface = this.ensureSurface(surfaceId)
       if (!Array.isArray(payload.components)) {
         return { error: 'updateComponents requires a components array. | updateComponents 缺少 components 数组。' }
       }
-      const rejected = addA2uiComponents(surface, payload.components, warnings)
+      const componentErrors = addA2uiComponents(surface, payload.components, warnings)
       this.inferRoot(surface)
       return {
         surfaceId,
         changed: true,
-        error: rejected ? 'too_many_a2ui_components' : undefined,
+        error: componentErrors.length > 0 ? componentErrors.join('; ') : undefined,
       }
     }
     if (isRecord(message.updateDataModel)) {
       const payload = message.updateDataModel
       const surfaceId = boundedSurfaceId(payload.surfaceId)
       if (!surfaceId) return { error: 'updateDataModel requires surfaceId. | updateDataModel 缺少 surfaceId。' }
+      if (this.exceedsSurfaceLimit(surfaceId)) {
+        return { surfaceId, error: 'too_many_a2ui_surfaces' }
+      }
       const surface = this.ensureSurface(surfaceId)
       if ('value' in payload && payload.value !== undefined) {
         if (!withinA2uiLimits(payload.value)) {
           return { surfaceId, changed: false, error: 'a2ui_data_too_large' }
         }
-        surface.data = setA2uiPath(surface.data, asString(payload.path) || '/', payload.value)
+        const path = asString(payload.path) || '/'
+        // Unsafe paths are rejected explicitly instead of silently polluting prototypes.
+        // 不安全路径显式拒绝，而不是静默污染原型链。
+        if (hasUnsafePathSegment(path)) {
+          return { surfaceId, changed: false, error: UNSAFE_PATH_ERROR }
+        }
+        surface.data = setA2uiPath(surface.data, path, payload.value)
       }
       return { surfaceId, changed: true }
     }
@@ -697,6 +801,9 @@ export class A2uiStore {
       const payload = message.beginRendering
       const surfaceId = boundedSurfaceId(payload.surfaceId)
       if (!surfaceId) return { error: 'beginRendering requires surfaceId. | beginRendering 缺少 surfaceId。' }
+      if (this.exceedsSurfaceLimit(surfaceId)) {
+        return { surfaceId, error: 'too_many_a2ui_surfaces' }
+      }
       const surface = this.ensureSurface(surfaceId)
       if (typeof payload.root === 'string') {
         surface.rootId = payload.root.slice(0, A2UI_LIMITS.idLength)
@@ -708,10 +815,14 @@ export class A2uiStore {
       const payload = message.surfaceUpdate
       const surfaceId = boundedSurfaceId(payload.surfaceId)
       if (!surfaceId) return { error: 'surfaceUpdate requires surfaceId. | surfaceUpdate 缺少 surfaceId。' }
+      if (this.exceedsSurfaceLimit(surfaceId)) {
+        return { surfaceId, error: 'too_many_a2ui_surfaces' }
+      }
       const surface = this.ensureSurface(surfaceId)
       let error: string | undefined
-      if (Array.isArray(payload.components) && addA2uiComponents(surface, payload.components, warnings)) {
-        error = 'too_many_a2ui_components'
+      if (Array.isArray(payload.components)) {
+        const componentErrors = addA2uiComponents(surface, payload.components, warnings)
+        if (componentErrors.length > 0) error = componentErrors.join('; ')
       }
       this.inferRoot(surface)
       return { surfaceId, changed: true, error }
@@ -720,12 +831,21 @@ export class A2uiStore {
       const payload = message.dataModelUpdate
       const surfaceId = boundedSurfaceId(payload.surfaceId)
       if (!surfaceId) return { error: 'dataModelUpdate requires surfaceId. | dataModelUpdate 缺少 surfaceId。' }
+      if (this.exceedsSurfaceLimit(surfaceId)) {
+        return { surfaceId, error: 'too_many_a2ui_surfaces' }
+      }
       const surface = this.ensureSurface(surfaceId)
       const contents = Array.isArray(payload.contents)
         ? payload.contents.slice(0, A2UI_LIMITS.arrayItems)
         : payload.contents
-      surface.data = applyDataContents(surface.data, contents)
-      return { surfaceId, changed: true }
+      const contentsErrors: string[] = []
+      const applied = applyDataContents(surface.data, contents, contentsErrors)
+      surface.data = applied.data
+      return {
+        surfaceId,
+        changed: applied.changed,
+        error: contentsErrors.length > 0 ? contentsErrors.join('; ') : undefined,
+      }
     }
 
     // Some transports wrap a message in { message: {...} } or { data: {...} }. | 某些传输会包裹消息。
@@ -772,6 +892,11 @@ export class A2uiStore {
           const id = this.childIdOf(item)
           if (id) out.push(id)
         }
+      } else {
+        // `{ componentId, path }` templates still reference the item component.
+        // `{ componentId, path }` 模板仍然引用条目组件。
+        const id = this.childIdOf(children)
+        if (id) out.push(id)
       }
     }
     return out
@@ -780,6 +905,7 @@ export class A2uiStore {
   private childIdOf(value: unknown): string | null {
     if (typeof value === 'string') return value
     if (isRecord(value) && typeof value.id === 'string') return value.id
+    if (isRecord(value) && typeof value.componentId === 'string') return value.componentId
     return null
   }
 
@@ -796,6 +922,9 @@ export class A2uiStore {
   childRefs(surface: A2uiSurface, childList: unknown, scope = ''): A2uiChildRef[] {
     const out: A2uiChildRef[] = []
     const push = (value: unknown, itemScope = scope, suffix = ''): void => {
+      // Bound total breadth per child list, including expanded template items.
+      // 限制每次子列表的总宽度，包括展开后的模板条目。
+      if (out.length >= A2UI_LIMITS.templateItems) return
       if (typeof value === 'string' && value) {
         out.push({ id: value, key: `${value}${suffix}`, scope: itemScope })
         return
@@ -809,7 +938,8 @@ export class A2uiStore {
           const path = typeof value.path === 'string' ? value.path : ''
           const list = resolveA2uiValue({ '@path': path }, surface.data, scope)
           if (Array.isArray(list)) {
-            list.slice(0, A2UI_LIMITS.templateItems).forEach((_, index) => {
+            const remaining = A2UI_LIMITS.templateItems - out.length
+            list.slice(0, remaining).forEach((_, index) => {
               const itemScope = joinA2uiPath(scope, `${path}/${index}`)
               out.push({
                 id: value.componentId as string,
@@ -822,11 +952,13 @@ export class A2uiStore {
       }
     }
     if (typeof childList === 'string') push(childList)
-    else if (Array.isArray(childList)) childList.forEach((item) => push(item))
-    else if (isRecord(childList)) {
+    else if (Array.isArray(childList)) {
+      childList.slice(0, A2UI_LIMITS.templateItems).forEach((item) => push(item))
+    } else if (isRecord(childList)) {
       const explicit = childList.explicitList ?? childList.list
-      if (Array.isArray(explicit)) explicit.forEach((item) => push(item))
-      else push(childList)
+      if (Array.isArray(explicit)) {
+        explicit.slice(0, A2UI_LIMITS.templateItems).forEach((item) => push(item))
+      } else push(childList)
     }
     return out
   }

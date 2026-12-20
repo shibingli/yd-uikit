@@ -1,0 +1,8 @@
+{
+  "name": "offline-fixture",
+  "assets": [
+    {
+      "src": "//cdn.example.com/app.js"
+    }
+  ]
+}

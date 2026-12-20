@@ -5,7 +5,7 @@
  */
 import { computed, ref, useAttrs, useId, watch } from 'vue'
 import type { YdSize } from '../../../types'
-import { useYdI18n } from '../../../config'
+import { useYdControlSize, useYdI18n } from '../../../config'
 import YdIcon from '../YdIcon/YdIcon.vue'
 import YdSpinner from '../YdSpinner/YdSpinner.vue'
 
@@ -59,7 +59,7 @@ const props = withDefaults(
     name: undefined,
     type: 'text',
     placeholder: undefined,
-    size: 'md',
+    size: undefined,
     disabled: false,
     readonly: false,
     invalid: false,
@@ -92,6 +92,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useYdI18n()
+const resolvedSize = useYdControlSize(() => props.size)
 const attrs = useAttrs()
 const shellAttrs = computed<Record<string, unknown>>(() => {
   const result: Record<string, unknown> = {}
@@ -183,7 +184,7 @@ defineExpose({ focus, select, blur: () => inputRef.value?.blur(), inputRef })
   <div
     class="yd-input-shell"
     v-bind="shellAttrs"
-    :data-size="size === 'md' ? undefined : size"
+    :data-size="resolvedSize === 'md' ? undefined : resolvedSize"
     :data-invalid="invalid ? 'true' : undefined"
     :data-disabled="disabled ? 'true' : undefined"
     :data-readonly="readonly ? 'true' : undefined"
