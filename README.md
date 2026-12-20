@@ -205,12 +205,12 @@ yd-uikit/
 
 ## 验证基线
 
-- `pnpm verify` exit 0：Lint、类型检查、构建、应用构建、单元测试与全部门禁；`pnpm verify:go`（55 测试/4 包）与 Playwright 三引擎 51/51 均通过。
-- 单元测试：103 个测试文件 / 1096 个 Vitest 用例，另有 12 个 Node 门禁测试。
+- `pnpm verify` exit 0：Lint、类型检查、构建、应用构建、单元测试与全部门禁；`pnpm verify:go`（55 测试/4 包）与 Playwright 三引擎 54/54 均通过。
+- 单元测试：103 个测试文件 / 1097 个 Vitest 用例，另有 12 个 Node 门禁测试。
 - Go 服务：55 个 Go 测试 / 4 个包，`pnpm verify:go` 通过（`CGO_ENABLED=0`；静态门禁、vet、test、build）。CI 另有 `go-runtime` 任务（Go 1.27.x，安装依赖缓存，运行静态门禁、vet、test、build 并上传二进制）。
-- Playwright：Chromium、Firefox、WebKit 三引擎 51/51 通过（每个引擎 17 项：6 个演示页 axe、7 个响应式视口 375/683/960/1366/1920/2560/3840、1 个 200% 缩放模型、3 个视觉证据截图 1366/1920/3840）；该结果为上一轮基线，本轮文档更新未复跑。CI 安装三种浏览器，WebKit DPR 固定为 1。
-- 门禁：离线 191 个资产、图标 218 个/13 个别名/45 个资产（子集 JSON 由 64,186 B 无损压缩到 32,836 B，图标数量与别名不变）、类型声明 224 个、字体 40 个 WOFF2 引用、CJS 14 个入口/9 个样式（含 `@yd-uikit/headless/script/go`）、ESM Flow 导入与供应链检查。
-- 体积（gzip）：`vue-core` 46.4 KB（高于 45 KB 目标 约 1.4 KB，低于 50 KB 硬上限，按告警处理）、`vue-button` 26.5 KB（30 KB 目标/32 KB 硬上限）、`react-core` 44.4 KB。
+- Playwright：Chromium、Firefox、WebKit 三引擎 54/54 通过（每个引擎 18 项：6 个演示页 axe、7 个响应式视口 375/683/960/1366/1920/2560/3840、1 个 200% 缩放模型、3 个视觉证据截图 1366/1920/3840、1 个演示页切换滚动复位）。CI 安装三种浏览器，WebKit DPR 固定为 1。
+- 门禁：离线 191 个资产、图标 218 个/13 个别名/45 个资产（子集 JSON 由 64,186 B 无损压缩到 33,209 B，图标数量与别名不变）、类型声明 224 个、字体 40 个 WOFF2 引用、CJS 14 个入口/9 个样式（含 `@yd-uikit/headless/script/go`）、ESM Flow 导入与供应链检查。
+- 体积（gzip）：`vue-core` 46.4 KB（高于 45 KB 目标 约 1.4 KB，低于 50 KB 硬上限，按告警处理）、`vue-button` 26.5 KB（30 KB 目标/32 KB 硬上限）、`react-core` 44.5 KB。
 - 可选入口（gzip）：`vue-flow` 68.8、`vue-markdown` 87.0、`vue-a2ui` 56.9、`react-flow` 61.3、`react-markdown` 93.8、`react-a2ui` 43.9 KB；可选样式：Vue core 15.1/flow 4.9/markdown 3.3，React core 14.8/flow 2.7/markdown 3.3 KB。
 - 性能基准：`pnpm bench`（支持 `--json`）汇总虚拟化、模糊检索、分页、工作流、A2UI、图标与会话解析的参考数据；`pnpm go:bench` 输出 Goja 审计/编译/求值参考数据。两者仅作信息参考，不设阈值、不阻断构建。
 

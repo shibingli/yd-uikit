@@ -1,6 +1,10 @@
 # 变更日志
 
-## 未发布
+## 0.3.0 — 2026-12-20
+
+### 破坏性变更
+
+- React 工作流设计器从 `@yd-uikit/react` 核心入口移至 `@yd-uikit/react/flow`（样式为 `@yd-uikit/react/flow.css`）；请将 `import { YdWorkflowDesigner } from '@yd-uikit/react'` 改为从 `@yd-uikit/react/flow` 导入。迁移后可减小核心首屏并避免设计器代码进入主包。
 
 ### 新增
 
@@ -20,15 +24,21 @@
 - 新增可选工作流脚本沙箱入口 `@yd-uikit/headless/script`：`createQuickJsWorkflowRuntime`（QuickJS WASM）、`auditWorkflowScript`（acorn AST 审计）、`WorkflowScriptError`、`WORKFLOW_SCRIPT_AUDIT_LIMITS`/`WORKFLOW_SCRIPT_RUNTIME_LIMITS` 与契约类型。loop 新增 `conditionMode: 'safe' | 'javascript'`（默认 `safe`），condition 新增 `mode: 'executor' | 'safe' | 'javascript'`（默认 `executor`）；`javascript` 仅通过 `RunWorkflowOptions.scriptRuntime` 启用，支持 `scriptFunctions`（同步、JSON、≤32 个）、`scriptTimeoutMs`（默认 500，最大 5000）与 `scriptMemoryLimitMb`（默认 16，最大 64）。静态审计覆盖禁用语法/标识符/成员/构造器与宿主函数白名单，QuickJS 每次求值使用全新运行时/上下文并限制内存、栈、中断、调用次数与结果大小；缺失运行时、非布尔结果分别以 `flow.script_runtime_missing`/`flow.script_result_invalid` 失败。可选 peer：`quickjs-emscripten@^0.32`、`acorn@^8`；浏览器需随包发布 wasm 资产，同步执行可能阻塞主线程，不可信多租户建议服务端隔离执行。Vue/React 设计器同步接受 `scriptRuntime`/`scriptFunctions`/`scriptTimeoutMs`/`scriptMemoryLimitMb`，无运行时且选择 `javascript` 时显示非阻断警告。
 - 新增纯 Go Goja 工作流脚本服务 `services/workflow-script-runtime`（模块 `github.com/yd-uikit/workflow-script-runtime`，Go 1.27.5，`github.com/dop251/goja`，`CGO_ENABLED=0`，加载 `goja` 编译缓存）。HTTP：`GET /healthz`、`POST /v1/audit`、`POST /v1/evaluate`；Bearer 常量时间比较、2 MiB 请求体、并发信号量满 `429`、默认 `127.0.0.1:8787`、非回环绑定必须配置令牌、可选精确 CORS 源、请求日志仅 `method/path/status/duration_ms/error_code`。服务版本 `1.0.0`；策略版本 `2026-12-20.1`；源码 10,000 字符/AST 5,000 节点/64 层；单次默认 500 ms/16 MiB，服务端硬上限 5 s/64 MiB；栈 1,024；宿主调用 1,000、参数 64 KiB、结果 1 MiB；作用域/结果各 1 MiB。内置 11 个启用宿主函数（`len`/`contains`/`startsWith`/`endsWith`/`lower`/`upper`/`trim`/`number`/`string`/`bool`/`jsonGet`），`now` 描述符保留但禁用；`seed/samples.json` 10 个示例、`seed/workflows/approval-loop.json` 与 `quality-gate.json` 2 个工作流示例；`-policy/-functions/-samples` 可覆盖，拒绝优先于允许，未知函数不启用。新增 JS 客户端 `createGoWorkflowRuntime`（`@yd-uikit/headless/script/go` 与 `@yd-uikit/headless/script`）：默认 `http://127.0.0.1:8787`、可选健康检查、本地 acorn 预审后调用服务、只发送函数名、映射 401/429/网络/超时，**不支持 JavaScript 宿主回调**。新增 `pnpm go:test`/`go:vet`/`go:build`/`go:bench`/`verify:go`；CI 新增 `go-runtime` 任务（Go 1.27.x、`CGO_ENABLED=0`、静态门禁、vet/test/build、二进制产物）。
 
+### 修复
+
+- 修复图标子集紧凑化后无引号数值属性紧邻 `/>` 被浏览器解析为 `r="8/"` 的问题（例如圆角/圆形几何失真）；构建脚本在自闭合斜杠前保留空格并增加校验，新增浏览器解析回归测试。
+- 修复 `YdFormField` 在网格中被拉伸时行高分配不均，导致同一行有提示与无提示的输入框顶部/高度不一致；`.yd-field` 改为 `align-content: start`。
+- 修复演练场切换演示页未重置窗口滚动、下一页面从中部开始的问题；新增跨三引擎的滚动复位 E2E 断言。
+
 ### 验证
 
-- `pnpm typecheck`、`pnpm lint`、`pnpm build` 与 `pnpm verify` exit 0；`pnpm test`（103 文件/1096 Vitest 用例，另 12 个 Node 门禁测试）、`pnpm verify:go`（55 测试/4 包）、`verify:cjs/types/offline/size/icons/fonts`、Playwright 三引擎 51/51 均通过；新增脚本审计/QuickJS 沙箱/Goja 服务/Go HTTP 客户端/工作流集成/设计器警告测试。
+- `pnpm typecheck`、`pnpm lint`、`pnpm build` 与 `pnpm verify` exit 0；`pnpm test`（103 文件/1097 Vitest 用例，另 12 个 Node 门禁测试）、`pnpm verify:go`（55 测试/4 包）、`verify:cjs/types/offline/size/icons/fonts`、Playwright 三引擎 54/54 均通过；新增脚本审计/QuickJS 沙箱/Goja 服务/Go HTTP 客户端/工作流集成/设计器警告测试。
 - `pnpm verify:go` 通过：55 个 Go 测试/4 个包，静态门禁（拒绝 cgo、`os/exec`、`plugin`、QuickJS/v8go/duktape 依赖）、`go vet`、`go test`、`CGO_ENABLED=0 go build`；CI `go-runtime` 任务使用 Go 1.27.x。
 - `verify:cjs` 14 个入口/9 个样式（含 `@yd-uikit/headless/script` 与 `@yd-uikit/headless/script/go`）、`verify:types` 224 个声明、`verify:fonts` 40 个 WOFF2、`verify:offline` 191 个资产、`verify:icons` 218 图标/13 别名/45 资产与 `verify:supply-chain` 通过。
 - Goja 基准（Windows amd64 / i9-10980HK，`CGO_ENABLED=0`，`-count=3`）：简单表达式约 139–143 µs/op、56.4 KB/op、705 allocs；箭头函数约 128–132 µs、60.1 KB、741 allocs；宿主函数约 129–136 µs、60.8 KB、771–772 allocs；编译缓存命中约 106–112 µs、55.0 KB、672 allocs；未命中约 126–131 µs、62.3 KB、793 allocs。
-- 图标子集 JSON 采用无损压缩（重复描边默认值提升到根 SVG、紧凑属性、移除运行时不使用的元数据），由 64,186 B 降至 32,836 B；图标、别名与发布资产数量不变。
-- 体积：`vue-core` 46.4 KB gzip（高于 45 KB 目标 约 1.4 KB、低于 50 KB 硬上限，告警）、`vue-button` 26.5 KB（30/32 KB 预算）、`react-core` 44.4 KB；可选入口 `vue-flow` 68.8、`vue-markdown` 87.0、`vue-a2ui` 56.9、`react-flow` 61.3、`react-markdown` 93.8、`react-a2ui` 43.9 KB。
-- Playwright：Chromium、Firefox、WebKit 三引擎 51/51 通过（每引擎 17 项：7 个响应式视口 375/683/960/1366/1920/2560/3840、6 个演示页 axe、1 个 200% 缩放模型、3 个视觉证据截图）；CI 安装三浏览器，WebKit DPR 固定为 1。
+- 图标子集 JSON 采用无损压缩（重复描边默认值提升到根 SVG、紧凑属性、移除运行时不使用的元数据），由 64,186 B 降至 33,209 B；图标、别名与发布资产数量不变。
+- 体积：`vue-core` 46.4 KB gzip（高于 45 KB 目标 约 1.4 KB、低于 50 KB 硬上限，告警）、`vue-button` 26.5 KB（30/32 KB 预算）、`react-core` 44.5 KB；可选入口 `vue-flow` 68.8、`vue-markdown` 87.0、`vue-a2ui` 56.9、`react-flow` 61.3、`react-markdown` 93.8、`react-a2ui` 43.9 KB。
+- Playwright：Chromium、Firefox、WebKit 三引擎 54/54 通过（每引擎 18 项：7 个响应式视口 375/683/960/1366/1920/2560/3840、6 个演示页 axe、1 个 200% 缩放模型、3 个视觉证据截图、1 个演示页切换滚动复位）；CI 安装三浏览器，WebKit DPR 固定为 1。
 - `pnpm bench` 输出虚拟化/检索/分页/工作流/A2UI/图标/会话解析参考数据；基准不设阈值。
 
 ### 已知边界
@@ -62,6 +72,12 @@
 - 无障碍/Token：修正 subtle 文本对比度（浅/深色均 ≥4.5:1）；修复 Playwright axe 发现的租户切换、分页首/尾页、日志滚动区、Wizard 进度条、Select/DatePicker 可访问名称与嵌套交互；新增 FormField labelId/aria-labelledby。
 - 质量基础设施：新增 Playwright + @axe-core/playwright 浏览器回归（4 视口无横向滚动 + 5 演示页 axe）并接入 GitHub Actions CI。
 - 文档：React 能力矩阵更新为全量覆盖（WorkflowDesigner 为原生画布（含高级画布交互））；验证报告版本/测试计数/体积更新；新增界面实施说明、React 入口说明、可访问性测试；RTM 补 NFR 行并修正悬空引用；Token/FAQ/按需引入/工作流/A2UI/契约同步。
+
+### 修复
+
+- 修复图标子集紧凑化后无引号数值属性紧邻 `/>` 被浏览器解析为 `r="8/"` 的问题（例如圆角/圆形几何失真）；构建脚本在自闭合斜杠前保留空格并增加校验，新增浏览器解析回归测试。
+- 修复 `YdFormField` 在网格中被拉伸时行高分配不均，导致同一行有提示与无提示的输入框顶部/高度不一致；`.yd-field` 改为 `align-content: start`。
+- 修复演练场切换演示页未重置窗口滚动、下一页面从中部开始的问题；新增跨三引擎的滚动复位 E2E 断言。
 
 ### 验证
 
@@ -108,6 +124,12 @@
 - 体积优化：中英词表改为共享键表 + 按序值串；最小离线图标渲染器下沉到 `@yd-uikit/icons`，Vue/React 共用，`@iconify/utils` 转为仅测试 devDependency。`vue-core` 降至 44.5 KB gzip、`react-core` 40.6 KB、`vue-button` 13.6 KB。
 - 新增本地真实 WebSocket 集成测试（`ws`，仅 devDependency）与 axe-core 结构可访问性测试（Vue/React 各 6 个核心组件）；测试中发现的结构/ARIA 问题已修复。
 - Vue peer 依赖提升为 `^3.5.0`（使用 `useId` 等 3.5 API）；文档更新 ESM/CJS 双格式、React SSR 的 CSSOM 方案与 Markdown/KaTeX 的 CSP 注意事项。
+
+### 修复
+
+- 修复图标子集紧凑化后无引号数值属性紧邻 `/>` 被浏览器解析为 `r="8/"` 的问题（例如圆角/圆形几何失真）；构建脚本在自闭合斜杠前保留空格并增加校验，新增浏览器解析回归测试。
+- 修复 `YdFormField` 在网格中被拉伸时行高分配不均，导致同一行有提示与无提示的输入框顶部/高度不一致；`.yd-field` 改为 `align-content: start`。
+- 修复演练场切换演示页未重置窗口滚动、下一页面从中部开始的问题；新增跨三引擎的滚动复位 E2E 断言。
 
 ### 验证
 
