@@ -3,7 +3,7 @@
  * Playground shell that consumes the provider context supplied by App.vue.
  * 演练场外壳，消费 App.vue 提供的配置上下文。
  */
-import { computed, ref, watchEffect } from 'vue'
+import { computed, nextTick, ref, watchEffect } from 'vue'
 import {
   YdAppShell,
   YdBadge,
@@ -72,6 +72,8 @@ const activeDemo = computed(() => demos[active.value] ?? DemoOverview)
 function onNavSelect(item: YdNavItem): void {
   active.value = item.key
   shellRef.value?.closeMobile()
+  // Each demo starts at the top of the window. | 每个演示页从窗口顶部开始。
+  void nextTick(() => window.scrollTo({ top: 0, left: 0, behavior: 'auto' }))
 }
 
 function onLogout(): void {

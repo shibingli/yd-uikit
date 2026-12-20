@@ -87,10 +87,15 @@ function compactBody(body) {
  * HTML/SVG，解析后的值不变而输出更小。包含单引号的值继续使用双引号。
  */
 function compactAttributes(body) {
-  return body.replace(/="([^"]*)"/g, (match, value) => {
+  const compacted = body.replace(/="([^"]*)"/g, (match, value) => {
     if (/^-?(?:\d+(?:\.\d+)?|\.\d+)$/.test(value)) return `=${value}`
     return value.includes("'") ? match : `='${value}'`
   })
+  // HTML parsing includes an adjacent `/` in an unquoted attribute value, so
+  // `<circle r=8/>` becomes `r="8/"`. Keep a space before self-closing slashes.
+  // HTML 解析会把紧邻的 `/` 并入无引号属性值，`<circle r=8/>` 会变成 `r="8/"`；
+  // 因此自闭合斜杠前必须保留空格。
+  return compacted.replace(/\s*\/>/g, ' />')
 }
 
 /*
@@ -107,6 +112,9 @@ function validateBody(name, body) {
   }
   if (/https?:\/\/|url\(/i.test(body)) {
     throw new Error(`icon ${name} references an external resource`)
+  }
+  if (/[^\s"']\/>/.test(body)) {
+    throw new Error(`icon ${name} has an unquoted attribute adjacent to a self-closing slash`)
   }
   const open = [...body.matchAll(/<([a-z]+)\b/g)].length
   const close = [...body.matchAll(/<\/[a-z]+>/g)].length + [...body.matchAll(/\/>/g)].length

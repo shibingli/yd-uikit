@@ -219,6 +219,13 @@ describe('offline icon core', () => {
     expect(icon?.body).toContain('<circle')
   })
 
+  it('keeps numeric SVG geometry intact through browser parsing', () => {
+    const host = document.createElement('div')
+    host.innerHTML = `<svg>${renderYdIcon('search')?.body ?? ''}${renderYdIcon('panel-left-close')?.body ?? ''}</svg>`
+    expect(host.querySelector('circle')?.getAttribute('r')).toBe('8')
+    expect(host.querySelector('rect')?.getAttribute('rx')).toBe('2')
+  })
+
   it('keeps element-level overrides and the strokeWidth option effective', () => {
     const tag = renderYdIcon('tag')
     expect(tag?.attributes.fill).toBe('none')

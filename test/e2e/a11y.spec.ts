@@ -61,6 +61,23 @@ for (const demo of DEMOS) {
     }
     await settle(page)
 
+    if (demo.key === 'forms') {
+      // Adjacent fields in the same row must share the control top and height even
+      // when only one field has a hint. | 同一行相邻字段即使只有一侧有提示，也必须共享控件顶部与高度。
+      const rects = await page.evaluate(() =>
+        Array.from(document.querySelectorAll('.yd-field'))
+          .slice(0, 2)
+          .map((field) => {
+            const control = field.querySelector('input, textarea, select')
+            const rect = control?.getBoundingClientRect()
+            return { top: rect?.top ?? -1, height: rect?.height ?? -1 }
+          }),
+      )
+      expect(rects).toHaveLength(2)
+      expect(Math.abs((rects[0]?.top ?? 0) - (rects[1]?.top ?? 0))).toBeLessThan(1)
+      expect(Math.abs((rects[0]?.height ?? 0) - (rects[1]?.height ?? 0))).toBeLessThan(1)
+    }
+
     const results = await new AxeBuilder({ page })
       .disableRules(['color-contrast', 'color-contrast-enhanced'])
       .exclude('.yd-mermaid')
