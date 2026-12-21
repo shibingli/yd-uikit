@@ -19,7 +19,7 @@ React 18.3/19 项目复用 YD 设计 Token、`.yd-*` 样式与 headless 行为�
 
 `YdProvider` 提供 i18n/theme/size/localeOptions/teleport/toast；`useYdI18n`、`useYdTheme`、`useToast`、`useYdConfig` 通过 Context + `useSyncExternalStore` 保持对控制器变更的响应。未使用 Provider 时回落到全局控制器。
 
-## 4. 组件对齐矩阵（0.3.1）
+## 4. 组件对齐矩阵（0.3.2）
 
 | 能力 | React | 说明 |
 |---|---|---|
