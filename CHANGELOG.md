@@ -1,5 +1,21 @@
 # 变更日志
 
+## 0.3.2 — 2026-12-21
+
+### 新增
+
+- 新增 `.github/workflows/release.yml`：推送 `v*` tag 后从 `CHANGELOG.md` 提取对应版本段落创建 GitHub Release，自动判定 Latest，缺少版本段落时任务失败。npm 发布仍为人工操作，且应在推送 tag 前完成。
+
+### 文档
+
+- 发布清单新增“发布与归档”检查项，明确 npm、Git tag 与 GitHub Release 的一致性核对；版本策略、变更记录、文档总览与需求/设计文档同步到 0.3.2。
+- 修正 `@yd-uikit/headless/script` 的依赖说明：`acorn` 为运行时依赖，`quickjs-emscripten` 仍为可选 peer（仅 QuickJS 后端）。
+
+### 验证
+
+- `.github/workflows/release.yml` 通过 Prettier/YAML 解析；本地模拟 0.3.1/0.3.0 说明提取、Latest 判定与缺失版本拒绝；`git diff --check` 通过。
+- 本次为文档与 CI 变更，未改变运行时组件；0.3.1 验证基线（103 文件/1097 Vitest + 12 Node 门禁、55 Go 测试/4 包、Playwright 54/54）继续适用。
+
 ## 0.3.1 — 2026-12-20
 
 ### 修复
