@@ -1,0 +1,82 @@
+name: Release
+
+# Creates the GitHub Release from the matching CHANGELOG section after a version
+# tag is pushed. npm publishing stays manual and should complete before tagging.
+# 推送版本 tag 后按 CHANGELOG 对应段落创建 GitHub Release；npm 发布仍为人工操作，
+# 且应在推送 tag 前完成。
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          # All tags are needed to decide whether this release is the latest.
+          # 需要全部 tag 才能判断本次发布是否为 Latest。
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Extracts the exact "## <version> ..." section; a missing section fails the job.
+      # 提取精确的 "## <version> ..." 段落；缺少对应段落时任务失败。
+      - name: Extract release notes
+        id: notes
+        env:
+          NOTES_FILE: ${{ runner.temp }}/release-notes.md
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          awk -v version="$version" '
+            index($0, "## " version " ") == 1 { capture = 1; print; next }
+            capture && substr($0, 1, 3) == "## " { exit }
+            capture { print }
+          ' CHANGELOG.md > "$NOTES_FILE"
+          if ! grep -Fq "## ${version}" "$NOTES_FILE"; then
+            echo "CHANGELOG.md has no section for ${version}" >&2
+            exit 1
+          fi
+          printf '\nGenerated with [Yun-Dev](https://yun-dev.cn)\n' >> "$NOTES_FILE"
+          latest_tag="$(git tag --list 'v*' --sort=-v:refname | sed -n '1p')"
+          if [ "$latest_tag" = "$GITHUB_REF_NAME" ]; then
+            latest=true
+          else
+            latest=false
+          fi
+          {
+            echo "notes_file=${NOTES_FILE}"
+            echo "latest=${latest}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES_FILE: ${{ steps.notes.outputs.notes_file }}
+          LATEST: ${{ steps.notes.outputs.latest }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "GitHub Release already exists for ${GITHUB_REF_NAME}; nothing to do." >&2
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --verify-tag \
+            --title "YD-UIKit ${version}" \
+            --notes-file "$NOTES_FILE" \
+            --latest="$LATEST"
