@@ -37,7 +37,7 @@ React 18.3/19 项目复用 YD 设计 Token、`.yd-*` 样式与 headless 行为�
 | MarkdownEditor | ✅ | 原生 React 编辑器：工具栏、分栏/预览、公式对话框、全屏、快捷键 |
 | MarkdownRenderer/Chat（公式/Mermaid） | ✅ | `@yd-uikit/react/markdown` |
 | WorkflowDesigner | ✅ | `@yd-uikit/react/flow`：原生 React 画布、受控视口/命令式画布句柄、带连线的迷你地图、节点菜单重命名与 `aria-expanded`、脚本条件属性（`scriptRuntime`/`scriptFunctions`/`scriptTimeoutMs`/`scriptMemoryLimitMb`）、事件回调、自动布局与撤销重做；核心入口不打包 |
-| A2UI Renderer | ✅ | 基础目录 + Chart 扩展（React `YdChart`） |
+| A2UI Renderer | ✅ | 基础目录 + Chart 扩展（React `YdChart`）+ 宿主 `catalogs`/`renderText`；context、查找顺序、只读与错误边界与 Vue 一致 |
 | Chart | ✅ | 原生 React SVG + 可访问数据表 + 指针/键盘 tooltip + 窄屏适配 |
 
 React 组件覆盖已对齐；剩余差异主要为实现形态：Vue 设计器使用 BaklavaJS 画布，React 设计器为原生画布并从 `@yd-uikit/react/flow` 加载。两者均提供迷你地图、受控视口、键盘操作与只读模式。React ChatPanel 已提供 `renderHeader`/`renderHeaderActions`/`renderEmpty`/`renderAvatar`/`renderMessageActions`/`renderComposerActions` 与 Vue 区域插槽对应，并支持与 Vue 一致的 `windowSize` 窗口化。`YdMessage` 两端均支持行内消息与 ref 命令式消息栈。详见 `React入口说明.md`。
@@ -53,6 +53,7 @@ React 组件覆盖已对齐；剩余差异主要为实现形态：Vue 设计器�
 - React 核心入口不导出工作流设计器；`YdWorkflowDesigner`、`YdWorkflowViewport` 与 `YdWorkflowDesignerHandle` 从 `@yd-uikit/react/flow` 引入。
 - React ChatPanel 的区域定制使用渲染属性：`renderHeader(context)` 替换标题与消息数，`renderHeaderActions` 追加头部操作，`renderEmpty` 替换空态，`renderAvatar(message, index)` 与 `renderMessageActions(message, index)` 定制消息行，`renderComposerActions` 追加输入区内容；`renderMessage`/`renderReasoning`/`renderA2ui` 继续可用。
 - Vue/React ChatPanel 的 `windowSize` 默认 100，`0` 关闭窗口化；窗口化只限制 DOM 数量，不改变消息数组，Vue 插槽载荷仍使用原始消息索引。
+- Vue/React A2UI 渲染器均接受宿主 `catalogs`（`catalogs[surface.catalogId]` → `catalogs.basic` → 内建目录）与可选 `renderText`。React 自定义组件类型为 `ComponentType<A2uiComponentContext>`，与 Vue 使用同一 context 字段、叶子渲染、只读短语义（`dispatch`/`setData` 无效）与错误边界；宿主组件为可信代码，禁止把协议数据作为 HTML 或访问 SSR `window`。
 - 工作流脚本条件：React 设计器与 Vue 接收同名 `scriptRuntime`/`scriptFunctions`/`scriptTimeoutMs`/`scriptMemoryLimitMb`，并透传到共享 `runWorkflowGraph`。宿主可优先通过 `@yd-uikit/headless/script/go` 连接纯 Go Goja 服务（服务端隔离、无 cgo，不支持 `scriptFunctions` 回调），或通过 `@yd-uikit/headless/script` 创建 QuickJS 运行时（浏览器/离线，支持宿主回调）。QuickJS 入口与 `quickjs-emscripten`/`acorn` 均为可选，未安装不影响核心与 `flow` 入口。浏览器打包器需随 QuickJS 运行时输出 wasm 资产；同步求值可能阻塞主线程，不可信多租户应在服务端容器/进程中隔离执行。
 - 禁止在 React 中复制 Vue 组件的业务状态；新增共享逻辑先进入 headless。
 

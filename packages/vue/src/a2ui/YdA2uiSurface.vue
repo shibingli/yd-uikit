@@ -10,7 +10,12 @@ import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, watch } f
 import { useYdI18n } from '../config'
 import YdAlert from '../components/feedback/YdAlert/YdAlert.vue'
 import A2uiNode from './A2uiNode.vue'
-import { A2UI_RUNTIME, type A2uiRuntime } from './runtime'
+import {
+  A2UI_RUNTIME,
+  type A2uiCatalogs,
+  type A2uiRenderText,
+  type A2uiRuntime,
+} from './runtime'
 
 const props = withDefaults(
   defineProps<{
@@ -18,11 +23,17 @@ const props = withDefaults(
     surfaceId: string
     readonly?: boolean
     ariaLabel?: string
+    /** Host catalogs keyed by catalog id, then component type. | 宿主目录：目录 ID → 组件类型 → 组件。 */
+    catalogs?: A2uiCatalogs
+    /** Optional renderer for basic Text content. | 基础 Text 内容的可选渲染器。 */
+    renderText?: A2uiRenderText
   }>(),
   {
     store: undefined,
     readonly: false,
     ariaLabel: undefined,
+    catalogs: undefined,
+    renderText: undefined,
   },
 )
 
@@ -153,6 +164,12 @@ const runtime: A2uiRuntime = {
   },
   get readonly() {
     return props.readonly
+  },
+  get catalogs() {
+    return props.catalogs
+  },
+  get renderText() {
+    return props.renderText
   },
   version,
   localValues: reactive({}),

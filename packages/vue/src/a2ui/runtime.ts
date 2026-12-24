@@ -4,10 +4,23 @@
  */
 import type {
   A2uiActionMessage,
+  A2uiComponent,
   A2uiFunctionCallMessage,
   A2uiStore,
 } from '@yd-uikit/headless'
-import type { InjectionKey, Ref } from 'vue'
+import type { Component, InjectionKey, Ref, VNode } from 'vue'
+
+/**
+ * Host catalogs keyed by catalog id, then component type.
+ * 宿主目录按目录 ID 与组件类型分层索引。
+ */
+export type A2uiCatalogs = Record<string, Record<string, Component>>
+
+/**
+ * Optional text renderer for the basic Text component.
+ * 基础 Text 组件的可选文本渲染器。
+ */
+export type A2uiRenderText = (text: string, node: A2uiComponent) => string | VNode
 
 export interface A2uiRuntime {
   store: A2uiStore
@@ -17,6 +30,8 @@ export interface A2uiRuntime {
   activeTabs: Record<string, string>
   modals: Record<string, boolean>
   readonly: boolean
+  catalogs?: A2uiCatalogs
+  renderText?: A2uiRenderText
   dispatch: (
     sourceId: string,
     action: unknown,
