@@ -1,6 +1,6 @@
 {
   "name": "@yd-uikit/tokens",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "YD-UIKit semantic design tokens for Tailwind CSS v4",
   "license": "Apache-2.0",
   "repository": {

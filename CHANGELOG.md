@@ -1,6 +1,6 @@
 # 变更日志
 
-## 未发布
+## 0.4.0 — 2026-12-24
 
 ### 新增
 
@@ -9,6 +9,10 @@
 ### 文档
 
 - 同步 A2UI 适配设计 §4.1/§6/§8、接口与事件契约 §3、高级组件指南 §3.1、React 复用设计矩阵；新增 FR-A2UI-07 与 RTM/TC-U-56，明确宿主组件为可信代码、只使用 Yd 组件/安全 URL、协议数据不得作为 HTML、SSR 不访问 `window`。
+
+### 验证
+
+- `pnpm typecheck`、`pnpm test`（105 个 Vitest 文件/1114 用例 + 12 个 Node 门禁）、Vue/React 构建、`verify:offline`、`verify:icons` 通过；完整 `pnpm verify`、Playwright E2E 与 Go 验证未在本轮复跑。
 
 ## 0.3.2 — 2026-12-21
 
