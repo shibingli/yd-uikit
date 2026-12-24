@@ -1,5 +1,15 @@
 # 变更日志
 
+## 未发布
+
+### 新增
+
+- A2UI Host Kit：`@yd-uikit/headless` 新增并导出 `A2uiComponentContext`（node/data/scope/surfaceId/catalogId/readonly/resolveText/resolveValue/dispatch/setData，仅类型与纯函数）。Vue `YdA2uiRenderer`/`YdA2uiSurface` 与 React `YdA2uiRenderer` 新增 `catalogs`，查找顺序为 `catalogs[surface.catalogId]` → `catalogs.basic` → 内建基础目录；自定义组件仅作叶子渲染，不暴露可变 store，只读时 `dispatch`/`setData` 无效，异常由错误边界降级为可见警告（`a2ui.component_error`）。Vue 新增可选 `renderText`；未知类型继续显式降级，递归/深度/组件数/字符串上限不变。未新增业务组件、包入口或重写渲染器。
+
+### 文档
+
+- 同步 A2UI 适配设计 §4.1/§6/§8、接口与事件契约 §3、高级组件指南 §3.1、React 复用设计矩阵；新增 FR-A2UI-07 与 RTM/TC-U-56，明确宿主组件为可信代码、只使用 Yd 组件/安全 URL、协议数据不得作为 HTML、SSR 不访问 `window`。
+
 ## 0.3.2 — 2026-12-21
 
 ### 新增

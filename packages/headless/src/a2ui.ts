@@ -107,6 +107,35 @@ export interface A2uiFunctionCallMessage {
   functionCall: Record<string, unknown>
 }
 
+/**
+ * Read-only view passed to host-registered A2UI catalog components.
+ * Host components are trusted code, render only as leaves and never receive the mutable store.
+ * 传给宿主注册 A2UI 目录组件的只读视图。
+ * 宿主组件是可信代码，仅作为叶子渲染，且不会获得可变 store。
+ */
+export interface A2uiComponentContext {
+  /** Component node being rendered. | 正在渲染的组件节点。 */
+  node: A2uiComponent
+  /** Current surface data model. Treat as read-only; write through setData. | 当前表面数据模型。只读使用，写入请通过 setData。 */
+  readonly data: unknown
+  /** Absolute data scope applied to relative paths. | 相对路径使用的绝对数据作用域。 */
+  readonly scope: string
+  /** Surface identifier. | 表面标识。 */
+  readonly surfaceId: string
+  /** Active catalog id declared by the surface. | 表面声明的活动目录 ID。 */
+  readonly catalogId: string
+  /** Whether the surface is read-only; dispatch/setData are no-ops then. | 表面是否只读；只读时 dispatch/setData 无效。 */
+  readonly readonly: boolean
+  /** Resolves a DynamicValue to display text within the node scope. | 在节点作用域内将动态值解析为展示文本。 */
+  resolveText: (value: unknown, scope?: string) => string
+  /** Resolves a DynamicValue within the node scope. | 在节点作用域内解析动态值。 */
+  resolveValue: (value: unknown, scope?: string) => unknown
+  /** Dispatches the node action (or an explicit action); null when read-only or invalid. | 派发节点动作（或显式动作）；只读或无效时返回 null。 */
+  dispatch: (action?: unknown, scope?: string) => A2uiActionMessage | A2uiFunctionCallMessage | null
+  /** Writes a JSON Pointer value; no-op when read-only. | 按 JSON Pointer 写入值；只读时无效。 */
+  setData: (path: string, value: unknown) => void
+}
+
 export interface A2uiProcessResult {
   changed: string[]
   deleted: string[]

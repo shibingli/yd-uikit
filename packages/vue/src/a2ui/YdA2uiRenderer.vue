@@ -11,6 +11,7 @@ import YdEmptyState from '../components/feedback/YdEmptyState/YdEmptyState.vue'
 import YdErrorState from '../components/feedback/YdErrorState/YdErrorState.vue'
 import YdSpinner from '../components/primitives/YdSpinner/YdSpinner.vue'
 import YdA2uiSurface from './YdA2uiSurface.vue'
+import type { A2uiCatalogs, A2uiRenderText } from './runtime'
 
 const props = withDefaults(
   defineProps<{
@@ -22,6 +23,10 @@ const props = withDefaults(
     emptyDescription?: string
     ariaLabel?: string
     readonly?: boolean
+    /** Host catalogs keyed by catalog id, then component type. | 宿主目录：目录 ID → 组件类型 → 组件。 */
+    catalogs?: A2uiCatalogs
+    /** Optional renderer for basic Text content. | 基础 Text 内容的可选渲染器。 */
+    renderText?: A2uiRenderText
   }>(),
   {
     messages: undefined,
@@ -32,6 +37,8 @@ const props = withDefaults(
     emptyDescription: '',
     ariaLabel: undefined,
     readonly: false,
+    catalogs: undefined,
+    renderText: undefined,
   },
 )
 
@@ -137,6 +144,8 @@ defineExpose({ store, process: (input: unknown) => store.process(input) })
         :store="store"
         :surface-id="surface.id"
         :readonly="readonly"
+        :catalogs="catalogs"
+        :render-text="renderText"
         @action="onAction"
         @function-call="onFunctionCall"
       />

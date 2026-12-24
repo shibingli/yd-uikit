@@ -40,6 +40,27 @@
 | DateTimeInput | YdDatePicker + YdTimePicker（Vue）/原生 date/time（React）；两者均拆分 ISO 值 |
 | **Chart（扩展）** | YdChart（line/bar/area/pie/sparkline） |
 
+### 4.1 宿主自定义目录（Host Kit）
+
+渲染器不新增业务组件、不新增包入口，只在现有实现上接受宿主目录：
+
+```ts
+// Vue：@yd-uikit/vue/a2ui
+catalogs?: Record<string, Record<string, Component>>
+renderText?: (text: string, node: A2uiComponent) => string | VNode
+
+// React：@yd-uikit/react/a2ui
+catalogs?: Record<string, Record<string, ComponentType<A2uiComponentContext>>>
+renderText?: (text: string, node: A2uiComponent) => ReactNode
+```
+
+- 查找顺序：`catalogs[surface.catalogId]` → `catalogs.basic` → 内建基础目录；命中即覆盖内建同名类型（例如宿主 `Text`）。
+- 自定义组件仅作为叶子渲染，不自动递归其 `children`；宿主需要组合时自行渲染并承担组件数与深度预算。
+- context 固定为 `node`、`data`、`scope`、`surfaceId`、`catalogId`、`readonly`、`resolveText`、`resolveValue`、`dispatch`、`setData`，不暴露可变 `A2uiStore`；读写经 `setData`，相对路径以节点 `scope` 为基准。
+- 只读表面 `dispatch`/`setData` 无效；自定义组件渲染异常由错误边界降级为可见警告（`a2ui.component_error`），其余节点继续渲染。
+- 未知类型仍按现有降级显示警示；递归/深度、组件数、字符串等硬限额保持不变。
+- 自定义组件是宿主可信代码：只使用 Yd 组件或经审查的宿主原语，媒体/链接使用安全 URL 白名单（`safeMediaUrl`/`isSafeLinkUrl`），协议数据不得作为 HTML 注入，SSR 不得访问 `window`。
+
 ## 5. 动作
 
 - v1：`{event:{name,userMessage?,context:{key:DynamicValue}}}` 或 `{functionCall:...}`。
@@ -50,7 +71,7 @@
 
 ## 6. 运行时架构
 
-`A2uiStore`（headless）维护 surfaces/components/data/version，提供 `process`、`childRefs`、`singleChildRef`、`setData`、`buildAction`。Vue/React 渲染器订阅 version，递归渲染；本地交互状态（输入草稿、标签页、弹窗）保存在表面运行时，不回写协议除非绑定路径存在。
+`A2uiStore`（headless）维护 surfaces/components/data/version，提供 `process`、`childRefs`、`singleChildRef`、`setData`、`buildAction`。Vue/React 渲染器订阅 version，递归渲染；本地交互状态（输入草稿、标签页、弹窗）保存在表面运行时，不回写协议除非绑定路径存在。宿主 `catalogs`/`renderText` 只存入表面运行时并向下传递，不进入协议存储。
 
 ## 7. 安全与性能
 
@@ -63,4 +84,5 @@
 
 - 路径解析/不可变更新/模板展开/动作上下文/v0.8 归一化/未知消息；
 - Vue/React 基础目录渲染、按钮动作、表单写回、Chart 扩展；
+- Host Kit：注册、覆盖内建目录、surface catalog 优先级、未知类型降级、context `dispatch`/`setData`、只读无副作用、宿主组件抛错降级、Vue `renderText`，以及叶子渲染语义；
 - 恶意/畸形消息不崩溃、不执行代码。

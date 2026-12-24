@@ -4,6 +4,7 @@
  */
 export { default as YdA2uiRenderer } from './YdA2uiRenderer.vue'
 export { default as YdA2uiSurface } from './YdA2uiSurface.vue'
+export type { A2uiCatalogs, A2uiRenderText } from './runtime'
 export {
   A2UI_ICON_MAP,
   A2uiStore,
@@ -23,6 +24,7 @@ export type {
   A2uiActionMessage,
   A2uiChildRef,
   A2uiComponent,
+  A2uiComponentContext,
   A2uiFunctionCallMessage,
   A2uiJsonValue,
   A2uiProcessResult,

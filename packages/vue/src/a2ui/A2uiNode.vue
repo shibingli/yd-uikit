@@ -17,9 +17,19 @@ import {
   safeMediaUrl,
   type A2uiChildRef,
   type A2uiComponent,
+  type A2uiComponentContext,
   type A2uiSurface,
 } from '@yd-uikit/headless'
-import { computed, inject, provide, ref } from 'vue'
+import {
+  computed,
+  defineComponent,
+  inject,
+  provide,
+  ref,
+  type Component,
+  type PropType,
+  type VNode,
+} from 'vue'
 import { useYdI18n } from '../config'
 import YdAlert from '../components/feedback/YdAlert/YdAlert.vue'
 import YdButton from '../components/primitives/YdButton/YdButton.vue'
@@ -35,6 +45,7 @@ import YdIcon from '../components/primitives/YdIcon/YdIcon.vue'
 import YdInput from '../components/primitives/YdInput/YdInput.vue'
 import YdSlider from '../components/forms/YdSlider/YdSlider.vue'
 import YdTextarea from '../components/primitives/YdTextarea/YdTextarea.vue'
+import A2uiCatalogBoundary from './A2uiCatalogBoundary.vue'
 import {
   A2UI_MAX_DEPTH,
   A2UI_RECURSION,
@@ -98,6 +109,61 @@ const weight = computed(() => {
 const weightStyle = computed(() =>
   weight.value > 0 ? { flexGrow: String(weight.value), flexBasis: '0%' } : undefined,
 )
+// Host catalogs are consulted before the built-in basic catalog, so hosts can override types.
+// 先查宿主目录再回退基础目录，因此宿主可以覆盖基础组件类型。
+const customComponent = computed<Component | null>(() => {
+  const current = surface.value
+  const catalogs = runtime.catalogs
+  if (!current || !catalogs) return null
+  const active = catalogs[current.catalogId]
+  return active?.[nodeType.value] ?? catalogs.basic?.[nodeType.value] ?? null
+})
+// The context never exposes the mutable store: writes go through setData and are
+// ignored while read-only. Custom components render as leaves.
+// 上下文不暴露可变 store：写入经 setData，只读时被忽略；自定义组件按叶子渲染。
+const customContext = computed<A2uiComponentContext | null>(() => {
+  const node = component.value
+  const current = surface.value
+  if (!node || !current) return null
+  const nodeScope = props.scope
+  return {
+    node,
+    data: data.value,
+    scope: nodeScope,
+    surfaceId: current.id,
+    catalogId: current.catalogId,
+    readonly: runtime.readonly,
+    resolveText: (value, scope = nodeScope) => resolveA2uiText(value, data.value, scope),
+    resolveValue: (value, scope = nodeScope) => resolveA2uiValue(value, data.value, scope),
+    dispatch: (action = nodeProps.value.action, scope = nodeScope) =>
+      runtime.readonly ? null : runtime.dispatch(props.nodeId, action, scope),
+    setData: (path, value) => {
+      if (runtime.readonly) return
+      runtime.setData(joinA2uiPath(nodeScope, path), value)
+    },
+  }
+})
+// Basic Text can be customised by the host without exposing HTML rendering.
+// 宿主可定制基础 Text 展示，但不会引入 HTML 渲染。
+const renderedText = computed<string | VNode | null>(() => {
+  const resolver = runtime.renderText
+  const node = component.value
+  if (!resolver || !node) return null
+  return resolver(textValue.value, node) ?? null
+})
+// Renders the optional Text result (plain string or host VNode). | 渲染可选 Text 结果（字符串或宿主 VNode）。
+const A2uiRenderedText = defineComponent({
+  name: 'YdA2uiRenderedText',
+  props: {
+    content: {
+      type: [String, Object] as PropType<string | VNode | null>,
+      default: null,
+    },
+  },
+  setup(renderProps) {
+    return () => renderProps.content
+  },
+})
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -408,12 +474,20 @@ const chartType = computed<'line' | 'bar' | 'area' | 'pie' | 'sparkline'>(() => 
     <template v-if="recursionBlocked">
       <YdAlert tone="warning" :title="t('a2ui.recursion_blocked')" />
     </template>
+    <template v-else-if="customComponent && customContext">
+      <A2uiCatalogBoundary
+        :component="customComponent"
+        :context="customContext"
+        :type="nodeType"
+      />
+    </template>
     <template v-else-if="nodeType === 'Text'">
       <span
         class="yd-a2ui-text block whitespace-pre-wrap"
         :class="textVariant === 'caption' ? 'text-xs text-muted' : 'text-sm text-foreground'"
       >
-        {{ textValue }}
+        <A2uiRenderedText v-if="renderedText !== null" :content="renderedText" />
+        <template v-else>{{ textValue }}</template>
       </span>
     </template>
 

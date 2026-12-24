@@ -607,6 +607,7 @@ export const YD_MESSAGE_KEYS = [
   'a2ui.video',
   'a2ui.recursion_blocked',
   'a2ui.unresolved_call',
+  'a2ui.component_error',
   'chat.attachment_too_large',
   'flow.issue_unsafe_node_id',
   'chat.load_earlier',

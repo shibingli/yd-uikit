@@ -15,11 +15,15 @@ import {
   resolveA2uiText,
   resolveA2uiValue,
   safeMediaUrl,
+  type A2uiActionMessage,
   type A2uiComponent,
+  type A2uiComponentContext,
+  type A2uiFunctionCallMessage,
   type A2uiStore,
   type A2uiSurface,
 } from '@yd-uikit/headless'
 import {
+  Component,
   createContext,
   memo,
   useCallback,
@@ -29,6 +33,7 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type ComponentType,
   type ReactNode,
 } from 'react'
 import { YdButton, YdCheckbox, YdInput, YdRadioGroup, YdSlider } from '../primitives'
@@ -39,6 +44,15 @@ import { YdDialog } from '../overlays'
 import { useYdI18n } from '../provider'
 import { applyYdStyle, type YdStyleMap } from '../style'
 
+/**
+ * Host catalogs keyed by catalog id, then component type.
+ * 宿主目录按目录 ID 与组件类型分层索引。
+ */
+export type A2uiCatalogs = Record<
+  string,
+  Record<string, ComponentType<A2uiComponentContext>>
+>
+
 interface Runtime {
   store: A2uiStore
   surfaceId: string
@@ -47,10 +61,15 @@ interface Runtime {
   localValues: Record<string, unknown>
   activeTabs: Record<string, string>
   modals: Record<string, boolean>
+  catalogs?: A2uiCatalogs
   setLocal: (key: string, value: unknown) => void
   setTab: (key: string, value: string) => void
   setModal: (key: string, value: boolean) => void
-  dispatch: (sourceId: string, action: unknown, scope: string) => void
+  dispatch: (
+    sourceId: string,
+    action: unknown,
+    scope: string,
+  ) => A2uiActionMessage | A2uiFunctionCallMessage | null
   setData: (path: string, value: unknown) => void
   renderText?: (text: string, node: A2uiComponent) => ReactNode
 }
@@ -133,6 +152,8 @@ export interface YdA2uiRendererProps {
   readonly?: boolean
   emptyTitle?: string
   emptyDescription?: string
+  /** Host catalogs keyed by catalog id, then component type. | 宿主目录：目录 ID → 组件类型 → 组件。 */
+  catalogs?: A2uiCatalogs
   onAction?: (payload: unknown) => void
   onFunctionCall?: (payload: unknown) => void
   onError?: (errors: string[]) => void
@@ -147,6 +168,7 @@ export function YdA2uiRenderer({
   readonly = false,
   emptyTitle,
   emptyDescription,
+  catalogs,
   onAction,
   onFunctionCall,
   onError,
@@ -215,6 +237,7 @@ export function YdA2uiRenderer({
             store={store}
             surfaceId={surface.id}
             readonly={readonly}
+            catalogs={catalogs}
             renderText={renderText}
             onAction={onAction}
             onFunctionCall={onFunctionCall}
@@ -229,6 +252,7 @@ const A2uiSurface = memo(function A2uiSurface({
   store,
   surfaceId,
   readonly,
+  catalogs,
   renderText,
   onAction,
   onFunctionCall,
@@ -236,6 +260,7 @@ const A2uiSurface = memo(function A2uiSurface({
   store: A2uiStore
   surfaceId: string
   readonly: boolean
+  catalogs?: A2uiCatalogs
   renderText?: (text: string, node: A2uiComponent) => ReactNode
   onAction?: (payload: unknown) => void
   onFunctionCall?: (payload: unknown) => void
@@ -265,11 +290,12 @@ const A2uiSurface = memo(function A2uiSurface({
       localValues,
       activeTabs,
       modals,
+      catalogs,
       setLocal: (key, value) => setLocalValues((current) => ({ ...current, [key]: value })),
       setTab: (key, value) => setActiveTabs((current) => ({ ...current, [key]: value })),
       setModal: (key, value) => setModals((current) => ({ ...current, [key]: value })),
       dispatch: (sourceId, action, scope) => {
-        if (readonly) return
+        if (readonly) return null
         const payload = store.buildAction(surfaceId, sourceId, action, scope)
         if (payload) {
           setActionWarning(false)
@@ -280,13 +306,14 @@ const A2uiSurface = memo(function A2uiSurface({
           // 已提供动作但无法归一化或派发时显式提示。
           setActionWarning(true)
         }
+        return payload
       },
       setData: (path, value) => {
         if (!readonly) store.setData(surfaceId, path, value)
       },
       renderText,
     }),
-    [store, surfaceId, surfaceVersion, readonly, localValues, activeTabs, modals, onAction, onFunctionCall, renderText],
+    [store, surfaceId, surfaceVersion, readonly, localValues, activeTabs, modals, catalogs, onAction, onFunctionCall, renderText],
   )
 
   if (!surface) return null
@@ -334,6 +361,45 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
 }
 
+interface A2uiCatalogBoundaryProps {
+  component: ComponentType<A2uiComponentContext>
+  context: A2uiComponentContext
+  message: string
+}
+
+interface A2uiCatalogBoundaryState {
+  failed: boolean
+}
+
+/**
+ * Host catalog failures stay local to the node and render a visible warning.
+ * 宿主目录组件失败只影响当前节点，并渲染可见警告。
+ */
+class A2uiCatalogBoundary extends Component<
+  A2uiCatalogBoundaryProps,
+  A2uiCatalogBoundaryState
+> {
+  override state: A2uiCatalogBoundaryState = { failed: false }
+
+  static getDerivedStateFromError(): A2uiCatalogBoundaryState {
+    return { failed: true }
+  }
+
+  override componentDidUpdate(previous: A2uiCatalogBoundaryProps): void {
+    if (previous.component !== this.props.component && this.state.failed) {
+      this.setState({ failed: false })
+    }
+  }
+
+  override render(): ReactNode {
+    if (this.state.failed) {
+      return <YdAlert tone="warning" title={this.props.message} />
+    }
+    const CatalogComponent = this.props.component
+    return <CatalogComponent {...this.props.context} />
+  }
+}
+
 function A2uiNode({
   nodeId,
   scope,
@@ -348,6 +414,30 @@ function A2uiNode({
   const runtime = useContext(RuntimeContext)
   const { t } = useYdI18n()
   const [choiceQuery, setChoiceQuery] = useState('')
+  const surface = runtime?.store.getSurface(runtime.surfaceId)
+  const component = surface?.components.get(nodeId)
+  const data = surface?.data
+  // The context never exposes the mutable store and is recreated only when node data changes.
+  // 上下文不暴露可变 store，仅在节点数据变化时重建。
+  const catalogContext = useMemo<A2uiComponentContext | null>(() => {
+    if (!runtime || !surface || !component) return null
+    const nodeScope = scope
+    return {
+      node: component,
+      data: surface.data,
+      scope: nodeScope,
+      surfaceId: runtime.surfaceId,
+      catalogId: surface.catalogId,
+      readonly: runtime.readonly,
+      resolveText: (value, valueScope = nodeScope) =>
+        resolveA2uiText(value, surface.data, valueScope),
+      resolveValue: (value, valueScope = nodeScope) =>
+        resolveA2uiValue(value, surface.data, valueScope),
+      dispatch: (action = component.props.action, actionScope = nodeScope) =>
+        runtime.dispatch(nodeId, action, actionScope),
+      setData: (path, value) => runtime.setData(joinA2uiPath(nodeScope, path), value),
+    }
+  }, [runtime, surface, component, data, scope, nodeId])
   if (!runtime) throw new Error('A2uiNode must be rendered inside YdA2uiRenderer. | A2uiNode 必须在 YdA2uiRenderer 内渲染。')
   // Cyclic or excessively deep component graphs degrade to a visible warning instead of recursing.
   // 循环或过深的组件图降级为可见警告，而不是继续递归。
@@ -355,12 +445,15 @@ function A2uiNode({
     return <YdAlert tone="warning" title={t('a2ui.recursion_blocked')} />
   }
   const nextAncestors = [...ancestors, nodeId]
-  const surface = runtime.store.getSurface(runtime.surfaceId)
-  const component = surface?.components.get(nodeId)
   if (!component) return null
   const nodeType = component.type
   const props = component.props
-  const data = surface?.data
+  // Host catalogs are consulted before the built-in basic catalog, so hosts can override types.
+  // 先查宿主目录再回退基础目录，因此宿主可以覆盖基础组件类型。
+  const customComponent = surface
+    ? runtime.catalogs?.[surface.catalogId]?.[nodeType] ??
+      runtime.catalogs?.basic?.[nodeType]
+    : undefined
 
   const text = (value: unknown) => resolveA2uiText(value, data, scope)
   const num = (value: unknown, fallback = 0) => resolveA2uiNumber(value, data, scope, fallback)
@@ -416,6 +509,15 @@ function A2uiNode({
     </div>
   )
 
+  if (customComponent && catalogContext) {
+    return wrap(
+      <A2uiCatalogBoundary
+        component={customComponent}
+        context={catalogContext}
+        message={t('a2ui.component_error', { type: nodeType })}
+      />,
+    )
+  }
   if (nodeType === 'Text') {
     const value = text(props.text)
     return wrap(
