@@ -16,6 +16,7 @@ import {
   type WorkflowScriptEvaluateOptions,
   type WorkflowScriptRuntime,
   type WorkflowScriptScope,
+  type YdWorkflowDiagnostic,
   type YdWorkflowExecutionContext,
   type YdWorkflowGraph,
   type YdWorkflowNode,
@@ -447,6 +448,93 @@ describe('YdWorkflowDesigner model synchronization', () => {
     expect(successWrapper.find('.yd-flow-issues').exists()).toBe(true)
     expect(successWrapper.find('.yd-flow-issues .text-success').exists()).toBe(true)
     successWrapper.unmount()
+  })
+
+  it('filters diagnostics for display without weakening blocking validation', async () => {
+    const executor = vi.fn((_context: YdWorkflowExecutionContext) => ({
+      status: 'success' as const,
+    }))
+    const filter = vi.fn(
+      (diagnostic: YdWorkflowDiagnostic) => diagnostic.severity !== 'error',
+    )
+    const wrapper = mount(YdWorkflowDesigner, {
+      props: {
+        modelValue: sampleGraph(['start-a', 'start-b']),
+        executor,
+        diagnosticFilter: filter,
+      },
+      attachTo: document.body,
+    })
+    await settle()
+    await buttonByLabel(wrapper, ydI18n.t('flow.validate')).trigger('click')
+    await settle()
+
+    // The blocking error is hidden from the panel but still disables Run and reaches the host.
+    // 阻断错误从面板隐藏，但仍禁用“运行”并上报宿主。
+    expect(wrapper.find('.yd-flow-issues button.text-danger').exists()).toBe(false)
+    expect(wrapper.find('[data-yd-diagnostics-suppressed="true"]').text()).toContain(
+      '已按宿主规则过滤',
+    )
+    expect(buttonByLabel(wrapper, ydI18n.t('flow.run')).attributes('disabled')).toBeDefined()
+    const emitted = wrapper.emitted('validate')?.[0]?.[0] as Array<{ code: string }>
+    expect(emitted.some((issue) => issue.code === 'multiple_start')).toBe(true)
+    expect(filter.mock.calls.some(([diagnostic]) => diagnostic.source === 'validation')).toBe(true)
+    expect(executor).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('can hide every warning without claiming the workflow is valid', async () => {
+    const wrapper = mount(YdWorkflowDesigner, {
+      props: {
+        modelValue: sampleGraph(['start']),
+        diagnosticFilter: (diagnostic: YdWorkflowDiagnostic) => diagnostic.severity !== 'warning',
+      },
+      attachTo: document.body,
+    })
+    await settle()
+    await buttonByLabel(wrapper, ydI18n.t('flow.validate')).trigger('click')
+    await settle()
+
+    expect(wrapper.find('.yd-flow-issues button.text-warning').exists()).toBe(false)
+    expect(wrapper.find('.yd-flow-issues .text-success').exists()).toBe(false)
+    expect(wrapper.find('[data-yd-diagnostics-suppressed="true"]').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('filters load warnings for display but still forwards them to the host', async () => {
+    const wrapper = mount(YdWorkflowDesigner, {
+      props: {
+        modelValue: sampleGraph(['start']),
+        diagnosticFilter: (diagnostic: YdWorkflowDiagnostic) =>
+          !(diagnostic.source === 'load' && diagnostic.code === 'unsupported_node'),
+      },
+      attachTo: document.body,
+    })
+    await settle()
+    // Close the initial validation panel so the import result is observable.
+    // 关闭初始校验面板，便于观察导入结果。
+    await buttonByLabel(wrapper, ydI18n.t('common.close')).trigger('click')
+    const input = wrapper.find('input[type="file"]')
+    const payload = JSON.stringify({
+      version: 1,
+      id: 'imported',
+      name: 'Imported',
+      nodes: [
+        { id: 'a', type: 'start', position: { x: 0, y: 0 }, config: {} },
+        { id: 'mystery', type: 'mystery', position: { x: 200, y: 0 }, config: {} },
+        { id: 'b', type: 'end', position: { x: 400, y: 0 }, config: {} },
+      ],
+      edges: [{ id: 'e', source: 'a', sourcePort: 'out', target: 'b', targetPort: 'in' }],
+    })
+    const file = new File([payload], 'workflow.json', { type: 'application/json' })
+    Object.defineProperty(input.element, 'files', { configurable: true, value: [file] })
+    await input.trigger('change')
+    await vi.waitFor(() => expect(wrapper.emitted('import-warning')).toBeTruthy())
+    await settle()
+
+    expect(wrapper.emitted('import-warning')?.[0]?.[0]).toEqual(['unsupported_node:mystery'])
+    expect(wrapper.find('.yd-flow-issues').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('clears stale issues after a graph change so Run is no longer disabled', async () => {

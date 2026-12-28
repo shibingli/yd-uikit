@@ -8,7 +8,9 @@ import {
   BUILTIN_WORKFLOW_NODES,
   autoLayoutWorkflow,
   createEmptyWorkflowGraph,
+  createWorkflowDiagnostics,
   downloadText,
+  filterWorkflowDiagnostics,
   hasWorkflowErrors,
   isTypingTarget,
   normalizeWorkflowGraph,
@@ -18,12 +20,15 @@ import {
   type WorkflowScriptFunction,
   type WorkflowScriptRuntime,
   type YdWorkflowArrowMode,
+  type YdWorkflowDiagnosticFilter,
   type YdWorkflowExecutor,
   type YdWorkflowGraph,
   type YdWorkflowIssue,
+  type YdWorkflowLoadDiagnostic,
   type YdWorkflowNodeDefinition,
   type YdWorkflowRunEvent,
   type YdWorkflowRunResult,
+  type YdWorkflowValidationDiagnostic,
 } from '@yd-uikit/headless'
 import {
   BaklavaEditor,
@@ -83,6 +88,13 @@ const props = withDefaults(
      * 通过 `update:viewport` 或 `viewport-change` 持久化用户导航。
      */
     viewport?: { scale: number; x: number; y: number }
+    /**
+     * Presentation-only filter for validation issues and load warnings. Return `false` to hide
+     * a diagnostic from the panel and counts; run-blocking validation still uses every issue.
+     * 仅用于展示的校验问题/加载警告过滤器。返回 `false` 时从面板与计数隐藏该诊断；
+     * 运行阻断校验仍使用全部问题。
+     */
+    diagnosticFilter?: YdWorkflowDiagnosticFilter
     ariaLabel?: string
   }>(),
   {
@@ -99,6 +111,7 @@ const props = withDefaults(
     showInspector: true,
     showMinimap: true,
     viewport: undefined,
+    diagnosticFilter: undefined,
     ariaLabel: undefined,
   },
 )
@@ -142,6 +155,23 @@ const query = ref('')
 const issues = ref<YdWorkflowIssue[]>([])
 const warnings = ref<string[]>([])
 const showIssues = ref(false)
+// The host filter only hides presentation; run blocking and host events keep all issues.
+// 宿主过滤器只影响展示；运行阻断与宿主事件仍保留全部问题。
+const diagnostics = computed(() => createWorkflowDiagnostics(issues.value, warnings.value))
+const visibleDiagnostics = computed(() =>
+  filterWorkflowDiagnostics(diagnostics.value, props.diagnosticFilter),
+)
+const visibleIssues = computed(() =>
+  visibleDiagnostics.value.filter(
+    (diagnostic): diagnostic is YdWorkflowValidationDiagnostic => diagnostic.source === 'validation',
+  ),
+)
+const visibleWarnings = computed(() =>
+  visibleDiagnostics.value.filter(
+    (diagnostic): diagnostic is YdWorkflowLoadDiagnostic => diagnostic.source === 'load',
+  ),
+)
+const suppressedCount = computed(() => diagnostics.value.length - visibleDiagnostics.value.length)
 const paletteVisible = ref(props.showPalette)
 const inspectorVisible = ref(props.showInspector)
 const running = ref(false)
@@ -1320,18 +1350,31 @@ function onArrowModeChange(value: unknown): void {
   }
 }
 const zoomPercent = computed(() => Math.round((graph.scaling ?? 1) * 100))
+// Blocking errors keep using every issue so a display filter can never enable Run.
+// 阻断错误始终使用全部问题，展示过滤器绝不能让“运行”可用。
 const errorCount = computed(() => issues.value.filter((issue) => issue.severity === 'error').length)
-const warningCount = computed(() => issues.value.filter((issue) => issue.severity === 'warning').length)
-// The live region announces the result count, including load warnings that are not issues.
-// 实时区域播报结果数量，并包含不属于 issue 的加载警告。
+const visibleErrorCount = computed(
+  () => visibleIssues.value.filter((issue) => issue.severity === 'error').length,
+)
+// The panel counts visible validation warnings plus visible load warnings.
+// 面板计数包含可见的校验警告与加载警告。
+const visibleWarningCount = computed(
+  () =>
+    visibleIssues.value.filter((issue) => issue.severity === 'warning').length +
+    visibleWarnings.value.length,
+)
+// The live region announces the visible result count and any suppressed diagnostics.
+// 实时区域播报可见结果数量与被抑制的诊断数量。
 const issueAnnouncement = computed(() => {
-  if (errorCount.value === 0 && warningCount.value === 0 && warnings.value.length === 0) {
-    return t('flow.validation_passed')
+  const parts: string[] = []
+  if (visibleErrorCount.value > 0) parts.push(t('flow.errors', { count: visibleErrorCount.value }))
+  if (visibleWarningCount.value > 0) {
+    parts.push(t('flow.warnings', { count: visibleWarningCount.value }))
   }
-  return [
-    t('flow.errors', { count: errorCount.value }),
-    t('flow.warnings', { count: warningCount.value + warnings.value.length }),
-  ].join(' ')
+  if (suppressedCount.value > 0) {
+    parts.push(t('flow.diagnostics_filtered', { count: suppressedCount.value }))
+  }
+  return parts.length > 0 ? parts.join(' ') : t('flow.validation_passed')
 })
 const nodeCount = computed(() => graph.nodes.length)
 const edgeCount = computed(() => graph.connections.length)
@@ -1520,8 +1563,9 @@ function loadModel(model: YdWorkflowGraph, keepHistory = false): YdWorkflowGraph
     internalSignature = signature(applied)
     lastCommittedName = applied.name ?? ''
     lastLayoutSignature = layoutFingerprint()
-    // Warnings-only loads must open the panel too. | 只有警告的加载也必须展开校验面板。
-    showIssues.value = issues.value.length > 0 || warnings.value.length > 0
+    // Warnings-only loads must open the panel unless the host filtered every diagnostic.
+    // 只有警告的加载也必须展开校验面板，除非宿主已过滤全部诊断。
+    showIssues.value = visibleDiagnostics.value.length > 0
     return applied
   } finally {
     graphDirty = false
@@ -1939,6 +1983,14 @@ const warningMessageKeys: Record<string, string> = {
   connection_rejected: 'flow.connection_invalid',
 }
 
+function loadWarningText(diagnostic: YdWorkflowLoadDiagnostic): string {
+  const key = warningMessageKeys[diagnostic.code]
+  if (!key) return diagnostic.message
+  return t(key, { type: diagnostic.detail, id: diagnostic.detail })
+}
+
+// Run-log messages share the `code:detail` convention; keep the older string entry point.
+// 运行日志消息沿用 `code:detail` 约定；保留原有的字符串入口。
 function warningText(warning: string): string {
   const separator = warning.indexOf(':')
   if (separator <= 0) return warning
@@ -2271,10 +2323,10 @@ async function onImportFile(event: Event): Promise<void> {
     }
     loadModel(normalized.graph)
     commitGraph(true)
-    // Load warnings stay visible and are forwarded to hosts that log imports.
-    // 加载警告保持可见，并转发给需要记录导入结果的宿主。
+    // Load warnings stay visible unless filtered and are always forwarded to hosts that log imports.
+    // 加载警告保持可见（除非被过滤），并始终转发给需要记录导入结果的宿主。
     if (warnings.value.length > 0) {
-      showIssues.value = true
+      if (visibleDiagnostics.value.length > 0) showIssues.value = true
       emit('import-warning', [...warnings.value])
     }
   } catch (error) {
@@ -2763,16 +2815,17 @@ function onCanvasKeydown(event: KeyboardEvent): void {
       <p class="sr-only" aria-live="polite" aria-atomic="true">{{ issueAnnouncement }}</p>
       <header class="flex items-center justify-between gap-2">
         <span class="flex items-center gap-2 text-xs font-medium">
-          <YdBadge v-if="errorCount" tone="danger" variant="soft">{{ t('flow.errors', { count: errorCount }) }}</YdBadge>
-          <YdBadge v-if="warningCount" tone="warning" variant="soft">{{ t('flow.warnings', { count: warningCount }) }}</YdBadge>
-          <span v-if="errorCount === 0 && warningCount === 0 && warnings.length === 0" class="text-success">{{ t('flow.validation_passed') }}</span>
+          <YdBadge v-if="visibleErrorCount" tone="danger" variant="soft">{{ t('flow.errors', { count: visibleErrorCount }) }}</YdBadge>
+          <YdBadge v-if="visibleWarningCount" tone="warning" variant="soft">{{ t('flow.warnings', { count: visibleWarningCount }) }}</YdBadge>
+          <span v-if="visibleErrorCount === 0 && visibleWarningCount === 0 && suppressedCount === 0" class="text-success">{{ t('flow.validation_passed') }}</span>
+          <span v-if="suppressedCount > 0" class="text-[11px] text-subtle" data-yd-diagnostics-suppressed="true">{{ t('flow.diagnostics_filtered', { count: suppressedCount }) }}</span>
         </span>
         <button type="button" class="text-xs text-subtle" :aria-label="t('common.close')" @click="showIssues = false">
           <YdIcon name="x" :size="13" decorative />
         </button>
       </header>
       <ul class="mt-1 max-h-28 overflow-y-auto">
-        <li v-for="(issue, index) in issues" :key="`${issue.code}-${issue.nodeId ?? ''}-${issue.edgeId ?? ''}-${JSON.stringify(issue.params ?? {})}-${index}`">
+        <li v-for="(issue, index) in visibleIssues" :key="`${issue.code}-${issue.nodeId ?? ''}-${issue.edgeId ?? ''}-${JSON.stringify(issue.params ?? {})}-${index}`">
           <button
             type="button"
             class="flex w-full items-start gap-1.5 rounded px-1 py-0.5 text-left text-[11px]"
@@ -2783,7 +2836,7 @@ function onCanvasKeydown(event: KeyboardEvent): void {
             <span>{{ issueText(issue) }}</span>
           </button>
         </li>
-        <li v-for="(warning, index) in warnings" :key="`${warning}-${index}`" class="px-1 py-0.5 text-[11px] text-warning">{{ warningText(warning) }}</li>
+        <li v-for="(warning, index) in visibleWarnings" :key="`${warning.message}-${index}`" class="px-1 py-0.5 text-[11px] text-warning">{{ loadWarningText(warning) }}</li>
       </ul>
     </section>
 

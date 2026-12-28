@@ -12,14 +12,14 @@ React 18.3/19 项目复用 YD 设计 Token、`.yd-*` 样式与 headless 行为�
 | 图标子集/渲染核心 | ✅ | ✅ |
 | 虚拟化/分页/检索/主题/i18n/流/A2UI/工作流 | ✅ | ✅ |
 | 组件 SFC | ✅ | 不共享；按 React 原语重写视图层 |
-| 工作流设计器 | ✅ BaklavaJS 画布（含迷你地图、受控视口、脚本属性） | ✅ 原生 React 画布，`@yd-uikit/react/flow` 可选入口；模型/校验/执行共享 headless；脚本属性同名 |
+| 工作流设计器 | ✅ BaklavaJS 画布（含迷你地图、受控视口、脚本属性、`diagnosticFilter`） | ✅ 原生 React 画布，`@yd-uikit/react/flow` 可选入口；模型/校验/执行共享 headless；脚本属性与 `diagnosticFilter` 同名 |
 | 工作流脚本沙箱 | ✅ 注入 `WorkflowScriptRuntime` | ✅ 同一 `WorkflowScriptRuntime` 契约；服务端优先 `@yd-uikit/headless/script/go`，浏览器/离线 `@yd-uikit/headless/script`（可选 peer/wasm 由宿主提供） |
 
 ## 3. Provider 与 Hooks
 
 `YdProvider` 提供 i18n/theme/size/localeOptions/teleport/toast；`useYdI18n`、`useYdTheme`、`useToast`、`useYdConfig` 通过 Context + `useSyncExternalStore` 保持对控制器变更的响应。未使用 Provider 时回落到全局控制器。
 
-## 4. 组件对齐矩阵（0.5.1）
+## 4. 组件对齐矩阵（0.6.0）
 
 | 能力 | React | 说明 |
 |---|---|---|
@@ -36,7 +36,7 @@ React 18.3/19 项目复用 YD 设计 Token、`.yd-*` 样式与 headless 行为�
 | Theme/Locale/Tenant/Logout/Copy | ✅ | 原生 |
 | MarkdownEditor | ✅ | 原生 React 编辑器：工具栏、分栏/预览、公式对话框、全屏、快捷键 |
 | MarkdownRenderer/Chat（公式/Mermaid） | ✅ | `@yd-uikit/react/markdown` |
-| WorkflowDesigner | ✅ | `@yd-uikit/react/flow`：原生 React 画布、受控视口/命令式画布句柄、带连线的迷你地图、节点菜单重命名与 `aria-expanded`、脚本条件属性（`scriptRuntime`/`scriptFunctions`/`scriptTimeoutMs`/`scriptMemoryLimitMb`）、事件回调、自动布局与撤销重做；核心入口不打包 |
+| WorkflowDesigner | ✅ | `@yd-uikit/react/flow`：原生 React 画布、受控视口/命令式画布句柄、带连线的迷你地图、节点菜单重命名与 `aria-expanded`、脚本条件属性（`scriptRuntime`/`scriptFunctions`/`scriptTimeoutMs`/`scriptMemoryLimitMb`）、`diagnosticFilter`（仅展示层，运行阻断使用全量 issue）、事件回调、自动布局与撤销重做；核心入口不打包 |
 | A2UI Renderer | ✅ | 基础目录 + Chart 扩展（React `YdChart`）+ 宿主 `catalogs`/`renderText`；context、查找顺序、只读与错误边界与 Vue 一致 |
 | Chart | ✅ | 原生 React SVG + 可访问数据表 + 指针/键盘 tooltip + 窄屏适配 |
 
@@ -62,4 +62,4 @@ React 组件覆盖已对齐；剩余差异主要为实现形态：Vue 设计器�
 - `pnpm --filter @yd-uikit/react typecheck`
 - `pnpm --filter @yd-uikit/react build`
 - `pnpm verify:flow-esm`、`verify:size`：确认 Flow 可选入口可按包名导入，且设计器未泄漏进核心包。
-- 组件行为与 Vue 对齐的单元测试（`packages/react/src/*.test.tsx`）；共享 headless 测试覆盖算法。ChatPanel 窗口化与渲染属性由 `chatWindow.test.tsx` 覆盖，重连由 `packages/headless/src/chatStream.test.ts` 覆盖，设计器菜单重命名与 `aria-expanded` 由 `workflowDesigner.test.tsx` 覆盖；脚本属性透传、非阻断警告与运行失败也由 `workflowDesigner.test.tsx` 覆盖。
+- 组件行为与 Vue 对齐的单元测试（`packages/react/src/*.test.tsx`）；共享 headless 测试覆盖算法。ChatPanel 窗口化与渲染属性由 `chatWindow.test.tsx` 覆盖，重连由 `packages/headless/src/chatStream.test.ts` 覆盖，设计器菜单重命名与 `aria-expanded` 由 `workflowDesigner.test.tsx` 覆盖；脚本属性透传、非阻断警告、运行失败与 `diagnosticFilter`（过滤展示、全量校验、加载警告转发）也由 `workflowDesigner.test.tsx` 覆盖。

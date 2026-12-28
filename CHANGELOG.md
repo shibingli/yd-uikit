@@ -1,5 +1,23 @@
 # 变更日志
 
+## 0.6.0 — 2026-12-28
+
+### 新增
+
+- 工作流设计器新增诊断过滤 API：`@yd-uikit/headless` 导出 `YdWorkflowDiagnostic`/`YdWorkflowDiagnosticFilter`、`createWorkflowDiagnostics` 与 `filterWorkflowDiagnostics`；Vue/React `YdWorkflowDesigner` 新增 `diagnosticFilter`，统一过滤校验 issue 与 `code:detail` 加载警告。仅显式返回 `false` 时隐藏，过滤器抛错保持可见；过滤只影响问题面板与计数，运行阻断、`validate`/`onValidate`、`import-warning`/`onImportWarning` 仍保留全量。被隐藏项显示 `flow.diagnostics_filtered` 计数，存在隐藏诊断时不显示“工作流结构有效”。
+- React 设计器导入警告内部保留原始代码供过滤，`onImportWarning` 与面板展示继续提供本地化文案；Vue/React 加载警告过滤字段对齐（`source: 'load'`、`code`、`detail`、`message`）。
+
+### 文档
+
+- 同步工作流编排设计 §6、接口与事件契约 §4、高级组件指南 §4.2、React 复用设计/入口说明、安全设计与兼容性 §1、RTM FR-FLOW-14 与 TC-U-58。
+
+### 验证
+
+- `pnpm install --frozen-lockfile`、`pnpm verify` exit 0（lint、构建、类型、108 文件/1150 Vitest 用例 + 12 个 Node 门禁、CJS 14 入口/9 样式、233 声明、Flow ESM、40 WOFF2/7 样式、195 离线资产、218 图标/13 别名、体积、供应链）。
+- `pnpm verify:go`（55 测试/4 包）与 `pnpm go:build` 通过；本次未修改 Go 服务。
+- Playwright 三引擎 54/54 通过（单 worker；首轮 8 worker 出现 3 项 WebKit 主题按钮等待超时，隔离复跑 WebKit responsive 7/7 通过）。
+- 体积：`vue-core` 46.7 KB gzip（高于 45 KB 目标、低于 50 KB 硬上限，按告警接受）；`vue-flow` 69.4、`react-flow` 62.0、`vue-a2ui` 62.2、`react-a2ui` 48.3 KB gzip。
+
 ## 0.5.1 — 2026-12-28
 
 ### 文档

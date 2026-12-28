@@ -2,7 +2,7 @@
 
 YD-UIKit 的语义设计 Token 与共享组件样式，面向 Tailwind CSS v4 CSS-first 工作流。
 
-当前发布版本：`0.5.1`。
+当前发布版本：`0.6.0`。
 
 ## 安装
 

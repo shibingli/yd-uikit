@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   autoLayoutWorkflow,
   createEmptyWorkflowGraph,
+  createWorkflowDiagnostics,
   createWorkflowEdge,
   createWorkflowNode,
+  filterWorkflowDiagnostics,
   getWorkflowNodeDefinition,
   normalizeWorkflowGraph,
   runWorkflowGraph,
@@ -1677,6 +1679,69 @@ describe('workflow engine hardening', () => {
     expect(result.status).toBe('success')
     expect(executor).toHaveBeenCalledTimes(3)
     expect(onEvent).toHaveBeenCalled()
+  })
+
+  it('normalizes issues and load warnings into one diagnostic list', () => {
+    const diagnostics = createWorkflowDiagnostics(
+      [
+        {
+          severity: 'error',
+          code: 'no_start',
+          messageKey: 'flow.issue_no_start',
+        },
+      ],
+      ['unsupported_node:mystery-node', 'connection_rejected'],
+    )
+
+    expect(diagnostics).toEqual([
+      {
+        source: 'validation',
+        severity: 'error',
+        code: 'no_start',
+        messageKey: 'flow.issue_no_start',
+      },
+      {
+        source: 'load',
+        severity: 'warning',
+        code: 'unsupported_node',
+        detail: 'mystery-node',
+        message: 'unsupported_node:mystery-node',
+      },
+      {
+        source: 'load',
+        severity: 'warning',
+        code: 'connection_rejected',
+        detail: '',
+        message: 'connection_rejected',
+      },
+    ])
+  })
+
+  it('filters diagnostics only when the host predicate returns false', () => {
+    const diagnostics = createWorkflowDiagnostics(
+      [
+        { severity: 'error', code: 'no_start', messageKey: 'flow.issue_no_start' },
+        { severity: 'warning', code: 'no_end', messageKey: 'flow.issue_no_end' },
+      ],
+      ['unsupported_node:mystery'],
+    )
+
+    expect(filterWorkflowDiagnostics(diagnostics)).toEqual(diagnostics)
+    expect(
+      filterWorkflowDiagnostics(diagnostics, (diagnostic) => diagnostic.code !== 'no_end').map(
+        (diagnostic) => diagnostic.code,
+      ),
+    ).toEqual(['no_start', 'unsupported_node'])
+    // Only an explicit false suppresses; undefined keeps the diagnostic visible.
+    // 仅显式 false 才抑制；undefined 保持可见。
+    expect(
+      filterWorkflowDiagnostics(diagnostics, () => undefined as unknown as boolean),
+    ).toEqual(diagnostics)
+    expect(
+      filterWorkflowDiagnostics(diagnostics, () => {
+        throw new Error('host_filter_failed')
+      }),
+    ).toEqual(diagnostics)
   })
 
   it('cancels the default delay executor promptly and clears its timer', async () => {
