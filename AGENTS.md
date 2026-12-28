@@ -175,7 +175,7 @@ pnpm go:bench
 
 - 支持 v1.0、v0.9 消息与 v0.8 归一化：`createSurface`/`updateComponents`/`updateDataModel`/`deleteSurface`；v0.8 `beginRendering`/`surfaceUpdate`/`dataModelUpdate`。
 - 数据绑定 `{'@path': '/x'}`，模板子列表 `{componentId,path}`，动作 `{event:{name,context}}`。
-- 基础目录组件：Text、Image、Icon、Video、AudioPlayer、Row、Column、List、Card、Tabs、Modal、Divider、Button、TextField、CheckBox、ChoicePicker、Slider、DateTimeInput；扩展 Chart。
+- 基础目录组件：Text、Image、Icon、Video、AudioPlayer、Row、Column、List、Card、Tabs、Modal、Divider、Button、TextField、CheckBox、ChoicePicker、Slider、DateTimeInput；扩展 Chart 与 FilePreview（PDF/TXT/图片预览，缩放/最大化；`Image.preview` 可选灯箱）。
 - 未知组件显式降级为警示，不得静默丢弃；协议数据禁止当代码执行。
 - 动作回传格式：`{version:'1.0',action:{name,surfaceId,sourceComponentId,timestamp,context}}`。
 

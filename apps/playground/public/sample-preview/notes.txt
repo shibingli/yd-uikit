@@ -1,0 +1,8 @@
+YD-UIKit A2UI Preview Demo
+
+This plain-text sample is loaded with fetch and rendered as text.
+HTML in the file is displayed literally and never injected into the page.
+
+- File preview stays inside the chat window by default.
+- Use the toolbar to zoom in, zoom out, reset, or maximize.
+- Unsupported types degrade to a visible message instead of an empty box.

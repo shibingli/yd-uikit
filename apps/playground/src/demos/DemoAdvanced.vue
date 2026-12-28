@@ -93,6 +93,47 @@ function buildChatChartMessages(): unknown[] {
   ]
 }
 
+function buildChatPreviewComponents(): unknown[] {
+  return [
+    { id: 'root', component: 'Column', children: ['pdf', 'text', 'image'] },
+    {
+      id: 'pdf',
+      component: 'FilePreview',
+      url: '/sample-preview/report.pdf',
+      name: t('advanced.chat_preview_pdf_name'),
+      mimeType: 'application/pdf',
+      height: 260,
+    },
+    {
+      id: 'text',
+      component: 'FilePreview',
+      url: '/sample-preview/notes.txt',
+      name: t('advanced.chat_preview_txt_name'),
+      mimeType: 'text/plain',
+      height: 180,
+    },
+    {
+      id: 'image',
+      component: 'Image',
+      url: '/favicon.svg',
+      description: t('advanced.chat_preview_image_alt'),
+      variant: 'mediumFeature',
+      fit: 'contain',
+      preview: true,
+    },
+  ]
+}
+
+function buildChatPreviewMessages(): unknown[] {
+  return [
+    { version: '1.0', createSurface: { surfaceId: 'chat-preview', catalogId: 'basic' } },
+    {
+      version: '1.0',
+      updateComponents: { surfaceId: 'chat-preview', components: buildChatPreviewComponents() },
+    },
+  ]
+}
+
 function buildA2uiChatMessage(): YdChatMessage {
   return {
     id: 'assistant-a2ui',
@@ -104,9 +145,25 @@ function buildA2uiChatMessage(): YdChatMessage {
   }
 }
 
+function buildPreviewChatMessage(): YdChatMessage {
+  return {
+    id: 'assistant-preview',
+    role: 'assistant',
+    content: t('advanced.chat_preview_message'),
+    createdAt: Date.now() - 20_000,
+    status: 'complete',
+    a2ui: buildChatPreviewMessages(),
+  }
+}
+
 let welcomeSeed = t('advanced.chat_welcome')
 let chartMessageSeed = t('advanced.chat_chart_message')
-const chatMessages = ref<YdChatMessage[]>([buildWelcomeMessage(), buildA2uiChatMessage()])
+let previewMessageSeed = t('advanced.chat_preview_message')
+const chatMessages = ref<YdChatMessage[]>([
+  buildWelcomeMessage(),
+  buildA2uiChatMessage(),
+  buildPreviewChatMessage(),
+])
 const chatStreaming = ref(false)
 let chatTimer: ReturnType<typeof setInterval> | null = null
 const chatSuggestions = computed(() => [
@@ -118,6 +175,7 @@ const chatSuggestions = computed(() => [
 watch(locale, () => {
   const nextWelcome = t('advanced.chat_welcome')
   const nextChartMessage = t('advanced.chat_chart_message')
+  const nextPreviewMessage = t('advanced.chat_preview_message')
   chatMessages.value = chatMessages.value.map((message) => {
     if (message.id === 'assistant-welcome' && message.content === welcomeSeed) {
       return { ...message, content: nextWelcome }
@@ -131,10 +189,18 @@ watch(locale, () => {
         a2ui: buildChatChartMessages(),
       }
     }
+    if (message.id === 'assistant-preview' && message.a2ui && message.content === previewMessageSeed) {
+      return {
+        ...message,
+        content: nextPreviewMessage,
+        a2ui: buildChatPreviewMessages(),
+      }
+    }
     return message
   })
   welcomeSeed = nextWelcome
   chartMessageSeed = nextChartMessage
+  previewMessageSeed = nextPreviewMessage
 })
 
 function stopStreaming(): void {

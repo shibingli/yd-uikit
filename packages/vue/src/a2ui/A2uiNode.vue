@@ -46,6 +46,8 @@ import YdInput from '../components/primitives/YdInput/YdInput.vue'
 import YdSlider from '../components/forms/YdSlider/YdSlider.vue'
 import YdTextarea from '../components/primitives/YdTextarea/YdTextarea.vue'
 import A2uiCatalogBoundary from './A2uiCatalogBoundary.vue'
+import A2uiFilePreview from './A2uiFilePreview.vue'
+import A2uiImagePreview from './A2uiImagePreview.vue'
 import {
   A2UI_MAX_DEPTH,
   A2UI_RECURSION,
@@ -222,6 +224,20 @@ const videoUrl = computed(() => safeMediaUrl(text(nodeProps.value.url)))
 const videoPoster = computed(() => safeMediaUrl(text(nodeProps.value.posterUrl)))
 const audioUrl = computed(() => safeMediaUrl(text(nodeProps.value.url)))
 const audioDescription = computed(() => text(nodeProps.value.description))
+// Image preview is opt-in per node; FilePreview is the dedicated extension for documents.
+// 图片预览按节点显式开启；文档由专用扩展 FilePreview 处理。
+const imagePreview = computed(() =>
+  resolveA2uiBoolean(nodeProps.value.preview, data.value, props.scope),
+)
+const filePreviewUrl = computed(() => text(nodeProps.value.url))
+const filePreviewName = computed(() => text(nodeProps.value.name ?? nodeProps.value.fileName))
+const filePreviewMimeType = computed(() =>
+  text(nodeProps.value.mimeType ?? nodeProps.value.mediaType),
+)
+const filePreviewDescription = computed(() => text(nodeProps.value.description))
+const filePreviewHeight = computed(() =>
+  resolveA2uiNumber(nodeProps.value.height, data.value, props.scope, 320),
+)
 
 const justifyMap: Record<string, string> = {
   start: 'flex-start',
@@ -492,8 +508,23 @@ const chartType = computed<'line' | 'bar' | 'area' | 'pie' | 'sparkline'>(() => 
     </template>
 
     <template v-else-if="nodeType === 'Image'">
+      <A2uiImagePreview
+        v-if="imageUrl && imagePreview"
+        :url="imageUrl"
+        :name="imageDescription"
+        :alt="imageDescription || t('a2ui.image_alt')"
+      >
+        <img
+          :src="imageUrl"
+          :alt="imageDescription || t('a2ui.image_alt')"
+          v-yd-style="imageStyle"
+          loading="lazy"
+          decoding="async"
+          class="block"
+        />
+      </A2uiImagePreview>
       <img
-        v-if="imageUrl"
+        v-else-if="imageUrl"
         :src="imageUrl"
         :alt="imageDescription || t('a2ui.image_alt')"
         v-yd-style="imageStyle"
@@ -502,6 +533,16 @@ const chartType = computed<'line' | 'bar' | 'area' | 'pie' | 'sparkline'>(() => 
         class="block"
       />
       <div v-else class="yd-empty py-4" role="status">{{ t('a2ui.image_alt') }}</div>
+    </template>
+
+    <template v-else-if="nodeType === 'FilePreview'">
+      <A2uiFilePreview
+        :url="filePreviewUrl"
+        :name="filePreviewName"
+        :mime-type="filePreviewMimeType"
+        :description="filePreviewDescription"
+        :height="filePreviewHeight"
+      />
     </template>
 
     <template v-else-if="nodeType === 'Icon'">

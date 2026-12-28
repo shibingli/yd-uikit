@@ -43,6 +43,8 @@ import { YdAlert, YdEmptyState, YdErrorState } from '../feedback'
 import { YdDialog } from '../overlays'
 import { useYdI18n } from '../provider'
 import { applyYdStyle, type YdStyleMap } from '../style'
+import { A2uiFilePreview } from './A2uiFilePreview'
+import { A2uiImagePreview } from './A2uiImagePreview'
 
 /**
  * Host catalogs keyed by catalog id, then component type.
@@ -529,7 +531,7 @@ function A2uiNode({
   if (nodeType === 'Image') {
     const imageUrl = safeMediaUrl(text(props.url))
     if (!imageUrl) return null
-    return wrap(
+    const image = (
       <img
         src={imageUrl}
         alt={text(props.description) || t('a2ui.image_alt')}
@@ -542,6 +544,31 @@ function A2uiNode({
             objectFit: String(props.fit ?? 'fill'),
           })
         }
+      />
+    )
+    // Image preview is opt-in per node; FilePreview is the dedicated extension for documents.
+    // 图片预览按节点显式开启；文档由专用扩展 FilePreview 处理。
+    if (bool(props.preview)) {
+      return wrap(
+        <A2uiImagePreview
+          url={imageUrl}
+          name={text(props.description)}
+          alt={text(props.description) || t('a2ui.image_alt')}
+        >
+          {image}
+        </A2uiImagePreview>,
+      )
+    }
+    return wrap(image)
+  }
+  if (nodeType === 'FilePreview') {
+    return wrap(
+      <A2uiFilePreview
+        url={text(props.url)}
+        name={text(props.name ?? props.fileName)}
+        mimeType={text(props.mimeType ?? props.mediaType)}
+        description={text(props.description)}
+        height={num(props.height, 320)}
       />,
     )
   }
