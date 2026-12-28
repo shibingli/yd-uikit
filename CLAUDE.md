@@ -69,7 +69,7 @@ if ($LASTEXITCODE -ne 0) { throw 'build failed' }
 - 离线资产门禁：`verify:offline` 必须通过；禁止 source map。
 - 长列表/日志/大表虚拟化；常量 DOM 分页；重型入口按需。
 - AI 会话：Enter 发送、Shift+Enter 换行；单行/多行；深度思考开关；消息下方悬停工具栏默认复制/赞/踩；SSE/WS 原生流；Markdown+KaTeX+Mermaid+A2UI。
-- A2UI：v1.0/v0.9/v0.8；未知组件显式降级；动作回传协议格式固定；Chart 为扩展组件。
+- A2UI：v1.0/v0.9/v0.8；未知组件显式降级；动作回传协议格式固定；Chart 与 FilePreview（PDF/TXT/图片预览，缩放/最大化）为扩展组件；`Image.preview` 可选灯箱。
 - 工作流：BaklavaJS + headless 校验/执行；未知类型/环路/悬空边/必填缺失阻断运行。
 - 工作流脚本：默认 `safe` 表达式；`javascript` 仅通过显式注入的 `WorkflowScriptRuntime` 启用，必须启用静态审计、资源上限与宿主函数白名单；缺失运行时以 `flow.script_runtime_missing` 失败。可选后端：服务端优先 `services/workflow-script-runtime`（Go 1.27.5 + Goja，`CGO_ENABLED=0`，无 cgo/QuickJS/purego；`GET /healthz`、`POST /v1/audit`、`POST /v1/evaluate`；默认 `127.0.0.1:8787`，Bearer 令牌，2 MiB 请求体，并发满 `429`）；浏览器/离线可选 QuickJS WASM。Go 限额：源码 10,000 字符/AST 5,000 节点/64 层，默认 500 ms/16 MiB（硬上限 5 s/64 MiB），栈 1,024，宿主调用 1,000、参数 64 KiB、结果 1 MiB；策略种子 `2026-12-20.1`，11 个启用函数，10 个示例与 2 个工作流示例。AST 审计是纵深防御（动态反射可能绕过），权威边界是全新运行时、JSON/宿主函数边界与限额；内存看门狗是进程级近似值。HTTP 客户端只传函数名，不支持 JS 宿主回调；需要回调时用 QuickJS。服务只执行脚本条件，不执行工作流图；种子是示例/默认策略，不是租户数据。YD-UIKit 自身仍禁止 `eval`/`new Function`。
 - 包管理：开发 pnpm；消费 npm/yarn/bun 均可；发布包标准 semver，无 pnpm 专有协议。

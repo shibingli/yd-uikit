@@ -544,6 +544,10 @@ flowchart LR
   'advanced.a2ui_submit': '提交表单',
   'advanced.chat_chart_message': '下面是一个由 A2UI 协议直接驱动的图表：',
   'advanced.chat_chart_caption': '图表由 A2UI Chart 扩展渲染。',
+  'advanced.chat_preview_message': '文档与图片预览已内嵌在会话中，可缩放或最大化：',
+  'advanced.chat_preview_pdf_name': '示例报告.pdf',
+  'advanced.chat_preview_txt_name': '示例说明.txt',
+  'advanced.chat_preview_image_alt': 'YD-UIKit 图标',
 } as const
 
 export type PlaygroundMessageKey = keyof typeof zhCN
@@ -1100,6 +1104,11 @@ flowchart LR
   'advanced.a2ui_submit': 'Submit form',
   'advanced.chat_chart_message': 'Here is a chart driven directly by the A2UI protocol:',
   'advanced.chat_chart_caption': 'Rendered by the A2UI Chart extension.',
+  'advanced.chat_preview_message':
+    'Documents and images preview inline in the conversation; zoom or maximize them:',
+  'advanced.chat_preview_pdf_name': 'Sample report.pdf',
+  'advanced.chat_preview_txt_name': 'Sample notes.txt',
+  'advanced.chat_preview_image_alt': 'YD-UIKit icon',
 }
 
 export const playgroundMessages = {

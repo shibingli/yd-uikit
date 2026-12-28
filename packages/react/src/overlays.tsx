@@ -45,6 +45,7 @@ export interface YdDialogProps {
   footer?: ReactNode
   children: ReactNode
   ariaLabel?: string
+  panelClass?: string
 }
 
 export function YdDialog({
@@ -59,6 +60,7 @@ export function YdDialog({
   footer,
   children,
   ariaLabel,
+  panelClass,
 }: YdDialogProps) {
   const { t } = useYdI18n()
   const config = useYdConfig()
@@ -110,7 +112,7 @@ export function YdDialog({
     >
       <section
         ref={panelRef}
-        className="yd-dialog"
+        className={cx('yd-dialog', panelClass)}
         data-size={resolvedSize}
         role="dialog"
         aria-modal="true"

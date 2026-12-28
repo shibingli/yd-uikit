@@ -1,5 +1,23 @@
 # 变更日志
 
+## 0.5.0 — 2026-12-28
+
+### 新增
+
+- A2UI 新增 `FilePreview` 扩展：在消息/聊天窗口内限高预览 PDF、TXT 与 png/jpg/jpeg/gif/webp/avif/bmp/svg/ico 图片；工具栏提供 50%–300% 缩放（步进 25%）、重置、打开原文件与最大化，最大化复用近全屏 `YdDialog`。PDF 使用浏览器内置查看器（`view=FitH&pagemode=none`，默认收起目录/书签面板，不打包 PDF.js）；TXT 通过有界 `fetch`（512 KiB、UTF-8 字符边界截断）读取并以 `<pre>` 文本渲染，不注入 HTML；未知/不安全 URL 显式降级。
+- A2UI `Image` 新增可选 `preview: true` 灯箱：保留原尺寸与布局，点击后在近全屏对话框中缩放查看；未开启时行为不变。
+- `@yd-uikit/headless` 新增并导出 `resolvePreviewKind`、`previewFileName`、`readPreviewText`、`clampPreviewZoom`/`stepPreviewZoom`/`formatPreviewZoom`、`PREVIEW_*` 常量与 `PreviewError`，Vue/React 共用类型识别、缩放边界与文本读取语义；React `YdDialog` 增加与 Vue 对齐的 `panelClass`。
+- 内建词表新增 `a2ui.file_preview`、`a2ui.preview_*` 中英文 Key；演练场新增 PDF/TXT/`Image.preview` 会话内示例与本地样例资产。
+
+### 文档
+
+- 同步 A2UI 适配设计 §4/§4.2/§7/§8、安全设计与兼容性 §1、AGENTS/CLAUDE A2UI 目录、SRS FR-A2UI-08、RTM、TC-U-57、高级组件指南 §3 与主题/i18n 文档。
+
+### 验证
+
+- `pnpm install --frozen-lockfile`、`pnpm verify`（exit 0：lint、构建、类型、108 文件/1142 Vitest 用例、12 个 Node 门禁、CJS 14 入口/9 样式、233 声明、Flow ESM、40 WOFF2/7 样式、195 离线资产、218 图标/13 别名、体积、供应链）、`pnpm verify:go`（55 测试/4 包）与 `pnpm go:build` 通过。
+- Playwright 三引擎 54 项通过；首次全量运行 WebKit 375×667 主题按钮等待超时，隔离复跑通过；高级组件页 axe 在修复预览视口键盘可达性后三引擎通过。体积仍为 `vue-core` 46.6 KB gzip 告警（低于 50 KB 硬上限）；`vue-a2ui` 62.2 KB、`react-a2ui` 48.3 KB gzip。
+
 ## 0.4.0 — 2026-12-24
 
 ### 新增
