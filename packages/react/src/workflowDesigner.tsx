@@ -8,9 +8,11 @@ import {
   autoLayoutWorkflow,
   BUILTIN_WORKFLOW_NODES,
   createEmptyWorkflowGraph,
+  createWorkflowDiagnostics,
   createWorkflowEdge,
   createWorkflowNode,
   downloadText,
+  filterWorkflowDiagnostics,
   hasWorkflowErrors,
   isTypingTarget,
   normalizeWorkflowGraph,
@@ -23,15 +25,18 @@ import {
   type YdWorkflowArrowMode,
   type YdWorkflowCategory,
   type YdWorkflowConfigField,
+  type YdWorkflowDiagnosticFilter,
   type YdWorkflowEdge,
   type YdWorkflowExecutor,
   type YdWorkflowGraph,
   type YdWorkflowIssue,
+  type YdWorkflowLoadDiagnostic,
   type YdWorkflowNode,
   type YdWorkflowNodeDefinition,
   type YdWorkflowNodeStatus,
   type YdWorkflowRunEvent,
   type YdWorkflowRunResult,
+  type YdWorkflowValidationDiagnostic,
 } from '@yd-uikit/headless'
 import {
   forwardRef,
@@ -55,8 +60,9 @@ import { YdBadge, YdButton, YdInput, YdSelect, YdSpinner, YdSwitch, YdTextarea }
 import { useYdI18n } from './provider'
 import { applyYdStyle, useYdDomStyle } from './style'
 
-// Re-export the opt-in script runtime contract for hosts that import the flow entry.
-// 为导入 flow 入口的宿主重新导出可选的脚本运行时契约。
+// Re-export the opt-in script runtime contract and diagnostic helpers for flow-entry hosts.
+// 为导入 flow 入口的宿主重新导出可选脚本运行时契约与诊断辅助函数。
+export { createWorkflowDiagnostics, filterWorkflowDiagnostics } from '@yd-uikit/headless'
 export type {
   WorkflowScriptAudit,
   WorkflowScriptAuditIssue,
@@ -65,6 +71,10 @@ export type {
   WorkflowScriptMode,
   WorkflowScriptRuntime,
   WorkflowScriptScope,
+  YdWorkflowDiagnostic,
+  YdWorkflowDiagnosticFilter,
+  YdWorkflowLoadDiagnostic,
+  YdWorkflowValidationDiagnostic,
 } from '@yd-uikit/headless'
 
 const NODE_WIDTH = 240
@@ -308,6 +318,13 @@ export interface YdWorkflowDesignerProps {
   defaultViewport?: YdWorkflowViewport
   /** Fires whenever panning, zooming, fitting or minimap navigation changes the viewport. | 平移、缩放、适应或迷你地图导航改变视口时触发。 */
   onViewportChange?: (viewport: YdWorkflowViewport) => void
+  /**
+   * Presentation-only filter for validation issues and load warnings. Return `false` to hide
+   * a diagnostic from the panel and counts; run-blocking validation still uses every issue.
+   * 仅用于展示的校验问题/加载警告过滤器。返回 `false` 时从面板与计数隐藏该诊断；
+   * 运行阻断校验仍使用全部问题。
+   */
+  diagnosticFilter?: YdWorkflowDiagnosticFilter
   /** Receives localized, non-blocking warnings collected while importing a graph. | 接收导入图时收集的本地化非阻断警告。 */
   onImportWarning?: (warnings: string[]) => void
   /**
@@ -462,6 +479,7 @@ function YdWorkflowDesignerInner(
     viewport: viewportProp,
     defaultViewport,
     onViewportChange,
+    diagnosticFilter,
     onImportWarning,
     onValidate,
     onNodeSelect,
@@ -599,9 +617,39 @@ function YdWorkflowDesignerInner(
     // 缺少运行时提示依赖该属性，因此纳入依赖。
     [graph, mergedDefinitions, scriptRuntime],
   )
+  // The host filter only hides presentation; run blocking and host callbacks keep all issues.
+  // 宿主过滤器只影响展示；运行阻断与宿主回调仍保留全部问题。
+  const diagnostics = useMemo(
+    () => createWorkflowDiagnostics(issues, importWarnings),
+    [issues, importWarnings],
+  )
+  const visibleDiagnostics = useMemo(
+    () => filterWorkflowDiagnostics(diagnostics, diagnosticFilter),
+    [diagnostics, diagnosticFilter],
+  )
+  const visibleIssues = useMemo(
+    () =>
+      visibleDiagnostics.filter(
+        (diagnostic): diagnostic is YdWorkflowValidationDiagnostic =>
+          diagnostic.source === 'validation',
+      ),
+    [visibleDiagnostics],
+  )
+  const visibleImportWarnings = useMemo(
+    () =>
+      visibleDiagnostics.filter(
+        (diagnostic): diagnostic is YdWorkflowLoadDiagnostic => diagnostic.source === 'load',
+      ),
+    [visibleDiagnostics],
+  )
+  const suppressedDiagnosticCount = diagnostics.length - visibleDiagnostics.length
+  // Blocking errors stay unfiltered so a display filter can never enable Run.
+  // 阻断错误保持未过滤，展示过滤器绝不能让“运行”可用。
   const errorCount = issues.filter((issue) => issue.severity === 'error').length
-  const warningCount = issues.length - errorCount
-  const totalWarningCount = warningCount + importWarnings.length
+  const visibleErrorCount = visibleIssues.filter((issue) => issue.severity === 'error').length
+  const visibleWarningCount =
+    visibleIssues.filter((issue) => issue.severity === 'warning').length +
+    visibleImportWarnings.length
   const statusText = running
     ? t('flow.running')
     : runLog.length > 0
@@ -1076,14 +1124,25 @@ function YdWorkflowDesignerInner(
 
   /** Localizes headless load warning codes while keeping unknown diagnostics verbatim. | 本地化无头加载警告码，未知诊断保留原文。 */
   function importWarningText(warning: string): string {
+    if (warning.startsWith('flow.')) return t(warning)
     const separator = warning.indexOf(':')
     const code = separator > 0 ? warning.slice(0, separator) : warning
+    const detail = separator > 0 ? warning.slice(separator + 1) : ''
     switch (code) {
       case 'invalid_node':
         return `${t('flow.invalid')}: ${code}`
       case 'invalid_edge':
       case 'dangling_edge':
         return t('flow.issue_bad_edge')
+      case 'unsupported_node':
+      case 'unknown_node_type':
+        return t('flow.issue_unknown_type', { type: detail || code })
+      case 'add_node_failed':
+        return t('flow.issue_duplicate_node_id', { id: detail || code })
+      case 'unknown_port':
+        return t('flow.issue_unknown_port')
+      case 'connection_rejected':
+        return t('flow.connection_invalid')
       default:
         return warning
     }
@@ -2108,7 +2167,9 @@ function YdWorkflowDesignerInner(
           const code = separator > 0 ? warning.slice(0, separator) : warning
           // The per-node pass below reports unknown types with their type name. | 下方逐节点处理会带类型名上报未知类型。
           if (code === 'unknown_node_type') continue
-          warnings.push(warning.startsWith('flow.') ? t(warning) : importWarningText(warning))
+          // Keep raw codes so `diagnosticFilter` sees stable values; localize at render.
+          // 保留原始代码供 diagnosticFilter 匹配稳定值，展示时再本地化。
+          warnings.push(warning)
         }
       }
       // Undefined node types cannot be rendered or executed; drop them and their edges.
@@ -2116,7 +2177,7 @@ function YdWorkflowDesignerInner(
       const knownNodes = normalized.graph.nodes.filter((node) => definitionMap.has(node.type))
       for (const node of normalized.graph.nodes) {
         if (definitionMap.has(node.type)) continue
-        warnings.push(t('flow.issue_unknown_type', { type: node.type }))
+        warnings.push(`unsupported_node:${node.type}`)
       }
       const knownIds = new Set(knownNodes.map((node) => node.id))
       const next: YdWorkflowGraph = {
@@ -2143,13 +2204,26 @@ function YdWorkflowDesignerInner(
       resetHistory()
       setImportError('')
       setNotice(t('flow.imported'))
-      // Warnings are reported but never block a structurally valid import. | 警告会被报告，但绝不阻断结构有效的导入。
-      if (warnings.length > 0) invokeSafely(onImportWarning, warnings)
+      // Warnings are reported but never block a structurally valid import. Host callbacks keep
+      // receiving localized text while the panel filter uses raw codes.
+      // 警告会被报告，但绝不阻断结构有效的导入。宿主回调仍接收本地化文案，面板过滤器使用原始代码。
+      if (warnings.length > 0) {
+        invokeSafely(
+          onImportWarning,
+          warnings.map((warning) => importWarningText(warning)),
+        )
+      }
       const appliedIssues = [
         ...validateWorkflowGraph(next, mergedDefinitions),
         ...scriptRuntimeIssues(next, Boolean(scriptRuntime)),
       ]
-      setShowIssues(appliedIssues.length > 0 || warnings.length > 0)
+      const appliedDiagnostics = filterWorkflowDiagnostics(
+        createWorkflowDiagnostics(appliedIssues, warnings),
+        diagnosticFilter,
+      )
+      // Host-filtered diagnostics stay out of the panel but are still reported by onValidate.
+      // 宿主已过滤的诊断不进入面板，但仍由 onValidate 上报。
+      setShowIssues(appliedDiagnostics.length > 0)
       invokeSafely(onValidate, appliedIssues)
       lastEmittedRef.current = next
       onChange?.(next)
@@ -3087,22 +3161,28 @@ function YdWorkflowDesignerInner(
         <section className="yd-flow-issues" aria-label={t('flow.validate')} aria-live="polite">
           <header className="yd-flow-issues-header">
             <span className="yd-flow-issues-summary">
-              {errorCount > 0 && (
+              {visibleErrorCount > 0 && (
                 <YdBadge
                   tone="danger"
                   variant="soft"
-                  label={t('flow.errors', { count: errorCount })}
+                  label={t('flow.errors', { count: visibleErrorCount })}
                 />
               )}
-              {totalWarningCount > 0 && (
+              {visibleWarningCount > 0 && (
                 <YdBadge
                   tone="warning"
                   variant="soft"
-                  label={t('flow.warnings', { count: totalWarningCount })}
+                  label={t('flow.warnings', { count: visibleWarningCount })}
                 />
               )}
-              {errorCount === 0 && totalWarningCount === 0 && !importError && (
-                <span className="text-success">{t('flow.validation_passed')}</span>
+              {visibleErrorCount === 0 &&
+                visibleWarningCount === 0 &&
+                suppressedDiagnosticCount === 0 &&
+                !importError && <span className="text-success">{t('flow.validation_passed')}</span>}
+              {suppressedDiagnosticCount > 0 && (
+                <span className="text-subtle" data-yd-diagnostics-suppressed="true">
+                  {t('flow.diagnostics_filtered', { count: suppressedDiagnosticCount })}
+                </span>
               )}
             </span>
             <button
@@ -3120,15 +3200,15 @@ function YdWorkflowDesignerInner(
             </p>
           )}
           <ul className="yd-flow-issue-list">
-            {importWarnings.map((warning, index) => (
-              <li key={`import-warning-${index}`}>
+            {visibleImportWarnings.map((warning, index) => (
+              <li key={`import-warning-${warning.message}-${index}`}>
                 <p className="yd-flow-issue" data-severity="warning">
                   <YdIcon name="triangle-exclamation-point" size={12} decorative />
-                  <span>{warning}</span>
+                  <span>{importWarningText(warning.message)}</span>
                 </p>
               </li>
             ))}
-            {issues.map((issue, index) => (
+            {visibleIssues.map((issue, index) => (
               <li
                 key={`${issue.code}-${issue.nodeId ?? ''}-${issue.edgeId ?? ''}-${JSON.stringify(issue.params ?? {})}-${index}`}
               >

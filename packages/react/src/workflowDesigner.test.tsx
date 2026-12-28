@@ -9,6 +9,7 @@ import {
   type WorkflowScriptEvaluateOptions,
   type WorkflowScriptRuntime,
   type WorkflowScriptScope,
+  type YdWorkflowDiagnostic,
   type YdWorkflowEdge,
   type YdWorkflowExecutor,
   type YdWorkflowGraph,
@@ -684,6 +685,84 @@ describe('YdWorkflowDesigner validation', () => {
     expect(container.querySelector('.yd-flow-issues')?.textContent).toContain('工作流结构有效')
     expect(container.querySelector('.yd-flow-issue')).toBeNull()
     expect(buttonByLabel(container, '运行').disabled).toBe(false)
+  })
+
+  it('filters warnings for display without claiming success', async () => {
+    const { container } = await mount(
+      <YdWorkflowDesigner
+        value={makeGraph([startNode(), endNode()])}
+        diagnosticFilter={(diagnostic: YdWorkflowDiagnostic) => diagnostic.severity !== 'warning'}
+      />,
+    )
+    await act(async () => click(buttonByLabel(container, '校验')))
+    await settle()
+
+    expect(container.querySelector('.yd-flow-issue[data-severity="warning"]')).toBeNull()
+    expect(container.querySelector('.yd-flow-issues')?.textContent).not.toContain('工作流结构有效')
+    expect(container.querySelector('[data-yd-diagnostics-suppressed="true"]')).not.toBeNull()
+  })
+
+  it('keeps filtered blocking errors out of the panel without enabling Run', async () => {
+    const onValidate = vi.fn()
+    const secondStart = createWorkflowNode(
+      'start',
+      { x: 300, y: 40 },
+      { id: 'n-start-2', title: '开始 2' },
+    )
+    const { container } = await mount(
+      <YdWorkflowDesigner
+        value={makeGraph([startNode(), secondStart])}
+        onValidate={onValidate}
+        diagnosticFilter={(diagnostic: YdWorkflowDiagnostic) =>
+          diagnostic.severity !== 'error'
+        }
+      />,
+    )
+    await act(async () => click(buttonByLabel(container, '校验')))
+    await settle()
+
+    expect(container.querySelector('.yd-flow-issue[data-severity="error"]')).toBeNull()
+    expect(container.querySelector('[data-yd-diagnostics-suppressed="true"]')).not.toBeNull()
+    expect(buttonByLabel(container, '运行').disabled).toBe(true)
+    const issues = onValidate.mock.calls[0]?.[0] as YdWorkflowIssue[]
+    expect(issues.some((issue) => issue.code === 'multiple_start')).toBe(true)
+  })
+
+  it('filters load warnings for display but still forwards localized warnings', async () => {
+    const onImportWarning = vi.fn()
+    const imported = makeGraph(
+      [
+        createWorkflowNode('start', { x: 10, y: 10 }, { id: 'import-start' }),
+        createWorkflowNode('mystery', { x: 300, y: 10 }, { id: 'import-mystery' }),
+        createWorkflowNode('end', { x: 600, y: 10 }, { id: 'import-end' }),
+      ],
+      [{ ...createWorkflowEdge('import-start', 'out', 'import-end', 'in'), id: 'e-1' }],
+    )
+    const { container } = await mount(
+      <YdWorkflowDesigner
+        value={validGraph()}
+        onImportWarning={onImportWarning}
+        diagnosticFilter={(diagnostic: YdWorkflowDiagnostic) =>
+          !(diagnostic.source === 'load' && diagnostic.code === 'unsupported_node')
+        }
+      />,
+    )
+    const input = container.querySelector<HTMLInputElement>('input[type="file"]')
+    const file = new File([JSON.stringify(imported)], 'workflow.json', {
+      type: 'application/json',
+    })
+    Object.defineProperty(input!, 'files', { configurable: true, value: [file] })
+
+    await act(async () => {
+      input?.dispatchEvent(new Event('change', { bubbles: true }))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    })
+
+    expect(container.querySelector('.yd-flow-issues')).toBeNull()
+    expect(onImportWarning).toHaveBeenCalledTimes(1)
+    const warnings = onImportWarning.mock.calls[0]?.[0] as string[]
+    expect(warnings.join(' ')).toContain('未知节点类型')
+    expect(warnings.join(' ')).toContain('mystery')
   })
 })
 

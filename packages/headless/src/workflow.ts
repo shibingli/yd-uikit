@@ -169,6 +169,82 @@ export interface YdWorkflowIssue {
   edgeId?: string
 }
 
+/** Source of a diagnostic shown by the designer panel. | 设计器面板展示的诊断来源。 */
+export type YdWorkflowDiagnosticSource = 'validation' | 'load'
+
+/** Structural or runtime issue normalized for designer filtering. | 归一化供设计器过滤的结构/运行问题。 */
+export interface YdWorkflowValidationDiagnostic extends YdWorkflowIssue {
+  source: 'validation'
+}
+
+/** Non-blocking graph-load warning normalized for designer filtering. | 归一化供设计器过滤的非阻断加载警告。 */
+export interface YdWorkflowLoadDiagnostic {
+  source: 'load'
+  severity: 'warning'
+  code: string
+  detail: string
+  message: string
+}
+
+/** Diagnostic surfaced by the workflow designer. | 工作流设计器展示的诊断。 */
+export type YdWorkflowDiagnostic = YdWorkflowValidationDiagnostic | YdWorkflowLoadDiagnostic
+
+/**
+ * Presentation filter for designer diagnostics. Returning `false` hides the diagnostic from
+ * the panel and counts; it never bypasses run-blocking validation. Filters must be pure.
+ * 设计器诊断的展示过滤器。返回 `false` 会从面板与计数中隐藏该诊断，但绝不绕过运行阻断校验。
+ * 过滤器必须是纯函数。
+ */
+export type YdWorkflowDiagnosticFilter = (diagnostic: YdWorkflowDiagnostic) => boolean
+
+/** Normalizes a `code:detail` load warning into stable fields. | 将 `code:detail` 加载警告拆为稳定字段。 */
+function loadWarningDiagnostic(warning: string): YdWorkflowLoadDiagnostic {
+  const separator = warning.indexOf(':')
+  if (separator <= 0) {
+    return { source: 'load', severity: 'warning', code: warning, detail: '', message: warning }
+  }
+  return {
+    source: 'load',
+    severity: 'warning',
+    code: warning.slice(0, separator),
+    detail: warning.slice(separator + 1),
+    message: warning,
+  }
+}
+
+/**
+ * Combines validation issues and load warnings into one filterable diagnostic list.
+ * 将校验问题与加载警告合并为可过滤的诊断列表。
+ */
+export function createWorkflowDiagnostics(
+  issues: readonly YdWorkflowIssue[],
+  warnings: readonly string[] = [],
+): YdWorkflowDiagnostic[] {
+  return [
+    ...issues.map((issue): YdWorkflowValidationDiagnostic => ({ ...issue, source: 'validation' })),
+    ...warnings.map(loadWarningDiagnostic),
+  ]
+}
+
+/**
+ * Keeps diagnostics unless the filter explicitly returns `false`; a throwing filter fails
+ * visible so a host bug cannot silently hide problems.
+ * 除非过滤器显式返回 `false`，否则保留诊断；过滤器抛错时保持可见，避免宿主缺陷静默隐藏问题。
+ */
+export function filterWorkflowDiagnostics(
+  diagnostics: readonly YdWorkflowDiagnostic[],
+  filter?: YdWorkflowDiagnosticFilter,
+): YdWorkflowDiagnostic[] {
+  if (!filter) return [...diagnostics]
+  return diagnostics.filter((diagnostic) => {
+    try {
+      return filter(diagnostic) !== false
+    } catch {
+      return true
+    }
+  })
+}
+
 /**
  * Absolute safety caps applied to every workflow run, including imported graphs.
  * Applications cannot raise them at runtime; the values are documented in the

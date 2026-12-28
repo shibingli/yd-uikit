@@ -373,6 +373,7 @@ export const YD_MESSAGE_KEYS = [
   'flow.invalid',
   'flow.errors',
   'flow.warnings',
+  'flow.diagnostics_filtered',
   'flow.zoom_in',
   'flow.zoom_out',
   'flow.fit',

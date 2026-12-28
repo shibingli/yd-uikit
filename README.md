@@ -2,7 +2,7 @@
 
 企业级、AI 友好、开箱即用的 UI/UX 组件系统。沉淀自 flux-y、fluxy-iot、agent_os、icon、kv、radarlore、ppt2html 等多个企业项目的成功实践；**Vue 3 原生优先**，React 18/19 复用同一套设计 Token、样式与无头核心。内建离线 Iconify、中英文、明暗主题、A2UI、BaklavaJS 工作流编排、Markdown/公式/Mermaid 与 AI 会话，并提供从设计规范、组件、演练场到测试与离线门禁的完整工程基线。
 
-当前发布：`0.5.1`（npm latest；GitHub Release v0.5.1）。
+当前发布：`0.6.0`（npm latest；GitHub Release v0.6.0）。
 
 ## 界面预览
 
@@ -31,7 +31,7 @@
 - **按需引入**：每个组件可摇树；Markdown、工作流、A2UI 为独立入口与独立可选 CSS。
 - **企业级交互**：表单、数据表/虚拟表、两种分页、实时日志、图表、AI 会话、导航、布局、浮层与状态组件；日期/时间支持 F2 键盘单元格输入。
 - **AI 原生**：SSE/WebSocket 流式响应、深度思考实时折叠、Markdown/KaTeX/Mermaid、内嵌 A2UI 与 A2UI Chart/FilePreview 扩展；FilePreview 支持 PDF、TXT 与图片的缩放和最大化，PDF 默认收起原生目录；长会话窗口化渲染，可选断线自动重连。
-- **工作流对等**：Vue/React 设计器均提供迷你地图、受控视口、键盘操作与只读模式；React 设计器从独立的 `flow` 入口加载。
+- **工作流对等**：Vue/React 设计器均提供迷你地图、受控视口、键盘操作、只读模式与 `diagnosticFilter` 诊断过滤（仅影响面板展示，不绕过运行校验）；React 设计器从独立的 `flow` 入口加载。
 - **可选脚本条件沙箱**：工作流默认使用 `safe` 表达式；确需任意 JavaScript 时，通过 `@yd-uikit/headless/script` 显式注入运行时。服务端/不可信租户优先使用纯 Go Goja 服务（`services/workflow-script-runtime`，无 cgo、无 QuickJS、无 purego），浏览器/离线可使用 QuickJS WASM；两者均强制静态审计、资源上限与宿主函数白名单，默认不执行租户代码。
 - **可访问性**：键盘操作、ARIA、焦点管理、200% 缩放、触控目标；悬停/指针焦点不产生装饰性高亮，键盘焦点保留最小可见指示。
 - **包管理器**：开发推荐 pnpm；消费端支持 npm、yarn、bun。
@@ -208,7 +208,7 @@ yd-uikit/
 ## 验证基线
 
 - `pnpm verify` exit 0：Lint、类型检查、构建、应用构建、单元测试与全部门禁；`pnpm verify:go`（55 测试/4 包）与 Playwright 三引擎 54 项通过（WebKit 375×667 首次等待超时，隔离复跑通过）。
-- 单元测试：108 个测试文件 / 1142 个 Vitest 用例，另有 12 个 Node 门禁测试。
+- 单元测试：108 个测试文件 / 1150 个 Vitest 用例，另有 12 个 Node 门禁测试。
 - Go 服务：55 个 Go 测试 / 4 个包，`pnpm verify:go` 通过（`CGO_ENABLED=0`；静态门禁、vet、test、build）。CI 另有 `go-runtime` 任务（Go 1.27.x，安装依赖缓存，运行静态门禁、vet、test、build 并上传二进制）。
 - Playwright：Chromium、Firefox、WebKit 三引擎 54 项（每个引擎 18 项：6 个演示页 axe、7 个响应式视口 375/683/960/1366/1920/2560/3840、1 个 200% 缩放模型、3 个视觉证据截图 1366/1920/3840、1 个演示页切换滚动复位）。CI 安装三种浏览器，WebKit DPR 固定为 1。
 - 门禁：离线 195 个资产、图标 218 个/13 个别名/47 个资产（子集 JSON 由 64,186 B 无损压缩到 33,209 B，图标数量与别名不变）、类型声明 233 个、字体 40 个 WOFF2 引用、CJS 14 个入口/9 个样式（含 `@yd-uikit/headless/script/go`）、ESM Flow 导入与供应链检查。
